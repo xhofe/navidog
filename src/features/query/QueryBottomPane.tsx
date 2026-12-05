@@ -148,8 +148,9 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
         <If when={props.explainResult}>
           {(exp) => (
             <DataGrid
+              datasetId={exp().datasetId ?? null}
+              rowCount={exp().rowCount}
               columns={exp().columns}
-              rows={exp().rows}
               dialect={props.dialect}
               tableName="explain_plan"
             />

@@ -1,4 +1,4 @@
-import { Clipboard, effect, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, effect, signal, Text, View } from "nsh";
 import type { EditorCompletionItem, EditorCompletionKind, EditorRef } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -89,6 +89,18 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
   const messages = signal<MessageLine[]>([]);
   const history = signal<SqlHistoryEntry[]>([]);
   const bottomTab = signal("messages");
+
+  const disposeResultSets = (list: QueryResultSet[]) => {
+    for (const r of list) {
+      if (r.datasetId != null) nativeApi.disposeDataset(r.datasetId);
+    }
+  };
+
+  cleanup(() => {
+    disposeResultSets(results());
+    const exp = explainResult();
+    if (exp?.datasetId != null) nativeApi.disposeDataset(exp.datasetId);
+  });
 
   // Saved `.sql` file tracking (aligned with GPUI `QueryStore`)
   const savedName = signal<string | null>(props.tab.savedQueryName ?? null);
@@ -211,19 +223,24 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
         text,
         selectedDatabase() || currentConn()?.database || null,
       );
-      if (myToken !== cancelToken) return;
+      if (myToken !== cancelToken) {
+        disposeResultSets(exec.results);
+        return;
+      }
 
+      const prevResults = results();
       results.set(exec.results);
+      disposeResultSets(prevResults);
       const nextMsgs: MessageLine[] = [];
       let totalRows = 0;
       exec.results.forEach((res, idx) => {
         if (res.columns.length > 0) {
-          totalRows += res.rows.length;
+          totalRows += res.rowCount;
           nextMsgs.push({
             id: nextMsgId++,
             kind: "success",
             text: `[#${idx + 1}] ${t("query.query_returned", {
-              count: res.rows.length,
+              count: res.rowCount,
               ms: res.elapsedMs,
             })}`,
           });
@@ -273,8 +290,13 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
         text,
         selectedDatabase() || currentConn()?.database || null,
       );
-      if (myToken !== cancelToken) return;
+      if (myToken !== cancelToken) {
+        if (res.datasetId != null) nativeApi.disposeDataset(res.datasetId);
+        return;
+      }
+      const prevExplain = explainResult();
       explainResult.set(res);
+      if (prevExplain?.datasetId != null) nativeApi.disposeDataset(prevExplain.datasetId);
       bottomTab.set("explain");
       pushMessage("info", `EXPLAIN completed in ${res.elapsedMs} ms`);
     } catch (err) {
@@ -422,7 +444,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
         out.push({
           id: `result-${idx}`,
           label: t("query.tab_results", { index: idx + 1 }),
-          badge: String(res.rows.length),
+          badge: String(res.rowCount),
         });
       }
     });
@@ -708,8 +730,11 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
               );
               const refreshed = exec.results[0];
               if (refreshed) {
+                const oldItem = results()[idx];
                 results.update((list) => list.map((item, i) => (i === idx ? refreshed : item)));
+                if (oldItem?.datasetId != null) nativeApi.disposeDataset(oldItem.datasetId);
               }
+              disposeResultSets(exec.results.slice(1));
             }}
             messages={messages()}
             explainResult={explainResult()}

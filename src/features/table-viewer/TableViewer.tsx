@@ -1,6 +1,5 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import type { DataTableSelection } from "navidog-data-table";
 import {
   Badge,
   Button,
@@ -10,16 +9,14 @@ import {
   IconButton,
   LoadingIndicator,
   Popover,
-  type StagedRowVisuals,
+  type DatasetMutationSummary,
 } from "../../components";
 import {
   formatCellDisplay,
   nativeApi,
   parseCellFromInput,
-  type CellValue,
   type FilterCondition,
   type PageResult,
-  type RowChange,
   type SortSpec,
 } from "../../lib/native";
 import { registerGlobalActionHandlers } from "../../lib/shortcuts";
@@ -35,11 +32,6 @@ import {
 import { TableBottomBar } from "./TableBottomBar";
 import { TableDialogs } from "./TableDialogs";
 import { TableFilterBar } from "./TableFilterBar";
-
-interface PendingInsertRow {
-  tempId: number;
-  cells: CellValue[];
-}
 
 function bytesToHexDump(bytes: number[]): string {
   const lines: string[] = [];
@@ -64,8 +56,9 @@ function tryPrettyJson(text: string): { formatted: string; valid: boolean } {
 }
 
 /**
- * Full database table viewer with pagination, multi-column sorting, hybrid raw WHERE +
- * visual filter wizard, staged transactional editing with SQL preview, and JSON/Hex value drawer.
+ * Full database table viewer backed by an in-process Rust `GridDataset` with pagination,
+ * multi-column sorting, hybrid raw WHERE + visual filter wizard, staged transactional
+ * editing with SQL preview, and on-demand JSON/Hex value drawer.
  */
 export function TableViewer(props: { tab: WorkspaceTab }) {
   const conn = () => connections().find((c) => c.id === props.tab.connectionId);
@@ -82,29 +75,40 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const appliedFilters = signal<FilterCondition[]>([]);
 
   const pageData = signal<PageResult | null>(null);
+  const datasetRev = signal(0);
+  const currentRowCount = signal(0);
+  const pendingChangeCount = signal(0);
   const loading = signal(false);
   const errorMsg = signal<string | null>(null);
 
-  // Staged edits
-  const cellOverrides = signal<Map<string, CellValue>>(new Map());
-  const deletedBaseRows = signal<Set<number>>(new Set());
-  const insertedRows = signal<PendingInsertRow[]>([]);
-  let nextInsertId = 1;
+  // Track latest dataset ID in a plain variable so reload/unmount always disposes prior memory.
+  let activeDatasetId: number | null = null;
+  let loadSeq = 0;
+
+  const disposeActiveDataset = () => {
+    if (activeDatasetId !== null) {
+      nativeApi.disposeDataset(activeDatasetId);
+      activeDatasetId = null;
+    }
+  };
+
+  cleanup(() => {
+    disposeActiveDataset();
+  });
 
   // Selection & dialogs
-  const gridSelection = signal<DataTableSelection | null>(null);
   const selectedRows = signal<number[]>([]);
   const hiddenColumns = signal<Set<string>>(new Set());
   const previewOpen = signal(false);
   const previewSqlLines = signal<string[]>([]);
   const applying = signal(false);
 
-  // Side Value Drawer
+  // Side Value Drawer (reads 1 cell on demand from Rust)
   const drawerCell = signal<{ row: number; col: number } | null>(null);
   const drawerFormat = signal<"text" | "json" | "hex">("text");
   const drawerText = signal("");
 
-  const hasPrimaryKey = () => (pageData()?.columns.some((c) => c.primaryKey) ?? false);
+  const hasPrimaryKey = () => pageData()?.columns.some((c) => c.primaryKey) ?? false;
   const isView = () => props.tab.objectKind === "view";
   const canEdit = () => !isView() && (hasPrimaryKey() || (pageData()?.columns.length ?? 0) > 0);
 
@@ -113,9 +117,16 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     return Boolean(c && connectedStatus()[c.id]);
   };
 
+  const applyMutationStats = (stats: DatasetMutationSummary) => {
+    datasetRev.set(stats.rev);
+    currentRowCount.set(stats.rowCount);
+    pendingChangeCount.set(stats.pendingChanges);
+  };
+
   const loadPage = async () => {
     const c = conn();
     if (!c || !connectedStatus()[c.id]) return;
+    const reqSeq = ++loadSeq;
     loading.set(true);
     errorMsg.set(null);
     try {
@@ -130,21 +141,31 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         filterCombinator: filterCombinator(),
         sorts: sorts(),
       });
+      if (reqSeq !== loadSeq) {
+        nativeApi.disposeDataset(res.datasetId);
+        return;
+      }
+      const prevId = activeDatasetId;
+      activeDatasetId = res.datasetId;
       pageData.set(res);
-      // Clear staged changes on fresh page reload
-      cellOverrides.set(new Map());
-      deletedBaseRows.set(new Set());
-      insertedRows.set([]);
+      datasetRev.set(1);
+      currentRowCount.set(res.rowCount);
+      pendingChangeCount.set(0);
+      if (prevId !== null && prevId !== res.datasetId) {
+        nativeApi.disposeDataset(prevId);
+      }
       statusInfo.update((prev) => ({
         ...prev,
-        rowCount: res.totalRows ?? res.rows.length,
+        rowCount: res.totalRows ?? res.rowCount,
         elapsedMs: res.elapsedMs,
         pendingChanges: 0,
       }));
     } catch (err) {
-      errorMsg.set(err instanceof Error ? err.message : String(err));
+      if (reqSeq === loadSeq) {
+        errorMsg.set(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      loading.set(false);
+      if (reqSeq === loadSeq) loading.set(false);
     }
   };
 
@@ -159,92 +180,6 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     void loadPage();
   });
 
-  // Compute merged rows (base rows with overrides + newly inserted rows at bottom)
-  const mergedRows = (): CellValue[][] => {
-    const base = pageData()?.rows ?? [];
-    const overrides = cellOverrides();
-    const out: CellValue[][] = base.map((row, rIdx) =>
-      row.map((cell, cIdx) => overrides.get(`${rIdx}:${cIdx}`) ?? cell),
-    );
-    for (const ins of insertedRows()) {
-      out.push(ins.cells);
-    }
-    return out;
-  };
-
-  const stagedVisuals = (): StagedRowVisuals => {
-    const baseLen = pageData()?.rows.length ?? 0;
-    const insertedSet = new Set<number>();
-    insertedRows().forEach((_, i) => insertedSet.add(baseLen + i));
-    const dirtySet = new Set<string>(cellOverrides().keys());
-    return {
-      deletedRows: deletedBaseRows(),
-      insertedRows: insertedSet,
-      dirtyCells: dirtySet,
-    };
-  };
-
-  const buildRowChanges = (): RowChange[] => {
-    const data = pageData();
-    if (!data) return [];
-    const cols = data.columns;
-    const pkCols = cols.filter((c) => c.primaryKey);
-    const keyCols = pkCols.length > 0 ? pkCols : cols;
-    const changes: RowChange[] = [];
-    const overrides = cellOverrides();
-    const deleted = deletedBaseRows();
-
-    const rowKeyMap = (row: CellValue[]): Record<string, CellValue> => {
-      const key: Record<string, CellValue> = {};
-      for (const kc of keyCols) {
-        const idx = cols.findIndex((c) => c.name === kc.name);
-        if (idx >= 0) key[kc.name] = row[idx];
-      }
-      return key;
-    };
-
-    // Deletes
-    for (const rIdx of deleted) {
-      const origRow = data.rows[rIdx];
-      if (!origRow) continue;
-      changes.push({ kind: "delete", key: rowKeyMap(origRow) });
-    }
-
-    // Updates (skip deleted rows)
-    const modifiedRows = new Set<number>();
-    for (const key of overrides.keys()) {
-      const rIdx = Number(key.split(":")[0]);
-      if (!deleted.has(rIdx)) modifiedRows.add(rIdx);
-    }
-    for (const rIdx of modifiedRows) {
-      const origRow = data.rows[rIdx];
-      if (!origRow) continue;
-      const patch: Record<string, CellValue> = {};
-      cols.forEach((col, cIdx) => {
-        const val = overrides.get(`${rIdx}:${cIdx}`);
-        if (val !== undefined) patch[col.name] = val;
-      });
-      if (Object.keys(patch).length > 0) {
-        changes.push({ kind: "update", key: rowKeyMap(origRow), changes: patch });
-      }
-    }
-
-    // Inserts
-    for (const ins of insertedRows()) {
-      const values: Record<string, CellValue> = {};
-      cols.forEach((col, cIdx) => {
-        const cell = ins.cells[cIdx];
-        if (cell && cell.type !== "null") {
-          values[col.name] = cell;
-        }
-      });
-      changes.push({ kind: "insert", values });
-    }
-    return changes;
-  };
-
-  const pendingChangeCount = () => buildRowChanges().length;
-
   // Keep workspace tab dirty flag and status bar synchronized (no-op guarded)
   effect(() => {
     const count = pendingChangeCount();
@@ -256,130 +191,49 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     }
   });
 
-  const handleCellEdit = (row: number, col: number, value: CellValue) => {
-    const baseLen = pageData()?.rows.length ?? 0;
-    if (row >= baseLen) {
-      const insIdx = row - baseLen;
-      insertedRows.update((list) =>
-        list.map((item, idx) => {
-          if (idx !== insIdx) return item;
-          const nextCells = [...item.cells];
-          nextCells[col] = value;
-          return { ...item, cells: nextCells };
-        }),
-      );
-      return;
-    }
-    cellOverrides.update((prev) => {
-      const next = new Map(prev);
-      next.set(`${row}:${col}`, value);
-      return next;
-    });
-  };
-
-  const handleBatchPaste = (patches: Array<{ row: number; col: number; text: string | null }>) => {
-    const cols = pageData()?.columns ?? [];
-    for (const p of patches) {
-      if (p.col < 0 || p.col >= cols.length) continue;
-      const current = mergedRows()[p.row]?.[p.col];
-      const nextVal: CellValue =
-        p.text === null ? { type: "null" } : parseCellFromInput(p.text, current);
-      // Auto-append new rows if paste extends below current rows
-      while (p.row >= mergedRows().length) {
-        addNewRow();
-      }
-      handleCellEdit(p.row, p.col, nextVal);
-    }
-  };
-
   const addNewRow = () => {
-    const cols = pageData()?.columns ?? [];
-    if (cols.length === 0) return;
-    insertedRows.update((list) => [
-      ...list,
-      {
-        tempId: nextInsertId++,
-        cells: cols.map(() => ({ type: "null" })),
-      },
-    ]);
+    const dsId = pageData()?.datasetId;
+    if (dsId == null) return;
+    applyMutationStats(nativeApi.addDatasetRow(dsId));
   };
 
   const duplicateRowAt = (rowIdx: number) => {
-    const src = mergedRows()[rowIdx];
-    if (!src) return;
-    insertedRows.update((list) => [
-      ...list,
-      {
-        tempId: nextInsertId++,
-        cells: src.map((c) => ({ ...c })),
-      },
-    ]);
+    const dsId = pageData()?.datasetId;
+    if (dsId == null) return;
+    applyMutationStats(nativeApi.duplicateDatasetRow(dsId, rowIdx));
   };
 
   const deleteRowsByIndex = (indices: number[]) => {
-    const baseLen = pageData()?.rows.length ?? 0;
-    const baseToDelete = new Set(deletedBaseRows());
-    const insToDelete = new Set<number>();
-    for (const r of indices) {
-      if (r < baseLen) {
-        baseToDelete.add(r);
-      } else {
-        insToDelete.add(r - baseLen);
-      }
-    }
-    deletedBaseRows.set(baseToDelete);
-    if (insToDelete.size > 0) {
-      insertedRows.update((list) => list.filter((_, idx) => !insToDelete.has(idx)));
-    }
+    const dsId = pageData()?.datasetId;
+    if (dsId == null || indices.length === 0) return;
+    applyMutationStats(nativeApi.deleteDatasetRows(dsId, indices, false));
   };
 
   const deleteSelectedRows = () => {
+    const dsId = pageData()?.datasetId;
     const rowsToDelete = selectedRows();
-    if (rowsToDelete.length === 0) return;
-    const baseLen = pageData()?.rows.length ?? 0;
-    const toRemoveIns = new Set<number>();
-    deletedBaseRows.update((prev) => {
-      const next = new Set(prev);
-      for (const r of rowsToDelete) {
-        if (r < baseLen) {
-          if (next.has(r)) next.delete(r);
-          else next.add(r);
-        } else {
-          toRemoveIns.add(r - baseLen);
-        }
-      }
-      return next;
-    });
-    if (toRemoveIns.size > 0) {
-      insertedRows.update((list) => list.filter((_, idx) => !toRemoveIns.has(idx)));
-    }
-  };
-
-  const setSelectedCellNull = () => {
-    const sel = gridSelection();
-    if (sel?.row != null && sel.column != null) {
-      handleCellEdit(sel.row, sel.column, { type: "null" });
-    }
+    if (dsId == null || rowsToDelete.length === 0) return;
+    applyMutationStats(nativeApi.deleteDatasetRows(dsId, rowsToDelete, true));
   };
 
   const discardChanges = () => {
-    cellOverrides.set(new Map());
-    deletedBaseRows.set(new Set());
-    insertedRows.set([]);
+    const dsId = pageData()?.datasetId;
+    if (dsId == null) return;
+    applyMutationStats(nativeApi.discardDatasetChanges(dsId));
   };
 
   const openSqlPreview = () => {
     const c = conn();
-    if (!c) return;
-    const changes = buildRowChanges();
-    if (changes.length === 0) return;
+    const dsId = pageData()?.datasetId;
+    if (!c || dsId == null || pendingChangeCount() === 0) return;
     try {
-      const stmts = nativeApi.previewChanges(
+      const stmts = nativeApi.previewDatasetChanges(
+        dsId,
         c.dialect,
         props.tab.schema ?? null,
         tableName(),
-        changes,
       );
+      if (stmts.length === 0) return;
       previewSqlLines.set(stmts);
       previewOpen.set(true);
     } catch (err) {
@@ -389,16 +243,15 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
 
   const applyStagedChanges = async () => {
     const c = conn();
-    if (!c) return;
-    const changes = buildRowChanges();
-    if (changes.length === 0) return;
+    const dsId = pageData()?.datasetId;
+    if (!c || dsId == null || pendingChangeCount() === 0) return;
     applying.set(true);
     errorMsg.set(null);
     try {
-      await nativeApi.applyChanges(
+      await nativeApi.applyDatasetChanges(
         c.id,
+        dsId,
         tableName(),
-        changes,
         props.tab.database ?? c.database ?? null,
         props.tab.schema ?? null,
       );
@@ -423,7 +276,9 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   });
 
   const openValueDrawer = (row: number, col: number) => {
-    const cell = mergedRows()[row]?.[col];
+    const dsId = pageData()?.datasetId;
+    if (dsId == null) return;
+    const cell = nativeApi.getDatasetCell(dsId, row, col);
     drawerCell.set({ row, col });
     if (!cell || cell.type === "null") {
       drawerFormat.set("text");
@@ -439,8 +294,8 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     const trimmed = str.trim();
     if (
       cell.type === "json" ||
-      ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-        (trimmed.startsWith("[") && trimmed.endsWith("]")))
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
     ) {
       const pretty = tryPrettyJson(str);
       drawerFormat.set(pretty.valid ? "json" : "text");
@@ -453,9 +308,16 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
 
   const saveDrawerValue = () => {
     const target = drawerCell();
-    if (!target || !canEdit()) return;
-    const existing = mergedRows()[target.row]?.[target.col];
-    handleCellEdit(target.row, target.col, parseCellFromInput(drawerText(), existing));
+    const dsId = pageData()?.datasetId;
+    if (!target || dsId == null || !canEdit()) return;
+    const existing = nativeApi.getDatasetCell(dsId, target.row, target.col) ?? undefined;
+    const stats = nativeApi.setDatasetCell(
+      dsId,
+      target.row,
+      target.col,
+      parseCellFromInput(drawerText(), existing),
+    );
+    applyMutationStats(stats);
     drawerCell.set(null);
   };
 
@@ -479,12 +341,12 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   };
 
   const totalRows = () => pageData()?.totalRows ?? null;
-  const fromRow = () => (mergedRows().length === 0 ? 0 : (page() - 1) * pageSize() + 1);
-  const toRow = () => (page() - 1) * pageSize() + (pageData()?.rows.length ?? 0);
+  const fromRow = () => (currentRowCount() === 0 ? 0 : (page() - 1) * pageSize() + 1);
+  const toRow = () => (page() - 1) * pageSize() + (pageData()?.rowCount ?? 0);
   const hasNextPage = () => {
     const total = totalRows();
     if (total != null) return toRow() < total;
-    return (pageData()?.rows.length ?? 0) >= pageSize();
+    return (pageData()?.rowCount ?? 0) >= pageSize();
   };
 
   const liveSqlPreview = () => {
@@ -653,11 +515,12 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         )}
       </If>
 
-      {/* Main custom Rust DataGrid (GPUI-aligned: keep rows visible while bottom RefreshButton spins and lock edits) */}
+      {/* Pure-Rust DataGrid backed directly by the in-process Rust GridDataset */}
       <DataGrid
+        datasetId={pageData()?.datasetId ?? null}
+        datasetRev={datasetRev()}
+        rowCount={currentRowCount()}
         columns={pageData()?.columns ?? []}
-        rows={mergedRows()}
-        originalRows={pageData()?.rows}
         dialect={conn()?.dialect}
         tableName={tableName()}
         connectionName={conn()?.name ?? null}
@@ -671,12 +534,9 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         hiddenColumns={hiddenColumns()}
         onHiddenColumnsChange={(next) => hiddenColumns.set(next)}
         editable={canEdit() && !loading()}
-        stagedVisuals={stagedVisuals()}
         loading={false}
-        onCellEdit={handleCellEdit}
-        onBatchPaste={handleBatchPaste}
-        onSelectionChange={(sel, multi) => {
-          gridSelection.set(sel);
+        onDatasetMutated={applyMutationStats}
+        onSelectionChange={(_, multi) => {
           selectedRows.set(multi);
         }}
         onInspectCell={openValueDrawer}
@@ -731,9 +591,10 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         drawerFormat={drawerFormat()}
         onChangeDrawerFormat={(nextFmt) => {
           const target = drawerCell();
+          const dsId = pageData()?.datasetId;
           drawerFormat.set(nextFmt);
-          if (!target) return;
-          const cell = mergedRows()[target.row]?.[target.col];
+          if (!target || dsId == null) return;
+          const cell = nativeApi.getDatasetCell(dsId, target.row, target.col);
           if (nextFmt === "json") {
             drawerText.set(tryPrettyJson(drawerText()).formatted);
           } else if (nextFmt === "hex") {
@@ -750,7 +611,12 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         canEdit={canEdit()}
         onSetDrawerNull={() => {
           const target = drawerCell();
-          if (target) handleCellEdit(target.row, target.col, { type: "null" });
+          const dsId = pageData()?.datasetId;
+          if (target && dsId != null) {
+            applyMutationStats(
+              nativeApi.setDatasetCell(dsId, target.row, target.col, { type: "null" }),
+            );
+          }
           drawerCell.set(null);
         }}
         onSaveDrawer={saveDrawerValue}
