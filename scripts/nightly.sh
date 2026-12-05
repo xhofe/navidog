@@ -1,7 +1,7 @@
 #!/bin/bash
-# Rebuild the rolling nightly: a workflow_dispatch of publish.yml on main.
-# Pushes to main publish the nightly automatically; use this to rebuild the
-# current main without a new commit.
+# Rebuild the rolling nightly: a workflow_dispatch of publish.yml on gpui.
+# Pushes to gpui publish nightly-gpui automatically; use this to rebuild the
+# current gpui branch without a new commit.
 #
 #   scripts/nightly.sh            ask, then start the run
 #   scripts/nightly.sh --watch    follow it to the end
@@ -44,15 +44,15 @@ problem() {
 command -v gh >/dev/null 2>&1 || { echo "gh (GitHub CLI) is required" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "gh is not signed in: gh auth login" >&2; exit 1; }
 
-git fetch --quiet origin main
-remote_sha=$(git rev-parse origin/main)
-echo "nightly builds origin/main: $(git log -1 --format='%h %s' "$remote_sha")"
+git fetch --quiet origin gpui
+remote_sha=$(git rev-parse origin/gpui)
+echo "nightly-gpui builds origin/gpui: $(git log -1 --format='%h %s' "$remote_sha")"
 
-ahead=$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)
+ahead=$(git rev-list --count origin/gpui..HEAD 2>/dev/null || echo 0)
 dirty=$(git status --porcelain | wc -l | tr -d ' ')
 if [ "$ahead" != 0 ]; then
   echo "! $ahead local commit(s) are not pushed — they will not be in this nightly:"
-  git log --format='    %h %s' origin/main..HEAD
+  git log --format='    %h %s' origin/gpui..HEAD
 fi
 if [ "$dirty" != 0 ]; then
   echo "! $dirty uncommitted file(s) — they will not be in this nightly:"
@@ -82,7 +82,7 @@ latest() {
     --json databaseId -q '.[0].databaseId // 0'
 }
 before=$(latest)
-gh workflow run "$WORKFLOW" --ref main
+gh workflow run "$WORKFLOW" --ref gpui
 
 run_id=$before
 for _ in $(seq 1 30); do

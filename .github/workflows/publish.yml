@@ -2,26 +2,26 @@ name: Publish
 
 on:
   push:
-    branches: ["main"]
+    branches: ["gpui"]
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
   schedule:
-    # Daily fallback at 18:00 UTC. A push to main publishes nightly immediately.
+    # Daily fallback at 18:00 UTC. A push to gpui publishes nightly-gpui immediately.
     - cron: "0 18 * * *"
   workflow_dispatch:
 
 concurrency:
-  # One publish at a time per ref. A newer push to main supersedes the build in
+  # One publish at a time per ref. A newer push to gpui supersedes the build in
   # flight; tag, schedule, and manual runs queue instead so an upload is never
   # cut off halfway.
   group: publish-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/gpui' }}
 
 permissions:
   contents: write
 
 env:
   # Baked into the binary. A nightly build follows the pre-release channel.
-  NAVIDOG_BUILD_CHANNEL: ${{ github.ref == 'refs/heads/main' && 'nightly' || 'stable' }}
+  NAVIDOG_BUILD_CHANNEL: ${{ github.ref == 'refs/heads/gpui' && 'nightly' || 'stable' }}
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: 1.99.0
   APP_NAME: Navidog
@@ -46,20 +46,20 @@ jobs:
         run: |
           should_build=true
           # A run queued behind another one may carry an older commit. Only the
-          # push that matches main's head may publish a nightly, so a delayed
+          # push that matches gpui's head may publish a nightly, so a delayed
           # schedule or manual run cannot overwrite a newer build.
-          if [ "${GITHUB_REF}" = "refs/heads/main" ] && [ "${GITHUB_EVENT_NAME}" != "push" ]; then
+          if [ "${GITHUB_REF}" = "refs/heads/gpui" ] && [ "${GITHUB_EVENT_NAME}" != "push" ]; then
             head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${GITHUB_REF_NAME}" -q .object.sha 2>/dev/null || echo "")"
             if [ -n "$head_sha" ] && [ "$head_sha" != "$GITHUB_SHA" ]; then
-              echo "main moved to $head_sha; skipping stale run for $GITHUB_SHA"
+              echo "gpui moved to $head_sha; skipping stale run for $GITHUB_SHA"
               should_build=false
             fi
           fi
-          # The daily fallback skips when the last nightly already built this commit.
+          # The daily fallback skips when the last nightly-gpui already built this commit.
           if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && [ "$should_build" = true ]; then
-            nightly_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly" -q .object.sha 2>/dev/null || echo "")"
+            nightly_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly-gpui" -q .object.sha 2>/dev/null || echo "")"
             if [ "$nightly_sha" = "$GITHUB_SHA" ]; then
-              echo "nightly already built $GITHUB_SHA; skipping"
+              echo "nightly-gpui already built $GITHUB_SHA; skipping"
               should_build=false
             fi
           fi
@@ -206,7 +206,7 @@ jobs:
         if: steps.sign.outputs.cert == 'true' && steps.sign.outputs.apple == 'true'
         run: xcrun stapler staple "release/${{ env.APP_NAME }}-${{ matrix.arch }}.dmg"
       - name: checksum
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/gpui'
         run: |
           mkdir -p meta
           DMG_NAME="release/${{ env.APP_NAME }}-${{ matrix.arch }}.dmg"
@@ -220,13 +220,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/upload_asset.sh "release/${{ env.APP_NAME }}-${{ matrix.arch }}.dmg"
       - name: upload checksum meta
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/gpui'
         uses: actions/upload-artifact@v7
         with:
           name: meta-macos-${{ matrix.arch }}
           path: meta/macos-${{ matrix.arch }}.txt
       - name: stage installers for the nightly release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/gpui'
         uses: actions/upload-artifact@v7
         with:
           name: dist-macos-${{ matrix.arch }}
@@ -306,7 +306,7 @@ jobs:
           Compress-Archive -Path navidog.msi -DestinationPath $msiZipName
           echo "MSI_ZIP_NAME=$msiZipName" >> $env:GITHUB_ENV
       - name: checksum
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/gpui'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path meta | Out-Null
@@ -331,13 +331,13 @@ jobs:
           ./scripts/upload_asset.sh "./${{ env.MSI_NAME }}"
           ./scripts/upload_asset.sh "./${{ env.MSI_ZIP_NAME }}"
       - name: upload checksum meta
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/gpui'
         uses: actions/upload-artifact@v7
         with:
           name: meta-windows-${{ matrix.arch }}
           path: meta/windows-${{ matrix.arch }}.txt
       - name: stage installers for the nightly release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/gpui'
         uses: actions/upload-artifact@v7
         with:
           name: dist-windows-${{ matrix.arch }}
@@ -426,7 +426,7 @@ jobs:
           sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1
           xvfb-run -a ./navidog
       - name: checksum
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/gpui'
         run: |
           mkdir -p meta
           : > "meta/linux-${{ matrix.arch }}.txt"
@@ -451,13 +451,13 @@ jobs:
           ./scripts/upload_asset.sh "navidog-linux-${{ matrix.arch }}.tar.gz"
           ./scripts/upload_asset.sh "navidog-${{ matrix.arch }}.AppImage.tar.gz"
       - name: upload checksum meta
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/gpui'
         uses: actions/upload-artifact@v7
         with:
           name: meta-linux-${{ matrix.arch }}
           path: meta/linux-${{ matrix.arch }}.txt
       - name: stage installers for the nightly release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/gpui'
         uses: actions/upload-artifact@v7
         with:
           name: dist-linux-${{ matrix.arch }}
@@ -472,7 +472,7 @@ jobs:
 
   release:
     needs: [prepare_vars, macos, windows, linux]
-    if: needs.prepare_vars.outputs.should_build == 'true' && (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main')
+    if: needs.prepare_vars.outputs.should_build == 'true' && (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/gpui')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -490,14 +490,14 @@ jobs:
           path: meta
           merge-multiple: true
       - name: download nightly installers
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/gpui'
         uses: actions/download-artifact@v8
         with:
           pattern: "dist-*"
           path: dist
           merge-multiple: true
       - name: verify nightly installers
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/gpui'
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -514,13 +514,13 @@ jobs:
           echo "installers: expected ${expected}, found ${actual}"
           test "${expected}" -eq "${actual}"
       - name: replace the nightly release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/gpui'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: nightly
+          RELEASE_TAG: nightly-gpui
         run: |
           set -euo pipefail
-          tag=nightly
+          tag=nightly-gpui
           # Deleting the release leaves the tag behind; drop both, including any
           # draft left by a canceled run. Recreating replaces every asset.
           # Clients compare nightly `built_at` in latest.json, not published_at.
@@ -531,20 +531,20 @@ jobs:
           done
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" 2>/dev/null || true
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-            --title "Development Build (Nightly)" \
-            --notes "Rolling build from the latest main branch. Build date: ${{ needs.prepare_vars.outputs.build_date }}"
+            --title "Development Build (Nightly GPUI)" \
+            --notes "Rolling GPUI build from the latest gpui branch. Build date: ${{ needs.prepare_vars.outputs.build_date }}"
           ./scripts/upload_asset.sh dist/*
       - name: build SHA256SUMS and latest.json
         env:
           GH_TOKEN: ${{ github.token }}
-          # main builds attach assets to the nightly release, not a release named main.
-          RELEASE_TAG: ${{ github.ref == 'refs/heads/main' && 'nightly' || github.ref_name }}
+          # gpui builds attach assets to the nightly-gpui release, not a release named gpui.
+          RELEASE_TAG: ${{ github.ref == 'refs/heads/gpui' && 'nightly-gpui' || github.ref_name }}
           BUILD_DATE: ${{ needs.prepare_vars.outputs.build_date }}
           BUILD_RFC3339: ${{ needs.prepare_vars.outputs.build_rfc3339 }}
         run: |
           set -euo pipefail
           TAG="$RELEASE_TAG"
-          if [ "$TAG" = "nightly" ]; then VERSION="nightly"; else VERSION="${TAG#v}"; fi
+          if [ "$TAG" = "nightly-gpui" ]; then VERSION="nightly"; else VERSION="${TAG#v}"; fi
           REPO="${GITHUB_REPOSITORY}"
           BASE="https://github.com/$REPO/releases/download/$TAG"
           shopt -s nullglob
@@ -556,8 +556,8 @@ jobs:
           # --output writes the changelog and does not publish the release.
           # Nightly was recreated above; a tag release stays a draft until the
           # last step.
-          if [ "$TAG" = "nightly" ]; then
-            printf '%s\n' "Rolling build from the latest main branch. Build date: $BUILD_DATE" > notes.md
+          if [ "$TAG" = "nightly-gpui" ]; then
+            printf '%s\n' "Rolling GPUI build from the latest gpui branch. Build date: $BUILD_DATE" > notes.md
           else
             npx --yes changelogithub@15.0.5 --output notes.md
           fi
@@ -574,12 +574,12 @@ jobs:
           mkdir -p index-work
           # Same clock as NAVIDOG_BUILD_TIMESTAMP. A tag publish copies the
           # nightly value so this tag's build time does not replace it.
-          if [ "$TAG" = "nightly" ]; then
+          if [ "$TAG" = "nightly-gpui" ]; then
             NIGHTLY_BUILT="$BUILD_RFC3339"
           else
             NIGHTLY_BUILT=""
-            if gh release download nightly --pattern latest.json --clobber --dir index-work >/dev/null 2>&1; then
-              NIGHTLY_BUILT="$(jq -r '[.releases[]? | select(.tag == "nightly") | .built_at] | first // ""' index-work/latest.json)"
+            if gh release download nightly-gpui --pattern latest.json --clobber --dir index-work >/dev/null 2>&1; then
+              NIGHTLY_BUILT="$(jq -r '[.releases[]? | select(.tag == "nightly-gpui") | .built_at] | first // ""' index-work/latest.json)"
               rm -f index-work/latest.json
             fi
           fi
@@ -587,10 +587,10 @@ jobs:
             [ .[] | select(.draft != true or .tag_name == $current)
               | {
                   tag: .tag_name,
-                  version: (if .tag_name == "nightly" then "nightly" else (.tag_name | ltrimstr("v")) end),
-                  prerelease: (if .tag_name == "nightly" then true else (.prerelease // false) end),
+                  version: (if .tag_name == "nightly-gpui" then "nightly" else (.tag_name | ltrimstr("v")) end),
+                  prerelease: (if .tag_name == "nightly-gpui" then true else (.prerelease // false) end),
                   published_at: (if (.published_at // "") == "" and .tag_name == $current then $fallback else (.published_at // "") end),
-                  built_at: (if .tag_name == "nightly" then $nightly_built else "" end),
+                  built_at: (if .tag_name == "nightly-gpui" then $nightly_built else "" end),
                   body: (.body // "")
                 }
             ]
@@ -614,13 +614,13 @@ jobs:
           jq --slurpfile index releases-index.json '. + {releases: $index[0].releases}' latest.json > latest.indexed.json
           mv latest.indexed.json latest.json
           ./scripts/upload_asset.sh ./latest.json
-          # Keep nightly's own version and assets; only refresh its release list.
-          if [ "$TAG" != "nightly" ] && gh release view nightly >/dev/null 2>&1 \
-            && gh release download nightly --pattern latest.json --clobber --dir index-work >/dev/null 2>&1; then
+          # Keep nightly-gpui's own version and assets; only refresh its release list.
+          if [ "$TAG" != "nightly-gpui" ] && gh release view nightly-gpui >/dev/null 2>&1 \
+            && gh release download nightly-gpui --pattern latest.json --clobber --dir index-work >/dev/null 2>&1; then
             jq --slurpfile index releases-index.json '. + {releases: $index[0].releases}' index-work/latest.json > index-work/patched.json
             mv index-work/patched.json index-work/latest.json
-            RELEASE_TAG=nightly ./scripts/upload_asset.sh index-work/latest.json
+            RELEASE_TAG=nightly-gpui ./scripts/upload_asset.sh index-work/latest.json
           fi
-          if [ "$TAG" != "nightly" ]; then
+          if [ "$TAG" != "nightly-gpui" ]; then
             gh release edit "$TAG" --draft=false
           fi

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use super::http::{listed_releases, read_updates};
 
 pub(super) fn manifest_url() -> String {
-    format!("{RELEASE_MIRROR}/{REPO}/releases/download/nightly/latest.json")
+    format!("{RELEASE_MIRROR}/{REPO}/releases/download/nightly-gpui/latest.json")
 }
 
 /// Used when the nightly release does not exist yet.
@@ -18,7 +18,7 @@ pub(super) fn manifest_url_stable() -> String {
     format!("{RELEASE_MIRROR}/{REPO}/releases/latest/download/latest.json")
 }
 
-pub(super) const NIGHTLY_TAG: &str = "nightly";
+pub(super) const NIGHTLY_TAG: &str = "nightly-gpui";
 pub(super) const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 pub(super) const USER_AGENT: &str = concat!("navidog/", env!("CARGO_PKG_VERSION"));
 

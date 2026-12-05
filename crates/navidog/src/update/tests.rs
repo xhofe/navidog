@@ -46,7 +46,7 @@ fn picks_the_preferred_kind_for_the_machine() {
 fn release_files_go_through_the_mirror() {
     assert_eq!(
         manifest_url(),
-        "https://gh.nn.ci/xhofe/navidog/releases/download/nightly/latest.json"
+        "https://gh.nn.ci/xhofe/navidog/releases/download/nightly-gpui/latest.json"
     );
     assert_eq!(
         manifest_url_stable(),
@@ -68,7 +68,7 @@ fn one_list_serves_both_channels() {
     let list: Vec<UpdateRelease> = serde_json::from_str(
             r#"[
                 {"tag":"v8.0.0","version":"8.0.0","draft":true,"published_at":null,"body":null},
-                {"tag":"nightly","version":"nightly","prerelease":true,"published_at":"2099-01-02T00:00:00Z","built_at":"2099-01-02T00:00:00Z","body":"nightly notes"},
+                {"tag":"nightly-gpui","version":"nightly","prerelease":true,"published_at":"2099-01-02T00:00:00Z","built_at":"2099-01-02T00:00:00Z","body":"nightly notes"},
                 {"tag":"v9.0.0","version":"9.0.0","published_at":"2099-01-01T00:00:00Z","body":"nine"},
                 {"tag":"v9.1.0-rc.1","version":"9.1.0-rc.1","prerelease":true,"published_at":"2098-01-01T00:00:00Z","body":"rc"},
                 {"tag":"v0.0.0","version":"0.0.0","published_at":"2020-01-01T00:00:00Z","body":"old"}
@@ -87,11 +87,11 @@ fn one_list_serves_both_channels() {
         other => panic!("stable channel should offer v9.0.0, got {other:?}"),
     }
     match pick_release(&list, true, BUILT) {
-        Listed::Chosen(release) => assert_eq!(release.tag, "nightly"),
-        other => panic!("pre-release channel should offer nightly, got {other:?}"),
+        Listed::Chosen(release) => assert_eq!(release.tag, "nightly-gpui"),
+        other => panic!("pre-release channel should offer nightly-gpui, got {other:?}"),
     }
     let same_nightly: Vec<UpdateRelease> = serde_json::from_str(&format!(
-            r#"[{{"tag":"nightly","version":"nightly","prerelease":true,"published_at":"2099-01-02T00:00:00Z","built_at":"{BUILT}"}}]"#
+            r#"[{{"tag":"nightly-gpui","version":"nightly","prerelease":true,"published_at":"2099-01-02T00:00:00Z","built_at":"{BUILT}"}}]"#
         ))
         .unwrap();
     assert!(
