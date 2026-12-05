@@ -259,6 +259,12 @@ export interface DatasetStats {
   dirtyCellCount: number;
 }
 
+export interface DatasetCellDetail {
+  kind: "null" | "bool" | "int" | "uint" | "float" | "text" | "json" | "bytes";
+  text: string;
+  bytes?: number[];
+}
+
 export interface DatasetRowSnapshot {
   rowIndex: number;
   values: CellValue[];
@@ -657,6 +663,11 @@ export const nativeApi = {
   },
   getDatasetCell(datasetId: number, row: number, col: number): CellValue | null {
     return JSON.parse(NavidogDataset.getCell(datasetId, row, col)) as CellValue | null;
+  },
+  getDatasetCellDetail(datasetId: number, row: number, col: number): DatasetCellDetail | null {
+    return JSON.parse(
+      NavidogDataset.getCellDetail(datasetId, row, col),
+    ) as DatasetCellDetail | null;
   },
   getDatasetRowSnapshot(datasetId: number, row: number): DatasetRowSnapshot | null {
     return JSON.parse(

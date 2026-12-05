@@ -39,12 +39,26 @@ export function QueryResultEditor(props: QueryResultEditorProps) {
   const previewOpen = signal(false);
   const previewSqlLines = signal<string[]>([]);
 
-  // Reset local summary signals whenever a fresh result set arrives
+  // Sync local summary signals from the native Rust dataset (preserving staged edits across tab switches)
   effect(() => {
     const res = props.result;
-    datasetRev.set(1);
-    rowCount.set(res.rowCount);
-    pendingChangeCount.set(0);
+    const dsId = res.datasetId;
+    if (dsId != null) {
+      try {
+        const stats = nativeApi.datasetStats(dsId);
+        datasetRev.set(stats.rev);
+        rowCount.set(stats.rowCount);
+        pendingChangeCount.set(stats.pendingChanges);
+      } catch {
+        datasetRev.set(1);
+        rowCount.set(res.rowCount);
+        pendingChangeCount.set(0);
+      }
+    } else {
+      datasetRev.set(1);
+      rowCount.set(res.rowCount);
+      pendingChangeCount.set(0);
+    }
     selectedRows.set([]);
     errorMsg.set(null);
   });
@@ -79,10 +93,9 @@ export function QueryResultEditor(props: QueryResultEditorProps) {
   };
 
   const deleteSelectedRows = () => {
-    const dsId = props.result.datasetId;
     const rowsToDelete = selectedRows();
-    if (dsId == null || rowsToDelete.length === 0) return;
-    applyMutationStats(nativeApi.deleteDatasetRows(dsId, rowsToDelete, true));
+    if (rowsToDelete.length === 0) return;
+    deleteRowsByIndex(rowsToDelete);
   };
 
   const discardChanges = () => {
@@ -120,6 +133,10 @@ export function QueryResultEditor(props: QueryResultEditorProps) {
         props.database,
         effectiveSchema(),
       );
+      // Sync cleared pending state immediately so a refresh failure cannot replay committed inserts.
+      if (props.result.datasetId === dsId) {
+        applyMutationStats(nativeApi.datasetStats(dsId));
+      }
       previewOpen.set(false);
       await props.onApplied(props.result.statement);
     } catch (err) {

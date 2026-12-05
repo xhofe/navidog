@@ -179,6 +179,8 @@ pub(crate) struct Dt {
     cell_class_rev: Signal<u64>,
     /// Active cell under native Rust inline editing.
     pub(crate) native_editing: Signal<Option<DataTableCellPosition>>,
+    /// Dataset ID and source column ordinal captured when native editing started.
+    editing_origin: Rc<Cell<Option<(Option<u64>, usize)>>>,
     /// Live draft text inside the native Rust inline editor.
     pub(crate) edit_draft: Signal<String>,
     /// Guards against double-committing on blur after Enter/Tab/Escape.
@@ -319,6 +321,7 @@ impl Dt {
             cell_class_map: Rc::default(),
             cell_class_rev: signal(0),
             native_editing: signal(None),
+            editing_origin: Rc::new(Cell::new(None)),
             edit_draft: signal(String::new()),
             skip_blur_commit: Rc::new(Cell::new(false)),
         };
@@ -346,6 +349,7 @@ impl Dt {
                     *dt.dataset.borrow_mut() = handle;
                     if dt.native_editing.get_untracked().is_some() {
                         dt.skip_blur_commit.set(true);
+                        dt.editing_origin.set(None);
                         dt.native_editing.set(None);
                         dt.cx.emit(DataTableEvent::EditingChange(None));
                     }
@@ -489,6 +493,28 @@ impl Dt {
                         other => other,
                     };
                     st.defs = defs;
+                }
+                // Keep an open native edit bound to its original column or cancel if removed.
+                if let Some(pos) = dt.native_editing.get_untracked() {
+                    let remapped = dt.editing_origin.get().and_then(|(origin_ds, orig_col)| {
+                        if origin_ds != dt.props.dataset_id.get_untracked() {
+                            return None;
+                        }
+                        let st = dt.st.borrow();
+                        st.defs.iter().enumerate().find_map(|(idx, col)| {
+                            let col_orig = col.data_index.map_or(idx, |i| i as usize);
+                            (col_orig == orig_col).then_some(idx)
+                        })
+                    });
+                    match remapped {
+                        Some(new_def) if new_def != pos.column as usize => {
+                            let next_pos = DataTableCellPosition::new(pos.row, new_def as u32);
+                            dt.native_editing.set(Some(next_pos));
+                            dt.cx.emit(DataTableEvent::EditingChange(Some(next_pos)));
+                        }
+                        Some(_) => {}
+                        None => dt.cancel_edit(),
+                    }
                 }
                 dt.bump_layout();
                 dt.bump_data();
@@ -1108,11 +1134,17 @@ impl Dt {
         if row >= rows || def >= cols {
             return;
         }
+        let orig_col = self.data_col_index(def);
         let initial = if let Some(ds) = self.dataset_handle() {
-            let orig_col = self.data_col_index(def);
-            ds.read()
-                .map(|g| g.cell_edit_text(row, orig_col))
-                .unwrap_or_default()
+            let Ok(guard) = ds.read() else {
+                return;
+            };
+            // Refuse text inline editing on binary (`Bytes`) cells so truncated previews
+            // can never overwrite raw binary data.
+            if guard.is_cell_binary(row, orig_col) {
+                return;
+            }
+            guard.cell_edit_text(row, orig_col)
         } else {
             let mut buf = String::new();
             self.write_cell(row, def, &mut buf);
@@ -1120,6 +1152,8 @@ impl Dt {
         };
         let pos = DataTableCellPosition::new(row as u32, def as u32);
         self.skip_blur_commit.set(false);
+        self.editing_origin
+            .set(Some((self.props.dataset_id.get_untracked(), orig_col)));
         self.edit_draft.set(initial);
         self.native_editing.set(Some(pos));
         self.cx.emit(DataTableEvent::EditingChange(Some(pos)));
@@ -1131,6 +1165,7 @@ impl Dt {
             return;
         }
         self.skip_blur_commit.set(true);
+        self.editing_origin.set(None);
         self.native_editing.set(None);
         self.cx.emit(DataTableEvent::EditingChange(None));
         self.focus_table();
@@ -1156,9 +1191,14 @@ impl Dt {
         let row = pos.row as usize;
         let def = pos.column as usize;
         let draft = self.edit_draft.get_untracked();
-        let orig_col = self.data_col_index(def);
+        let current_ds_id = self.props.dataset_id.get_untracked();
+        let valid_origin = self
+            .editing_origin
+            .get()
+            .filter(|(origin_ds, _)| *origin_ds == current_ds_id);
 
-        if let Some(ds) = self.dataset_handle()
+        if let Some((_, orig_col)) = valid_origin
+            && let Some(ds) = self.dataset_handle()
             && let Ok(mut g) = ds.write()
             && g.set_cell_from_input(row, orig_col, &draft)
         {
@@ -1177,6 +1217,7 @@ impl Dt {
 
         if advance == CommitAdvance::None {
             self.skip_blur_commit.set(true);
+            self.editing_origin.set(None);
             self.native_editing.set(None);
             self.cx.emit(DataTableEvent::EditingChange(None));
             self.focus_table();
@@ -1191,6 +1232,8 @@ impl Dt {
             let col_count = st.columns.len();
             next_editable_cell(row, display_col, advance, row_count, col_count)
                 .map(|(nr, nd)| (nr, st.columns.def(nd)))
+                // Treat an unchanged position at the first/last cell as the end of navigation.
+                .filter(|&(nr, n_def)| nr != row || n_def != def)
         };
 
         if let Some((next_row, next_def)) = next_target {
@@ -1202,8 +1245,15 @@ impl Dt {
                 }),
                 true,
             );
+            self.editing_origin.set(None);
+            self.native_editing.set(None);
             self.start_edit(next_row, next_def);
+            if self.native_editing.get_untracked().is_none() {
+                self.cx.emit(DataTableEvent::EditingChange(None));
+                self.focus_table();
+            }
         } else {
+            self.editing_origin.set(None);
             self.native_editing.set(None);
             self.cx.emit(DataTableEvent::EditingChange(None));
             self.focus_table();
@@ -1213,6 +1263,11 @@ impl Dt {
     /// Sets `(row, def)` directly to SQL `NULL` in the bound `GridDataset`.
     pub(crate) fn set_cell_null(&self, row: usize, def: usize) {
         if !self.props.editable.get_untracked() {
+            return;
+        }
+        let rows = untracked(|| self.row_count());
+        let cols = self.st.borrow().defs.len();
+        if row >= rows || def >= cols {
             return;
         }
         let orig_col = self.data_col_index(def);

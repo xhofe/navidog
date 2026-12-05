@@ -37,12 +37,25 @@ pub struct DatasetRowSnapshot {
     pub deleted: bool,
 }
 
+/// Lossless single-cell detail returned for Copy Cell and the Value Drawer.
+/// Preserves exact integer/decimal text without JS IEEE-754 number rounding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatasetCellDetail {
+    pub kind: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<Vec<u8>>,
+}
+
 /// Tabular dataset with O(1) cell reads and staged insert/update/delete overlays.
 #[derive(Debug, Clone)]
 pub struct GridDataset {
     columns: Vec<ResultColumn>,
     base_rows: Vec<Vec<CellValue>>,
     overrides: HashMap<(usize, usize), CellValue>,
+    /// Tracks base row indices in the order they first acquired pending updates.
+    dirty_row_order: Vec<usize>,
     deleted_rows: HashSet<usize>,
     inserted_rows: Vec<Vec<CellValue>>,
     rev: u64,
@@ -54,6 +67,7 @@ impl GridDataset {
             columns,
             base_rows,
             overrides: HashMap::new(),
+            dirty_row_order: Vec::new(),
             deleted_rows: HashSet::new(),
             inserted_rows: Vec::new(),
             rev: 1,
@@ -90,6 +104,10 @@ impl GridDataset {
 
     pub fn is_cell_dirty(&self, row: usize, col: usize) -> bool {
         row < self.base_rows.len() && self.overrides.contains_key(&(row, col))
+    }
+
+    pub fn is_cell_binary(&self, row: usize, col: usize) -> bool {
+        matches!(self.cell(row, col), Some(CellValue::Bytes(_)))
     }
 
     /// Returns the effective cell value at `(row, col)` (applying staged overrides/inserts).
@@ -129,6 +147,26 @@ impl GridDataset {
         parse_cell_from_input(raw, existing, col_type)
     }
 
+    /// Returns lossless cell detail (exact string representation + raw bytes for binary cells).
+    pub fn cell_detail(&self, row: usize, col: usize) -> Option<DatasetCellDetail> {
+        let cell = self.cell(row, col)?;
+        let (kind, text, bytes) = match cell {
+            CellValue::Null => ("null", "NULL".to_owned(), None),
+            CellValue::Bool(v) => ("bool", if *v { "true" } else { "false" }.to_owned(), None),
+            CellValue::Int(v) => ("int", v.to_string(), None),
+            CellValue::Uint(v) => ("uint", v.to_string(), None),
+            CellValue::Float(v) => ("float", v.to_string(), None),
+            CellValue::Text(s) => ("text", s.clone(), None),
+            CellValue::Json(s) => ("json", s.clone(), None),
+            CellValue::Bytes(b) => ("bytes", cell.display_text(), Some(b.clone())),
+        };
+        Some(DatasetCellDetail {
+            kind: kind.to_owned(),
+            text,
+            bytes,
+        })
+    }
+
     /// Sets a typed cell value directly. Reverts base overrides when matching original value.
     pub fn set_cell_value(&mut self, row: usize, col: usize, value: CellValue) -> bool {
         if col >= self.columns.len() {
@@ -142,8 +180,14 @@ impl GridDataset {
             }
             if orig == Some(&value) {
                 self.overrides.remove(&(row, col));
+                if !self.overrides.keys().any(|&(r, _)| r == row) {
+                    self.dirty_row_order.retain(|&r| r != row);
+                }
             } else {
                 self.overrides.insert((row, col), value);
+                if !self.dirty_row_order.contains(&row) {
+                    self.dirty_row_order.push(row);
+                }
             }
             self.rev += 1;
             return true;
@@ -163,10 +207,14 @@ impl GridDataset {
         false
     }
 
-    /// Commits raw text from an inline editor into `(row, col)`.
-    /// Keeps SQL `NULL` untouched when the draft remains empty.
+    /// Commits raw text from an inline editor or drawer into `(row, col)`.
+    /// Keeps SQL `NULL` untouched when the draft remains empty, and refuses to overwrite
+    /// binary `Bytes` cells with plain text.
     pub fn set_cell_from_input(&mut self, row: usize, col: usize, raw: &str) -> bool {
         let existing = self.cell(row, col);
+        if matches!(existing, Some(CellValue::Bytes(_))) {
+            return false;
+        }
         let was_null = matches!(existing, None | Some(CellValue::Null));
         if was_null && raw.is_empty() {
             return false;
@@ -251,8 +299,42 @@ impl GridDataset {
             return false;
         }
         self.overrides.clear();
+        self.dirty_row_order.clear();
         self.deleted_rows.clear();
         self.inserted_rows.clear();
+        self.rev += 1;
+        true
+    }
+
+    /// Folds committed staged changes into `base_rows` and clears pending state so a
+    /// subsequent refresh failure can never replay already-committed inserts/updates.
+    pub fn mark_changes_applied(&mut self) -> bool {
+        if self.overrides.is_empty()
+            && self.deleted_rows.is_empty()
+            && self.inserted_rows.is_empty()
+        {
+            return false;
+        }
+        let col_count = self.columns.len();
+        for ((row, col), val) in self.overrides.drain() {
+            if let Some(base_row) = self.base_rows.get_mut(row) {
+                if col >= base_row.len() {
+                    base_row.resize(col_count, CellValue::Null);
+                }
+                base_row[col] = val;
+            }
+        }
+        self.dirty_row_order.clear();
+
+        let mut deleted: Vec<usize> = self.deleted_rows.drain().collect();
+        deleted.sort_unstable_by(|a, b| b.cmp(a));
+        for row in deleted {
+            if row < self.base_rows.len() {
+                self.base_rows.remove(row);
+            }
+        }
+
+        self.base_rows.append(&mut self.inserted_rows);
         self.rev += 1;
         true
     }
@@ -295,6 +377,9 @@ impl GridDataset {
                 let val = if treat_null_literal && raw == "NULL" {
                     CellValue::Null
                 } else {
+                    if self.is_cell_binary(target_row, orig_col) {
+                        continue;
+                    }
                     self.parse_input_for(target_row, orig_col, raw)
                 };
                 if self.set_cell_value(target_row, orig_col, val) {
@@ -495,13 +580,10 @@ impl GridDataset {
             }
         }
 
-        let mut modified_rows: BTreeSet<usize> = BTreeSet::new();
-        for &(r_idx, _) in self.overrides.keys() {
-            if r_idx < self.base_rows.len() && !self.deleted_rows.contains(&r_idx) {
-                modified_rows.insert(r_idx);
+        for &r_idx in &self.dirty_row_order {
+            if r_idx >= self.base_rows.len() || self.deleted_rows.contains(&r_idx) {
+                continue;
             }
-        }
-        for r_idx in modified_rows {
             let Some(orig_row) = self.base_rows.get(r_idx) else {
                 continue;
             };
@@ -627,8 +709,6 @@ pub fn parse_cell_from_input(
                 } else if lower.contains("float")
                     || lower.contains("double")
                     || lower.contains("real")
-                    || lower.contains("dec")
-                    || lower.contains("num")
                 {
                     if let Ok(v) = trimmed.parse::<f64>()
                         && v.is_finite()
@@ -784,5 +864,96 @@ mod tests {
         assert!(get_dataset(id).is_some());
         assert!(remove_dataset(id));
         assert!(get_dataset(id).is_none());
+    }
+
+    #[test]
+    fn preserves_binary_exact_numeric_update_order_and_mark_applied() {
+        let cols = vec![
+            ResultColumn {
+                name: "id".into(),
+                data_type: "BIGINT".into(),
+                primary_key: true,
+                foreign_key: false,
+                nullable: false,
+                comment: None,
+            },
+            ResultColumn {
+                name: "amount".into(),
+                data_type: "NUMERIC(20,0)".into(),
+                primary_key: false,
+                foreign_key: false,
+                nullable: true,
+                comment: None,
+            },
+            ResultColumn {
+                name: "payload".into(),
+                data_type: "BLOB".into(),
+                primary_key: false,
+                foreign_key: false,
+                nullable: true,
+                comment: None,
+            },
+        ];
+        let payload = vec![0xDE, 0xAD, 0xBE, 0xEF];
+        let mut ds = GridDataset::new(
+            cols,
+            vec![
+                vec![CellValue::Int(1), CellValue::Null, CellValue::Bytes(payload.clone())],
+                vec![CellValue::Int(2), CellValue::Null, CellValue::Null],
+            ],
+        );
+
+        // Binary cell cannot be overwritten via plain-text input
+        assert!(ds.is_cell_binary(0, 2));
+        assert!(!ds.set_cell_from_input(0, 2, "corrupted"));
+        assert_eq!(ds.cell(0, 2), Some(&CellValue::Bytes(payload.clone())));
+
+        // NUMERIC(20,0) NULL cell keeps exact text without f64 rounding
+        assert!(ds.set_cell_from_input(0, 1, "9007199254740993"));
+        assert_eq!(
+            ds.cell(0, 1),
+            Some(&CellValue::Text("9007199254740993".into()))
+        );
+
+        // Lossless cell_detail preserves full 64-bit integer and raw bytes
+        assert!(ds.set_cell_from_input(0, 0, "9007199254740993"));
+        let int_detail = ds.cell_detail(0, 0).unwrap();
+        assert_eq!(int_detail.kind, "int");
+        assert_eq!(int_detail.text, "9007199254740993");
+        let bin_detail = ds.cell_detail(0, 2).unwrap();
+        assert_eq!(bin_detail.kind, "bytes");
+        assert_eq!(bin_detail.bytes, Some(payload));
+
+        // Reset and verify first-edit ordering (row 1 edited before row 0 -> 2->3 before 1->2)
+        ds.discard_changes();
+        assert!(ds.set_cell_from_input(1, 0, "3"));
+        assert!(ds.set_cell_from_input(0, 0, "2"));
+        let changes = ds.build_row_changes();
+        assert_eq!(changes.len(), 2);
+        match &changes[0] {
+            RowChange::Update { key, changes } => {
+                assert_eq!(key.get("id"), Some(&CellValue::Int(2)));
+                assert_eq!(changes.get("id"), Some(&CellValue::Int(3)));
+            }
+            other => panic!("expected first update for id=2, got {other:?}"),
+        }
+        match &changes[1] {
+            RowChange::Update { key, changes } => {
+                assert_eq!(key.get("id"), Some(&CellValue::Int(1)));
+                assert_eq!(changes.get("id"), Some(&CellValue::Int(2)));
+            }
+            other => panic!("expected second update for id=1, got {other:?}"),
+        }
+
+        // mark_changes_applied folds committed mutations and clears pending changes
+        let ins_row = ds.add_empty_row().unwrap();
+        assert!(ds.set_cell_from_input(ins_row, 0, "4"));
+        assert!(ds.mark_changes_applied());
+        assert_eq!(ds.pending_change_count(), 0);
+        assert_eq!(ds.row_count(), 3);
+        assert_eq!(ds.cell(0, 0), Some(&CellValue::Int(2)));
+        assert_eq!(ds.cell(1, 0), Some(&CellValue::Int(3)));
+        assert_eq!(ds.cell(2, 0), Some(&CellValue::Int(4)));
+        assert!(ds.build_row_changes().is_empty());
     }
 }

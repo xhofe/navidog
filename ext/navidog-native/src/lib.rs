@@ -871,6 +871,11 @@ impl NavidogDb {
                 .apply_changes(database.as_deref(), schema.as_deref(), &table, &changes)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
+            // Fold committed changes into base_rows immediately so a subsequent refresh
+            // failure can never replay already-committed inserts/updates/deletes.
+            if let Ok(mut guard) = ds.write() {
+                guard.mark_changes_applied();
+            }
             to_json(&executed)
         })
         .await
@@ -1223,7 +1228,7 @@ impl NavidogDataset {
         to_json(&guard.stats())
     }
 
-    /// Reads one typed `CellValue` on demand (used by Value Drawer / Copy Cell).
+    /// Reads one typed `CellValue` on demand.
     pub fn get_cell(dataset_id: u64, row: u32, col: u32) -> Result<String, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
@@ -1231,6 +1236,16 @@ impl NavidogDataset {
             .read()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
         to_json(&guard.cell(row as usize, col as usize))
+    }
+
+    /// Reads lossless cell text, kind, and raw bytes (if binary) without JS numeric rounding.
+    pub fn get_cell_detail(dataset_id: u64, row: u32, col: u32) -> Result<String, String> {
+        let ds = get_dataset(dataset_id)
+            .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
+        let guard = ds
+            .read()
+            .map_err(|_| "dataset lock poisoned".to_owned())?;
+        to_json(&guard.cell_detail(row as usize, col as usize))
     }
 
     /// Reads one row's values, original values, dirty columns, and delete status (Inspector Row Details).

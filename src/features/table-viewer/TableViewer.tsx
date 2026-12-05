@@ -12,9 +12,7 @@ import {
   type DatasetMutationSummary,
 } from "../../components";
 import {
-  formatCellDisplay,
   nativeApi,
-  parseCellFromInput,
   type FilterCondition,
   type PageResult,
   type SortSpec,
@@ -81,9 +79,11 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const loading = signal(false);
   const errorMsg = signal<string | null>(null);
 
-  // Track latest dataset ID in a plain variable so reload/unmount always disposes prior memory.
+  // Track latest dataset ID and closure state in plain variables so reload/unmount
+  // always disposes prior or late-arriving native memory.
   let activeDatasetId: number | null = null;
   let loadSeq = 0;
+  let closed = false;
 
   const disposeActiveDataset = () => {
     if (activeDatasetId !== null) {
@@ -93,6 +93,8 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   };
 
   cleanup(() => {
+    closed = true;
+    loadSeq++;
     disposeActiveDataset();
   });
 
@@ -125,7 +127,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
 
   const loadPage = async () => {
     const c = conn();
-    if (!c || !connectedStatus()[c.id]) return;
+    if (closed || !c || !connectedStatus()[c.id]) return;
     const reqSeq = ++loadSeq;
     loading.set(true);
     errorMsg.set(null);
@@ -141,7 +143,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         filterCombinator: filterCombinator(),
         sorts: sorts(),
       });
-      if (reqSeq !== loadSeq) {
+      if (closed || reqSeq !== loadSeq) {
         nativeApi.disposeDataset(res.datasetId);
         return;
       }
@@ -255,12 +257,19 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         props.tab.database ?? c.database ?? null,
         props.tab.schema ?? null,
       );
+      if (closed) return;
+      // Sync cleared pending state immediately so a refresh failure cannot replay committed changes.
+      if (activeDatasetId === dsId) {
+        applyMutationStats(nativeApi.datasetStats(dsId));
+      }
       previewOpen.set(false);
       await loadPage();
     } catch (err) {
-      errorMsg.set(err instanceof Error ? err.message : String(err));
+      if (!closed) {
+        errorMsg.set(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      applying.set(false);
+      if (!closed) applying.set(false);
     }
   };
 
@@ -278,22 +287,22 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const openValueDrawer = (row: number, col: number) => {
     const dsId = pageData()?.datasetId;
     if (dsId == null) return;
-    const cell = nativeApi.getDatasetCell(dsId, row, col);
+    const detail = nativeApi.getDatasetCellDetail(dsId, row, col);
     drawerCell.set({ row, col });
-    if (!cell || cell.type === "null") {
+    if (!detail || detail.kind === "null") {
       drawerFormat.set("text");
       drawerText.set("");
       return;
     }
-    if (cell.type === "bytes") {
+    if (detail.kind === "bytes") {
       drawerFormat.set("hex");
-      drawerText.set(bytesToHexDump(cell.value));
+      drawerText.set(bytesToHexDump(detail.bytes ?? []));
       return;
     }
-    const str = formatCellDisplay(cell);
+    const str = detail.text;
     const trimmed = str.trim();
     if (
-      cell.type === "json" ||
+      detail.kind === "json" ||
       (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
       (trimmed.startsWith("[") && trimmed.endsWith("]"))
     ) {
@@ -310,13 +319,8 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     const target = drawerCell();
     const dsId = pageData()?.datasetId;
     if (!target || dsId == null || !canEdit()) return;
-    const existing = nativeApi.getDatasetCell(dsId, target.row, target.col) ?? undefined;
-    const stats = nativeApi.setDatasetCell(
-      dsId,
-      target.row,
-      target.col,
-      parseCellFromInput(drawerText(), existing),
-    );
+    // Submit lossless text directly to Rust so exact 64-bit integers and decimals are never rounded.
+    const stats = nativeApi.setDatasetCellInput(dsId, target.row, target.col, drawerText());
     applyMutationStats(stats);
     drawerCell.set(null);
   };
@@ -594,12 +598,12 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
           const dsId = pageData()?.datasetId;
           drawerFormat.set(nextFmt);
           if (!target || dsId == null) return;
-          const cell = nativeApi.getDatasetCell(dsId, target.row, target.col);
+          const detail = nativeApi.getDatasetCellDetail(dsId, target.row, target.col);
           if (nextFmt === "json") {
             drawerText.set(tryPrettyJson(drawerText()).formatted);
           } else if (nextFmt === "hex") {
-            if (cell?.type === "bytes") {
-              drawerText.set(bytesToHexDump(cell.value));
+            if (detail?.kind === "bytes") {
+              drawerText.set(bytesToHexDump(detail.bytes ?? []));
             } else {
               const bytes = Array.from(drawerText()).map((ch) => ch.charCodeAt(0) & 0xff);
               drawerText.set(bytesToHexDump(bytes));

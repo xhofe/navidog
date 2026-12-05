@@ -9,7 +9,6 @@ import {
   type DataTableSelection,
 } from "navidog-data-table";
 import {
-  formatCellDisplay,
   nativeApi,
   type Dialect,
   type ResultColumn,
@@ -227,8 +226,8 @@ export function DataGrid(props: DataGridProps) {
   const copySingleCell = (row: number, origCol: number) => {
     const dsId = props.datasetId;
     if (dsId == null) return;
-    const cell = nativeApi.getDatasetCell(dsId, row, origCol);
-    void Clipboard.writeText(cell && cell.type !== "null" ? formatCellDisplay(cell) : "NULL");
+    const detail = nativeApi.getDatasetCellDetail(dsId, row, origCol);
+    void Clipboard.writeText(detail ? detail.text : "NULL");
   };
 
   const pasteMatrixFromClipboard = async () => {
@@ -236,6 +235,8 @@ export function DataGrid(props: DataGridProps) {
     if (!props.editable || dsId == null) return;
     const text = await Clipboard.readText();
     if (!text) return;
+    // Revalidate after awaiting clipboard in case the grid switched datasets or became read-only.
+    if (!props.editable || props.datasetId !== dsId) return;
     const sel = selection();
     const disp = displayColumns();
     const anchorRow = sel?.range?.start.row ?? sel?.row ?? 0;

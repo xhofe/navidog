@@ -8,7 +8,7 @@ pub mod tunnel;
 pub mod types;
 
 pub use dataset::{
-    DatasetRowSnapshot, DatasetStats, GridDataset, get_dataset, insert_dataset,
+    DatasetCellDetail, DatasetRowSnapshot, DatasetStats, GridDataset, get_dataset, insert_dataset,
     parse_cell_from_input, remove_dataset,
 };
 pub use sql_helpers::{
