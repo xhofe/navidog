@@ -702,6 +702,12 @@ pub fn parse_cell_from_input(
                     if trimmed.eq_ignore_ascii_case("false") || trimmed == "0" {
                         return CellValue::Bool(false);
                     }
+                } else if lower.contains("unsigned")
+                    && (lower.contains("int") || lower.contains("serial"))
+                {
+                    if let Ok(v) = trimmed.parse::<u64>() {
+                        return CellValue::Uint(v);
+                    }
                 } else if lower.contains("int") || lower.contains("serial") {
                     if let Ok(v) = trimmed.parse::<i64>() {
                         return CellValue::Int(v);
@@ -856,6 +862,18 @@ mod tests {
         assert!(ds.discard_changes());
         assert_eq!(ds.row_count(), 2);
         assert_eq!(ds.pending_change_count(), 0);
+    }
+
+    #[test]
+    fn parses_unsigned_bigint_above_i64_max_as_uint() {
+        assert_eq!(
+            parse_cell_from_input(
+                "18446744073709551615",
+                Some(&CellValue::Null),
+                Some("bigint unsigned")
+            ),
+            CellValue::Uint(u64::MAX)
+        );
     }
 
     #[test]
