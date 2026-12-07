@@ -1,5 +1,6 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -32,9 +33,98 @@ struct PgConnectSpec {
     ca_cert_path: Option<String>,
 }
 
+const MAX_CACHED_PG_CLIENTS: usize = 6;
+
 struct PgClientEntry {
     client: Arc<Client>,
     task: JoinHandle<()>,
+}
+
+/// Bounded LRU pool of per-database PostgreSQL clients.
+/// Uses a synchronous mutex (never held across `.await`) so `Drop` always aborts all tasks reliably.
+struct PgClientPool {
+    entries: HashMap<String, PgClientEntry>,
+    lru: VecDeque<String>,
+    max_clients: usize,
+}
+
+impl PgClientPool {
+    fn new(max_clients: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            lru: VecDeque::new(),
+            max_clients: max_clients.max(1),
+        }
+    }
+
+    fn touch(&mut self, db: &str) {
+        if let Some(pos) = self.lru.iter().position(|k| k == db) {
+            self.lru.remove(pos);
+        }
+        self.lru.push_back(db.to_owned());
+    }
+
+    fn get_live(&mut self, db: &str) -> Option<Arc<Client>> {
+        let is_live = self
+            .entries
+            .get(db)
+            .is_some_and(|e| !e.client.is_closed());
+        if is_live {
+            self.touch(db);
+            return self.entries.get(db).map(|e| Arc::clone(&e.client));
+        }
+        if let Some(dead) = self.entries.remove(db) {
+            dead.task.abort();
+            self.lru.retain(|k| k != db);
+        }
+        None
+    }
+
+    /// Inserts a newly established client unless another caller already raced and installed a live one.
+    /// Returns the winning `Arc<Client>` and aborts any evicted or duplicate connection task.
+    fn insert_or_reuse(
+        &mut self,
+        db: String,
+        entry: PgClientEntry,
+        protected_db: Option<&str>,
+    ) -> Arc<Client> {
+        if let Some(existing) = self.entries.get(&db)
+            && !existing.client.is_closed()
+        {
+            entry.task.abort();
+            let client = Arc::clone(&existing.client);
+            self.touch(&db);
+            return client;
+        }
+        let client = Arc::clone(&entry.client);
+        if let Some(old) = self.entries.insert(db.clone(), entry) {
+            old.task.abort();
+        }
+        self.touch(&db);
+
+        while self.entries.len() > self.max_clients {
+            let victim_idx = self
+                .lru
+                .iter()
+                .position(|k| k != &db && protected_db != Some(k.as_str()));
+            let Some(idx) = victim_idx else {
+                break;
+            };
+            if let Some(victim_db) = self.lru.remove(idx)
+                && let Some(evicted) = self.entries.remove(&victim_db)
+            {
+                evicted.task.abort();
+            }
+        }
+        client
+    }
+
+    fn abort_all(&mut self) {
+        self.lru.clear();
+        for (_, entry) in self.entries.drain() {
+            entry.task.abort();
+        }
+    }
 }
 
 async fn connect_pg_client(spec: &PgConnectSpec, dbname: &str) -> Result<PgClientEntry> {
@@ -142,14 +232,16 @@ impl Driver for PostgresDriver {
         };
 
         let initial = connect_pg_client(&spec, &default_database).await?;
-        let mut clients = HashMap::new();
-        clients.insert(default_database.clone(), initial);
+        let mut pool = PgClientPool::new(MAX_CACHED_PG_CLIENTS);
+        pool.insert_or_reuse(default_database.clone(), initial, None);
 
         Ok(Box::new(PostgresSession {
             spec,
             default_database: default_database.clone(),
-            clients: Mutex::new(clients),
+            clients: StdMutex::new(pool),
+            connect_gate: Mutex::new(()),
             tx_database: Mutex::new(default_database),
+            in_tx: AtomicBool::new(false),
             _tunnel: tunnel,
         }))
     }
@@ -158,10 +250,14 @@ impl Driver for PostgresDriver {
 pub struct PostgresSession {
     spec: PgConnectSpec,
     default_database: String,
-    /// PostgreSQL connections are bound to a single database; cache one client per database
+    /// PostgreSQL connections are bound to a single database; LRU-cache clients per database
     /// while sharing the underlying SSH tunnel and TLS configuration.
-    clients: Mutex<HashMap<String, PgClientEntry>>,
+    clients: StdMutex<PgClientPool>,
+    /// Serializes concurrent cache-miss connects so parallel requests for the same database
+    /// reuse a single newly opened connection instead of racing.
+    connect_gate: Mutex<()>,
     tx_database: Mutex<String>,
+    in_tx: AtomicBool,
     _tunnel: Option<SshTunnel>,
 }
 
@@ -175,32 +271,46 @@ impl PostgresSession {
 
     async fn client_for(&self, database: Option<&str>) -> Result<Arc<Client>> {
         let db = self.resolve_database(database).to_owned();
-        let guard = self.clients.lock().await;
-        if let Some(entry) = guard.get(&db)
-            && !entry.client.is_closed()
+        if let Some(client) = self
+            .clients
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_live(&db)
         {
-            return Ok(Arc::clone(&entry.client));
+            return Ok(client);
         }
-        // Drop lock while establishing a new TCP/TLS connection to avoid blocking other DBs.
-        drop(guard);
+
+        let _gate = self.connect_gate.lock().await;
+        if let Some(client) = self
+            .clients
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_live(&db)
+        {
+            return Ok(client);
+        }
 
         let entry = connect_pg_client(&self.spec, &db).await?;
-        let client = Arc::clone(&entry.client);
-        let mut guard = self.clients.lock().await;
-        if let Some(old) = guard.insert(db, entry) {
-            old.task.abort();
-        }
+        let protected_db = if self.in_tx.load(Ordering::Acquire) {
+            Some(self.tx_database.lock().await.clone())
+        } else {
+            None
+        };
+        let client = self
+            .clients
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert_or_reuse(db, entry, protected_db.as_deref());
         Ok(client)
     }
 }
 
 impl Drop for PostgresSession {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.clients.try_lock() {
-            for (_, entry) in guard.drain() {
-                entry.task.abort();
-            }
-        }
+        self.clients
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .abort_all();
     }
 }
 
@@ -268,6 +378,55 @@ fn split_pg_statements(sql: &str) -> Vec<String> {
         .into_iter()
         .map(|s| s.text)
         .collect()
+}
+
+/// Returns true when a PostgreSQL statement may return rows with typed columns worth preparing.
+/// Utility/DDL/transaction control statements cannot be prepared or never return data rows.
+fn should_prepare_pg_statement(sql: &str) -> bool {
+    let mut s = sql.trim_start();
+    // Skip leading line or block comments to reach the leading keyword.
+    loop {
+        if let Some(rest) = s.strip_prefix("--") {
+            s = rest.split_once('\n').map(|(_, r)| r).unwrap_or("").trim_start();
+        } else if let Some(rest) = s.strip_prefix("/*") {
+            s = rest.split_once("*/").map(|(_, r)| r).unwrap_or("").trim_start();
+        } else {
+            break;
+        }
+    }
+    let first: String = s
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect::<String>()
+        .to_ascii_uppercase();
+    !matches!(
+        first.as_str(),
+        "" | "CREATE"
+            | "ALTER"
+            | "DROP"
+            | "SET"
+            | "RESET"
+            | "BEGIN"
+            | "START"
+            | "COMMIT"
+            | "END"
+            | "ROLLBACK"
+            | "SAVEPOINT"
+            | "RELEASE"
+            | "TRUNCATE"
+            | "VACUUM"
+            | "ANALYZE"
+            | "REINDEX"
+            | "GRANT"
+            | "REVOKE"
+            | "COMMENT"
+            | "CLUSTER"
+            | "DISCARD"
+            | "LOCK"
+            | "LISTEN"
+            | "UNLISTEN"
+            | "NOTIFY"
+    )
 }
 
 #[async_trait]
@@ -726,11 +885,26 @@ impl Session for PostgresSession {
     }
 
     async fn read_page(&self, req: &TableReadRequest) -> Result<PageResult> {
+        self.read_page_with_meta(req, None).await
+    }
+
+    async fn read_page_with_meta(
+        &self,
+        req: &TableReadRequest,
+        cached_meta: Option<&TableMetadata>,
+    ) -> Result<PageResult> {
         let start = Instant::now();
         let db = req.database.as_deref();
         let client = self.client_for(db).await?;
         let sc = req.schema.as_deref().filter(|s| !s.is_empty()).unwrap_or("public");
-        let meta = self.describe_table(db, Some(sc), &req.table).await.ok();
+        let owned_meta;
+        let meta = match cached_meta {
+            Some(m) => Some(m),
+            None => {
+                owned_meta = self.describe_table(db, Some(sc), &req.table).await.ok();
+                owned_meta.as_ref()
+            }
+        };
         let fk_cols: std::collections::HashSet<String> = meta
             .as_ref()
             .map(|m| {
@@ -866,19 +1040,23 @@ impl Session for PostgresSession {
 
         for stmt_sql in statements {
             let start = Instant::now();
-            // Prepare only to enrich column type metadata when PostgreSQL supports it
-            // (utility/DDL statements like SET, SHOW, CREATE TABLE cannot be prepared).
-            let prepared_types: Option<Vec<String>> = client
-                .prepare(&stmt_sql)
-                .await
-                .ok()
-                .filter(|s| !s.columns().is_empty())
-                .map(|s| {
-                    s.columns()
-                        .iter()
-                        .map(|c| pg_type_display_name(c.type_()))
-                        .collect()
-                });
+            // Prepare only to enrich column type metadata when PostgreSQL supports it;
+            // skip the round-trip for utility/DDL/tx statements that cannot be prepared or return no rows.
+            let prepared_types: Option<Vec<String>> = if should_prepare_pg_statement(&stmt_sql) {
+                client
+                    .prepare(&stmt_sql)
+                    .await
+                    .ok()
+                    .filter(|s| !s.columns().is_empty())
+                    .map(|s| {
+                        s.columns()
+                            .iter()
+                            .map(|c| pg_type_display_name(c.type_()))
+                            .collect()
+                    })
+            } else {
+                None
+            };
 
             let msgs = client.simple_query(&stmt_sql).await?;
             let mut cur_cols: Vec<ResultColumn> = Vec::new();
@@ -989,6 +1167,7 @@ impl Session for PostgresSession {
         let db = self.tx_database.lock().await.clone();
         let client = self.client_for(Some(&db)).await?;
         client.batch_execute("BEGIN;").await?;
+        self.in_tx.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -996,6 +1175,7 @@ impl Session for PostgresSession {
         let db = self.tx_database.lock().await.clone();
         let client = self.client_for(Some(&db)).await?;
         client.batch_execute("COMMIT;").await?;
+        self.in_tx.store(false, Ordering::Release);
         Ok(())
     }
 
@@ -1003,6 +1183,7 @@ impl Session for PostgresSession {
         let db = self.tx_database.lock().await.clone();
         let client = self.client_for(Some(&db)).await?;
         client.batch_execute("ROLLBACK;").await?;
+        self.in_tx.store(false, Ordering::Release);
         Ok(())
     }
 
@@ -1331,5 +1512,16 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn skips_speculative_prepare_for_ddl_and_tx_statements() {
+        assert!(should_prepare_pg_statement("SELECT * FROM users"));
+        assert!(should_prepare_pg_statement("-- lead comment\nWITH cte AS (SELECT 1) SELECT * FROM cte"));
+        assert!(should_prepare_pg_statement("/* block */ INSERT INTO t VALUES (1) RETURNING id"));
+        assert!(!should_prepare_pg_statement("CREATE TABLE t (id INT)"));
+        assert!(!should_prepare_pg_statement("-- tx\nBEGIN"));
+        assert!(!should_prepare_pg_statement("SET search_path TO public"));
+        assert!(!should_prepare_pg_statement("ALTER TABLE t ADD COLUMN x INT"));
     }
 }

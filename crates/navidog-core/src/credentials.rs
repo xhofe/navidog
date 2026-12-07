@@ -60,7 +60,7 @@ pub trait CredentialStore: Send + Sync {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct VaultFile {
     #[serde(default)]
     crypto: CryptoMode,
@@ -80,6 +80,7 @@ pub struct SecretVault {
     path: PathBuf,
     use_keychain: bool,
     cached_key: Arc<Mutex<Option<Key>>>,
+    cached_file: Arc<Mutex<Option<VaultFile>>>,
 }
 
 /// Backwards-compatible alias for callers expecting `KeyringStore`.
@@ -94,6 +95,7 @@ impl SecretVault {
             path,
             use_keychain: true,
             cached_key: Arc::new(Mutex::new(None)),
+            cached_file: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -106,17 +108,28 @@ impl SecretVault {
             path,
             use_keychain: false,
             cached_key: Arc::new(Mutex::new(None)),
+            cached_file: Arc::new(Mutex::new(None)),
         }
     }
 
     fn load_file(&self) -> Result<VaultFile> {
-        if !self.path.exists() {
-            return Ok(VaultFile::default());
+        if let Ok(guard) = self.cached_file.lock()
+            && let Some(cached) = guard.as_ref()
+        {
+            return Ok(cached.clone());
         }
-        let raw = fs::read_to_string(&self.path)
-            .with_context(|| format!("failed to read {}", self.path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse {}", self.path.display()))
+        let loaded = if !self.path.exists() {
+            VaultFile::default()
+        } else {
+            let raw = fs::read_to_string(&self.path)
+                .with_context(|| format!("failed to read {}", self.path.display()))?;
+            serde_json::from_str(&raw)
+                .with_context(|| format!("failed to parse {}", self.path.display()))?
+        };
+        if let Ok(mut guard) = self.cached_file.lock() {
+            *guard = Some(loaded.clone());
+        }
+        Ok(loaded)
     }
 
     fn save_file(&self, vault: &VaultFile) -> Result<()> {
@@ -130,6 +143,9 @@ impl SecretVault {
             let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
         }
         fs::rename(&tmp, &self.path)?;
+        if let Ok(mut guard) = self.cached_file.lock() {
+            *guard = Some(vault.clone());
+        }
         Ok(())
     }
 
