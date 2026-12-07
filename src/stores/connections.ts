@@ -12,6 +12,7 @@ import {
   type ResultColumn,
   type SavedQueryFile,
   type SchemaInfo,
+  type SqlHistoryEntry,
   type SqlSnippet,
   type TableMetadata,
   type VaultStatus,
@@ -45,6 +46,8 @@ export interface InspectorTarget {
   summary?: ObjectSummary;
   metadata?: TableMetadata | null;
   ddl?: string | null;
+  ddlLoaded?: boolean;
+  ddlLoading?: boolean;
   loading?: boolean;
 }
 
@@ -66,12 +69,82 @@ export const loadingScopes = signal<Record<string, boolean>>({});
 /** Non-reactive cache of already-loaded object & schema scopes to avoid re-fetching on tree re-expand. */
 const loadedObjectScopes = new Set<string>();
 const loadedSchemaScopes = new Set<string>();
-/** Non-reactive cache of inspected object metadata/DDL to avoid re-fetching when switching objects. */
+/** Bounded LRU cache of inspected object metadata/DDL to avoid unbounded growth across long sessions. */
+const MAX_INSPECTED_CACHE = 64;
 const inspectedObjectCache = new Map<
   string,
-  { metadata: TableMetadata | null; ddl: string | null }
+  { metadata: TableMetadata | null; ddl: string | null; ddlLoaded: boolean }
 >();
 let inspectRequestSeq = 0;
+
+function getInspectedCache(key: string) {
+  const hit = inspectedObjectCache.get(key);
+  if (!hit) return undefined;
+  inspectedObjectCache.delete(key);
+  inspectedObjectCache.set(key, hit);
+  return hit;
+}
+
+function setInspectedCache(
+  key: string,
+  val: { metadata: TableMetadata | null; ddl: string | null; ddlLoaded: boolean },
+): void {
+  if (inspectedObjectCache.has(key)) inspectedObjectCache.delete(key);
+  inspectedObjectCache.set(key, val);
+  while (inspectedObjectCache.size > MAX_INSPECTED_CACHE) {
+    const oldest = inspectedObjectCache.keys().next().value;
+    if (oldest === undefined) break;
+    inspectedObjectCache.delete(oldest);
+  }
+}
+
+/** Shared bounded completion column cache keyed by `connId::db::schema::table`. */
+const MAX_COMPLETION_TABLES = 256;
+const completionColumnsCache = new Map<string, string[]>();
+
+export function completionTableKey(
+  connectionId: string,
+  database: string | null | undefined,
+  schema: string | null | undefined,
+  table: string,
+): string {
+  return `${connectionId}::${database ?? ""}::${schema ?? ""}::${table}`;
+}
+
+export function getCachedTableColumns(key: string): string[] | undefined {
+  const hit = completionColumnsCache.get(key);
+  if (!hit) return undefined;
+  completionColumnsCache.delete(key);
+  completionColumnsCache.set(key, hit);
+  return hit;
+}
+
+export function setCachedTableColumns(key: string, columns: string[]): void {
+  if (completionColumnsCache.has(key)) completionColumnsCache.delete(key);
+  completionColumnsCache.set(key, columns);
+  while (completionColumnsCache.size > MAX_COMPLETION_TABLES) {
+    const oldest = completionColumnsCache.keys().next().value;
+    if (oldest === undefined) break;
+    completionColumnsCache.delete(oldest);
+  }
+}
+
+function clearCompletionColumnsForPrefix(prefix: string): void {
+  for (const key of completionColumnsCache.keys()) {
+    if (key.startsWith(prefix)) completionColumnsCache.delete(key);
+  }
+}
+
+/** Shared SQL execution history signal (avoids duplicating 100 entries per open Query tab). */
+export const sqlHistory = signal<SqlHistoryEntry[]>([]);
+
+export function refreshSqlHistory(limit = 100): void {
+  try {
+    sqlHistory.set(nativeApi.listHistory(limit));
+  } catch {
+    // Ignore if store not ready
+  }
+}
 
 function clearLoadedScopesForConnection(connectionId: string): void {
   const objPrefix = `objs:${connectionId}:`;
@@ -82,10 +155,45 @@ function clearLoadedScopesForConnection(connectionId: string): void {
   for (const key of loadedSchemaScopes) {
     if (key.startsWith(scPrefix)) loadedSchemaScopes.delete(key);
   }
-  const inspPrefix = `${connectionId}::`;
   for (const key of inspectedObjectCache.keys()) {
-    if (key.startsWith(inspPrefix)) inspectedObjectCache.delete(key);
+    if (key.startsWith(scPrefix)) inspectedObjectCache.delete(key);
   }
+  clearCompletionColumnsForPrefix(scPrefix);
+}
+
+function omitKeysWithPrefix<T>(
+  map: Record<string, T>,
+  prefix: string,
+): Record<string, T> {
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (k.startsWith(prefix)) {
+      changed = true;
+    } else {
+      next[k] = v;
+    }
+  }
+  return changed ? next : map;
+}
+
+/** Releases all cached databases, schemas, objects, saved queries, and quick-open entries for a connection. */
+export function dropConnectionCaches(connectionId: string): void {
+  clearLoadedScopesForConnection(connectionId);
+  const prefix = `${connectionId}::`;
+  databasesByConn.update((m) => {
+    if (!(connectionId in m)) return m;
+    const copy = { ...m };
+    delete copy[connectionId];
+    return copy;
+  });
+  schemasByConnDb.update((m) => omitKeysWithPrefix(m, prefix));
+  objectsByScope.update((m) => omitKeysWithPrefix(m, prefix));
+  savedQueriesByScope.update((m) => omitKeysWithPrefix(m, prefix));
+  if (inspectorTarget()?.connectionId === connectionId) {
+    inspectorTarget.set(null);
+  }
+  syncQuickOpenEntries();
 }
 export const databasesByConn = signal<Record<string, DatabaseInfo[]>>({});
 export const schemasByConnDb = signal<Record<string, SchemaInfo[]>>({});
@@ -350,8 +458,14 @@ export function moveConnectionToGroup(connectionId: string, groupId: string | nu
 }
 
 export function removeConnectionConfig(id: string): void {
+  try {
+    nativeApi.disconnect(id);
+  } catch {
+    // ignore if not connected
+  }
   nativeApi.deleteConnection(id);
   connectedStatus.update((m) => {
+    if (!(id in m)) return m;
     const copy = { ...m };
     delete copy[id];
     return copy;
@@ -361,6 +475,7 @@ export function removeConnectionConfig(id: string): void {
     activeDatabase.set(null);
     activeSchema.set(null);
   }
+  dropConnectionCaches(id);
   loadConnectionStore();
 }
 
@@ -450,8 +565,8 @@ export function disconnectConnection(id: string): void {
   } catch {
     // ignore
   }
-  clearLoadedScopesForConnection(id);
   connectedStatus.update((m) => {
+    if (!(id in m)) return m;
     const copy = { ...m };
     delete copy[id];
     return copy;
@@ -460,6 +575,7 @@ export function disconnectConnection(id: string): void {
     activeDatabase.set(null);
     activeSchema.set(null);
   }
+  dropConnectionCaches(id);
 }
 
 export async function refreshDatabases(connectionId: string): Promise<void> {
@@ -549,6 +665,7 @@ export async function refreshAllObjects(
   for (const key of inspectedObjectCache.keys()) {
     if (key.startsWith(scopeInspPrefix)) inspectedObjectCache.delete(key);
   }
+  clearCompletionColumnsForPrefix(scopeInspPrefix);
   const kinds: ObjectKind[] =
     cfg.dialect === "sqlite"
       ? ["table", "view", "trigger"]
@@ -557,19 +674,20 @@ export async function refreshAllObjects(
         : ["table", "view", "function", "procedure", "trigger", "event"];
 
   try {
+    const batchedUpdates: Record<string, ObjectSummary[]> = {};
     await Promise.all(
       kinds.map(async (kind) => {
         try {
           const list = await nativeApi.listObjects(connectionId, kind, database, schema);
-          objectsByScope.update((m) => ({
-            ...m,
-            [scopeKey(connectionId, database, schema, kind)]: list,
-          }));
+          batchedUpdates[scopeKey(connectionId, database, schema, kind)] = list;
         } catch {
           // Some dialects/privileges restrict events or procedures; skip cleanly.
         }
       }),
     );
+    if (Object.keys(batchedUpdates).length > 0) {
+      objectsByScope.update((m) => ({ ...m, ...batchedUpdates }));
+    }
     refreshSavedQueries(connectionId, database, schema);
     loadedObjectScopes.add(loadKey);
     syncQuickOpenEntries();
@@ -605,10 +723,11 @@ export async function inspectObject(
   const cfg = getConnectionById(connectionId);
   if (!cfg) return;
   const cacheKey = `${connectionId}::${database ?? ""}::${schema ?? ""}::${kind}::${name}`;
-  const cached = !forceRefresh ? inspectedObjectCache.get(cacheKey) : undefined;
+  const cached = !forceRefresh ? getInspectedCache(cacheKey) : undefined;
+  const needDdlNow = inspectorActiveTab() === "ddl";
   const mySeq = ++inspectRequestSeq;
 
-  if (cached) {
+  if (cached && (!needDdlNow || cached.ddlLoaded)) {
     inspectorTarget.set({
       connectionId,
       dialect: cfg.dialect,
@@ -619,6 +738,8 @@ export async function inspectObject(
       summary,
       metadata: cached.metadata,
       ddl: cached.ddl,
+      ddlLoaded: cached.ddlLoaded,
+      ddlLoading: false,
       loading: false,
     });
     return;
@@ -632,19 +753,31 @@ export async function inspectObject(
     kind,
     name,
     summary,
-    metadata: null,
-    ddl: null,
-    loading: true,
+    metadata: cached?.metadata ?? null,
+    ddl: cached?.ddl ?? null,
+    ddlLoaded: cached?.ddlLoaded ?? false,
+    ddlLoading: needDdlNow,
+    loading: !cached,
   });
 
   try {
-    const [metadata, ddl] = await Promise.all([
-      kind === "table"
+    const metadataPromise = cached
+      ? Promise.resolve(cached.metadata)
+      : kind === "table"
         ? nativeApi.describeTable(connectionId, name, database, schema)
-        : Promise.resolve(null),
-      nativeApi.objectDdl(connectionId, kind, name, database, schema).catch(() => ""),
-    ]);
-    inspectedObjectCache.set(cacheKey, { metadata, ddl });
+        : Promise.resolve(null);
+    const ddlPromise = needDdlNow
+      ? nativeApi.objectDdl(connectionId, kind, name, database, schema).catch(() => "")
+      : Promise.resolve(cached?.ddl ?? null);
+    const [metadata, ddl] = await Promise.all([metadataPromise, ddlPromise]);
+    const ddlLoaded = needDdlNow || Boolean(cached?.ddlLoaded);
+    setInspectedCache(cacheKey, { metadata, ddl, ddlLoaded });
+    if (metadata && kind === "table") {
+      setCachedTableColumns(
+        completionTableKey(connectionId, database, schema, name),
+        metadata.columns.map((c) => c.name),
+      );
+    }
     if (mySeq !== inspectRequestSeq) return;
     inspectorTarget.set({
       connectionId,
@@ -656,11 +789,72 @@ export async function inspectObject(
       summary,
       metadata,
       ddl,
+      ddlLoaded,
+      ddlLoading: false,
       loading: false,
     });
   } catch {
     if (mySeq !== inspectRequestSeq) return;
-    inspectorTarget.update((cur) => (cur ? { ...cur, loading: false } : null));
+    inspectorTarget.update((cur) =>
+      cur ? { ...cur, loading: false, ddlLoading: false } : null,
+    );
+  }
+}
+
+/** Lazily loads the DDL string for the currently inspected object when the DDL tab becomes active. */
+export async function ensureInspectorDdlLoaded(): Promise<void> {
+  const cur = inspectorTarget();
+  if (
+    !cur ||
+    cur.kind === "connection" ||
+    cur.kind === "database" ||
+    cur.ddlLoaded ||
+    cur.ddlLoading
+  ) {
+    return;
+  }
+  const cacheKey = `${cur.connectionId}::${cur.database ?? ""}::${cur.schema ?? ""}::${cur.kind}::${cur.name}`;
+  const cached = getInspectedCache(cacheKey);
+  if (cached?.ddlLoaded) {
+    inspectorTarget.update((t) =>
+      t &&
+      t.connectionId === cur.connectionId &&
+      t.kind === cur.kind &&
+      t.name === cur.name
+        ? { ...t, ddl: cached.ddl, ddlLoaded: true, ddlLoading: false }
+        : t,
+    );
+    return;
+  }
+
+  const mySeq = inspectRequestSeq;
+  inspectorTarget.update((t) =>
+    t && t.connectionId === cur.connectionId && t.name === cur.name
+      ? { ...t, ddlLoading: true }
+      : t,
+  );
+  try {
+    const ddl = await nativeApi
+      .objectDdl(cur.connectionId, cur.kind, cur.name, cur.database, cur.schema)
+      .catch(() => "");
+    const existing = getInspectedCache(cacheKey);
+    setInspectedCache(cacheKey, {
+      metadata: existing?.metadata ?? cur.metadata ?? null,
+      ddl,
+      ddlLoaded: true,
+    });
+    if (mySeq !== inspectRequestSeq) return;
+    inspectorTarget.update((t) =>
+      t &&
+      t.connectionId === cur.connectionId &&
+      t.kind === cur.kind &&
+      t.name === cur.name
+        ? { ...t, ddl, ddlLoaded: true, ddlLoading: false }
+        : t,
+    );
+  } catch {
+    if (mySeq !== inspectRequestSeq) return;
+    inspectorTarget.update((t) => (t ? { ...t, ddlLoading: false } : null));
   }
 }
 

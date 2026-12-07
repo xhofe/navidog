@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -43,6 +43,24 @@ export interface ObjectListViewProps {
 export function ObjectListView(props: ObjectListViewProps) {
   const localKind = signal<ObjectKind>(props.tab.objectKind ?? "table");
   const filter = signal("");
+  const debouncedFilter = signal("");
+  let filterTimer: ReturnType<typeof setTimeout> | null = null;
+  const setFilterDebounced = (value: string) => {
+    filter.set(value);
+    if (filterTimer) clearTimeout(filterTimer);
+    if (value.trim() === "") {
+      filterTimer = null;
+      debouncedFilter.set("");
+      return;
+    }
+    filterTimer = setTimeout(() => {
+      filterTimer = null;
+      debouncedFilter.set(value);
+    }, 100);
+  };
+  cleanup(() => {
+    if (filterTimer) clearTimeout(filterTimer);
+  });
   const selectedName = signal<string | null>(null);
   const busy = signal(false);
   const errorMsg = signal<string | null>(null);
@@ -84,7 +102,7 @@ export function ObjectListView(props: ObjectListViewProps) {
   const items = (): ObjectSummary[] => {
     const raw =
       objectsByScope()[scopeKey(connId(), db(), schema(), kind())] ?? [];
-    const q = filter().trim().toLowerCase();
+    const q = debouncedFilter().trim().toLowerCase();
     return q ? raw.filter((o) => o.name.toLowerCase().includes(q)) : raw;
   };
 
@@ -314,7 +332,7 @@ export function ObjectListView(props: ObjectListViewProps) {
             <View class="w-48">
               <SearchInput
                 value={filter()}
-                onChange={(v) => filter.set(v)}
+                onChange={setFilterDebounced}
                 placeholder={t("common.search")}
               />
             </View>

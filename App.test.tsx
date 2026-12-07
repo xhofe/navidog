@@ -1,4 +1,5 @@
 import { open, test } from "nsh/test";
+import { buildSqlDecorations, createSqlHighlighter } from "./src/lib/sqlHighlight";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -158,4 +159,27 @@ test("closes restored disconnected tab from EmptyState action button", async () 
   await app.press("id:disconnected-tab-close");
   await app.waitFor("Welcome to Navidog");
   assert(!app.texts().includes("orders"), "expected disconnected orders tab to be closed");
+});
+
+test("incremental SQL highlighter matches full lexing across edits and multiline comments", () => {
+  const hl = createSqlHighlighter();
+  const base = "SELECT id, COUNT(*) FROM users\nWHERE status = 'active'\nORDER BY id DESC;";
+  const first = hl(base);
+  assert(hl(base) === first, "identical text should return cached decoration array");
+
+  const editedLine = "SELECT id, SUM(total) FROM users\nWHERE status = 'active'\nORDER BY id DESC;";
+  const incEdit = hl(editedLine);
+  const freshEdit = buildSqlDecorations(editedLine);
+  assert(
+    JSON.stringify(incEdit) === JSON.stringify(freshEdit),
+    "single-line incremental highlight must match full lexing",
+  );
+
+  const multilineComment = "/* start\nSELECT id FROM users\nend */\nSELECT 1;";
+  const incComment = hl(multilineComment);
+  const freshComment = buildSqlDecorations(multilineComment);
+  assert(
+    JSON.stringify(incComment) === JSON.stringify(freshComment),
+    "multiline block comment highlight must match full lexing",
+  );
 });

@@ -324,6 +324,7 @@ export function DataGrid(props: DataGridProps) {
   const openRowDetailsForRow = (rowIdx: number) => {
     const detail = buildRowDetail(rowIdx);
     if (!detail) return;
+    lastRowDetailKey = `${props.datasetId ?? ""}:${props.datasetRev}:${rowIdx}`;
     rowDetailLinked.set(true);
     openRowDetail(detail);
   };
@@ -333,21 +334,31 @@ export function DataGrid(props: DataGridProps) {
     inspectorActiveTab() === "row" &&
     rowDetailTarget()?.tabId === scopeId;
 
-  // Keep the Inspector Row Details tab live-synced while this grid owns it.
+  // Keep the Inspector Row Details tab live-synced while this grid owns it,
+  // skipping duplicate snapshot fetches when `selection` and `multiRows` both fire in one click.
+  let lastRowDetailKey: string | null = null;
   effect(() => {
-    void props.datasetId;
-    void props.datasetRev;
-    if (!rowDetailLinked()) return;
+    const dsId = props.datasetId;
+    const rev = props.datasetRev;
+    if (!rowDetailLinked()) {
+      lastRowDetailKey = null;
+      return;
+    }
     if (!isRowDetailOwner(scopeId)) {
+      lastRowDetailKey = null;
       rowDetailLinked.set(false);
       return;
     }
     const rowIdx = singleSelectedRowIndex();
     if (rowIdx === null) {
+      lastRowDetailKey = null;
       rowDetailLinked.set(false);
       clearRowDetailForTab(scopeId);
       return;
     }
+    const key = `${dsId ?? ""}:${rev}:${rowIdx}`;
+    if (key === lastRowDetailKey) return;
+    lastRowDetailKey = key;
     const next = buildRowDetail(rowIdx);
     if (next) updateRowDetailIfOwner(next);
   });

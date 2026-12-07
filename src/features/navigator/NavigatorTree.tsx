@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import type { TreeEntry } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -47,6 +47,24 @@ import { iconForNode, type NodeMeta, type PendingConfirmAction } from "./navigat
 
 export function NavigatorTree() {
   const filter = signal("");
+  const debouncedFilter = signal("");
+  let filterTimer: ReturnType<typeof setTimeout> | null = null;
+  const setFilterDebounced = (value: string) => {
+    filter.set(value);
+    if (filterTimer) clearTimeout(filterTimer);
+    if (value.trim() === "") {
+      filterTimer = null;
+      debouncedFilter.set("");
+      return;
+    }
+    filterTimer = setTimeout(() => {
+      filterTimer = null;
+      debouncedFilter.set(value);
+    }, 100);
+  };
+  cleanup(() => {
+    if (filterTimer) clearTimeout(filterTimer);
+  });
   const expanded = signal<string[]>([]);
   const selected = signal<string | null>(null);
   const groupModal = signal<{
@@ -79,17 +97,20 @@ export function NavigatorTree() {
   const pendingConfirm = signal<PendingConfirmAction | null>(null);
   const confirmBusy = signal(false);
 
-  // Auto-expand newly connected connections and their default database/tables category
+  // Auto-expand newly connected connections and prune expanded nodes when disconnected
   const autoExpandedConns = new Set<string>();
   effect(() => {
     const statusMap = connectedStatus();
     const dbsMap = databasesByConn();
     const conns = connections();
     const toAdd: string[] = [];
+    const disconnectedIds: string[] = [];
 
     for (const conn of conns) {
       if (!statusMap[conn.id]) {
-        autoExpandedConns.delete(conn.id);
+        if (autoExpandedConns.delete(conn.id)) {
+          disconnectedIds.push(conn.id);
+        }
         continue;
       }
       const dbs = dbsMap[conn.id];
@@ -106,13 +127,32 @@ export function NavigatorTree() {
       }
     }
 
-    if (toAdd.length > 0) {
-      expanded.update((prev) => Array.from(new Set([...prev, ...toAdd])));
+    if (disconnectedIds.length > 0 || toAdd.length > 0) {
+      expanded.update((prev) => {
+        let next = prev;
+        if (disconnectedIds.length > 0) {
+          next = prev.filter(
+            (id) =>
+              !disconnectedIds.some(
+                (cid) =>
+                  id === `conn:${cid}` ||
+                  id.startsWith(`db:${cid}:`) ||
+                  id.startsWith(`sc:${cid}:`) ||
+                  id.startsWith(`cat:${cid}:`) ||
+                  id.startsWith(`qcat:${cid}:`),
+              ),
+          );
+        }
+        if (toAdd.length > 0) {
+          next = Array.from(new Set([...next, ...toAdd]));
+        }
+        return next;
+      });
     }
   });
 
   const metaMap = new Map<string, NodeMeta>();
-  const treeItems = () => buildNavigatorTree(filter(), metaMap);
+  const treeItems = () => buildNavigatorTree(debouncedFilter(), metaMap, new Set(expanded()));
 
   const handleExpand = (id: string) => {
     const meta = metaMap.get(id);
@@ -304,7 +344,7 @@ export function NavigatorTree() {
       <View class="h-10 flex-row items-center gap-1 border-t border-hairline bg-transparent px-2">
         <SearchInput
           value={filter()}
-          onChange={(v) => filter.set(v)}
+          onChange={setFilterDebounced}
           placeholder={t("navigator.search_placeholder")}
           class="flex-1"
         />
