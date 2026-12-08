@@ -42,6 +42,7 @@ export interface AppPopoverProps {
   onOpen?: () => void;
   trigger: JSX.Element;
   children?: JSX.Element;
+  placement?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
   class?: string;
 }
@@ -54,6 +55,7 @@ export function Popover(props: AppPopoverProps) {
       onOpenChange={({ open }) => props.onOpenChange?.(open)}
       onOpen={props.onOpen}
       trigger={props.trigger}
+      placement={props.placement}
       align={props.align ?? "start"}
       offset={6}
       popupClass={`rounded-lg border border-border bg-popover p-3 shadow-lg ${props.class ?? ""}`}
