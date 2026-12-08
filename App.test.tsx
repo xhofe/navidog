@@ -161,6 +161,45 @@ test("closes restored disconnected tab from EmptyState action button", async () 
   assert(!app.texts().includes("orders"), "expected disconnected orders tab to be closed");
 });
 
+test("restored disconnected tab stays interactive across startup window sizing", async () => {
+  const restoredTabId = "table:missing-conn:main:invoices";
+  const persistedWorkspace = JSON.stringify({
+    layout: {
+      center: {
+        type: "split",
+        id: 1,
+        axis: "horizontal",
+        children: [{ type: "tabs", id: 2, panels: ["__objects__", restoredTabId], activeIndex: 1 }],
+      },
+    },
+    tabs: {
+      [restoredTabId]: {
+        id: restoredTabId,
+        kind: "table",
+        title: "invoices",
+        connectionId: "missing-conn",
+        database: "main",
+        objectName: "invoices",
+      },
+    },
+    activeTabId: restoredTabId,
+  });
+
+  // Start narrower than 1118pt (where center < 600pt would otherwise flip DockArea compact mode
+  // before Window.defaultSize applies on macOS and drop button presses on reparented panels).
+  const app = await open("./App.tsx", {
+    width: 1000,
+    height: 700,
+    platform: "macos",
+    storage: { "navidog.workspace.v1": persistedWorkspace },
+  });
+
+  await app.waitFor("id:disconnected-tab-close");
+  await app.press("id:disconnected-tab-close");
+  await app.waitUntil(() => app.layout("id:disconnected-tab-close") === null);
+  assert(!app.texts().includes("invoices"), "expected restored invoices tab to close");
+});
+
 test("incremental SQL highlighter matches full lexing across edits and multiline comments", () => {
   const hl = createSqlHighlighter();
   const base = "SELECT id, COUNT(*) FROM users\nWHERE status = 'active'\nORDER BY id DESC;";
