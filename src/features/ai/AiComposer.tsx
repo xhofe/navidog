@@ -308,7 +308,7 @@ export function AiComposer(props: AiComposerProps) {
           <Button
             testID="ai-stop-btn"
             size="xs"
-            variant="destructive"
+            variant="danger"
             icon="square"
             label={t("ai.stop")}
             onPress={stopAiTurn}

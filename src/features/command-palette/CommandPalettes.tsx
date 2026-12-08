@@ -10,6 +10,7 @@ import {
   openNewConnectionDialog,
   openSettings,
   quickOpenOpen,
+  toggleAiPanel,
   toggleInspector,
   toggleSidebar,
 } from "../../stores/workspace";
@@ -58,6 +59,19 @@ export function CommandPalettes() {
       group: t("command.group_navigation"),
       shortcut: SHORTCUTS.toggleInspector,
       keywords: ["ddl", "details", "right", "panel"],
+    },
+    {
+      id: "toggle-ai",
+      label: t("command.cmd_toggle_ai"),
+      group: t("command.group_navigation"),
+      shortcut: SHORTCUTS.toggleAi,
+      keywords: ["ai", "assistant", "chat", "sql", "agent", "llm"],
+    },
+    {
+      id: "open-ai-settings",
+      label: t("command.cmd_open_ai_settings"),
+      group: t("command.group_actions"),
+      keywords: ["ai", "provider", "api", "key", "model", "llm"],
     },
     {
       id: "open-settings",
@@ -117,6 +131,12 @@ export function CommandPalettes() {
         break;
       case "toggle-inspector":
         toggleInspector();
+        break;
+      case "toggle-ai":
+        toggleAiPanel();
+        break;
+      case "open-ai-settings":
+        openSettings("ai");
         break;
       case "open-settings":
         openSettings("general");

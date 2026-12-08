@@ -4,15 +4,15 @@ import { Badge, Button, Icon } from "../../components";
 import { type PendingAiApproval } from "../../stores/ai";
 import { getConnectionById } from "../../stores/connections";
 
-function riskTone(level: PendingAiApproval["riskLevel"]): "info" | "warning" | "destructive" {
+function riskTone(level: PendingAiApproval["riskLevel"]): "primary" | "warning" | "danger" {
   switch (level) {
     case "read-only":
-      return "info";
+      return "primary";
     case "dml-write":
     case "ddl":
       return "warning";
     case "destructive":
-      return "destructive";
+      return "danger";
   }
 }
 
@@ -91,7 +91,7 @@ export function AiApprovalCard(props: AiApprovalCardProps) {
         <Button
           testID="ai-approval-allow"
           size="xs"
-          variant={isDestructive() ? "destructive" : "primary"}
+          variant={isDestructive() ? "danger" : "primary"}
           label={t("ai.approval_allow_once")}
           onPress={props.onApprove}
         />

@@ -14,6 +14,8 @@ import {
   openNewConnectionDialog,
   openSettings,
   quickOpenOpen,
+  rightPaneMode,
+  toggleAiPanel,
   toggleInspector,
   toggleSidebar,
   type ObjectCategoryKind,
@@ -170,9 +172,19 @@ export function TitleBar() {
         />
         <Separator vertical class="mx-0.5" />
         <IconButton
+          testID="titlebar-ai-toggle"
+          icon="sparkles"
+          size="sm"
+          active={isInspectorOpen() && rightPaneMode() === "ai"}
+          accessibilityLabel={t("command.cmd_toggle_ai")}
+          tooltip={`${t("command.cmd_toggle_ai")} (${shortcutLabel(SHORTCUTS.toggleAi)})`}
+          onPress={toggleAiPanel}
+          class="rounded-full"
+        />
+        <IconButton
           icon="sidebar-right"
           size="sm"
-          active={isInspectorOpen()}
+          active={isInspectorOpen() && rightPaneMode() === "inspector"}
           accessibilityLabel={t("menu.toggle_inspector")}
           tooltip={`${t("menu.toggle_inspector")} (${shortcutLabel(SHORTCUTS.toggleInspector)})`}
           onPress={toggleInspector}

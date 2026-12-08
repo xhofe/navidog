@@ -186,7 +186,7 @@ export function AiAssistantPanel() {
           <Badge label={t("ai.policy_metadata_only")} tone="warning" />
         </If>
         <If when={conn() && aiPolicy() === "disabled"}>
-          <Badge label={t("ai.policy_disabled")} tone="destructive" />
+          <Badge label={t("ai.policy_disabled")} tone="danger" />
         </If>
       </View>
 
