@@ -6,9 +6,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+use navidog_ai::{
+    AiStreamEvent, AiTurnContext, AiTurnRequest, fetch_models, run_ai_turn, test_profile,
+};
 use navidog_core::{
-    ConfigStore, ConnectionConfig, ConnectionGroup, CredentialKind, CredentialStore, Dialect,
-    KeyringStore, QueryStore, SqlHistoryEntry, SqlSnippet, parse_connection_uri,
+    AiProfile, AiSettingsConfig, AiStore, ConfigStore, ConnectionConfig, ConnectionGroup,
+    CredentialKind, CredentialStore, CryptoError, Dialect, KeyringStore, QueryStore,
+    SqlHistoryEntry, SqlSnippet, ai_profile_secret_slot, parse_connection_uri,
 };
 use navidog_db::{
     CellValue, ConnectSecrets, Driver, GridDataset, MaintenanceAction, ObjectKind, ResultColumn,
@@ -18,10 +22,15 @@ use navidog_db::{
 use navidog_mysql::MySqlDriver;
 use navidog_postgres::PostgresDriver;
 use navidog_schema::{TableDraft, diff_table_draft};
-use navidog_sql::{CompletionCatalog, complete_sql, format_sql, split_statements, statement_at_offset};
+use navidog_sql::{
+    CompletionCatalog, classify_sql_risk, complete_sql, format_sql, split_statements,
+    statement_at_offset,
+};
 use navidog_sqlite::SqliteDriver;
 use nsh_core::prelude::*;
 use serde::Serialize;
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[native_module("navidog-native")]
@@ -31,7 +40,8 @@ fn native(registry: &mut Registry) {
         .module::<NavidogDb>()
         .module::<NavidogDataset>()
         .module::<NavidogSql>()
-        .module::<NavidogSchema>();
+        .module::<NavidogSchema>()
+        .module::<NavidogAi>();
 }
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
@@ -1761,6 +1771,320 @@ impl NavidogSql {
         let catalog: CompletionCatalog =
             serde_json::from_str(&catalog_json).unwrap_or_default();
         to_json(&complete_sql(d, &sql, offset as usize, &catalog))
+    }
+
+    /// Classifies the execution risk level (`read-only`, `dml-write`, `ddl`, `destructive`) of SQL statements.
+    pub fn classify_risk(dialect: String, sql: String) -> Result<String, String> {
+        let d = parse_dialect(&dialect)?;
+        to_json(&classify_sql_risk(d, &sql))
+    }
+}
+
+fn active_ai_runs() -> &'static Mutex<HashMap<String, CancellationToken>> {
+    static RUNS: OnceLock<Mutex<HashMap<String, CancellationToken>>> = OnceLock::new();
+    RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pending_ai_approvals() -> &'static Mutex<HashMap<String, oneshot::Sender<bool>>> {
+    static APPROVALS: OnceLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> = OnceLock::new();
+    APPROVALS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn format_vault_err(err: anyhow::Error) -> String {
+    if err.downcast_ref::<CryptoError>().is_some_and(|e| matches!(e, CryptoError::Locked))
+        || err.to_string().to_ascii_lowercase().contains("locked")
+    {
+        format!("VAULT_LOCKED: {err}")
+    } else {
+        format!("{err:#}")
+    }
+}
+
+fn enrich_ai_profiles(mut profiles: Vec<AiProfile>) -> Vec<AiProfile> {
+    let vault = credential_vault();
+    for p in &mut profiles {
+        let slot = ai_profile_secret_slot(&p.id);
+        p.has_api_key = vault.has_named_secret(&slot).unwrap_or(false);
+    }
+    profiles
+}
+
+fn resolve_profile_api_key(
+    profile: &AiProfile,
+    override_key: Option<String>,
+) -> Result<Option<String>, String> {
+    if let Some(k) = override_key.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        return Ok(Some(k));
+    }
+    let slot = ai_profile_secret_slot(&profile.id);
+    credential_vault()
+        .get_named_secret(&slot)
+        .map_err(format_vault_err)
+}
+
+/// AI assistant profiles, encrypted API key storage, conversation persistence, and streaming execution.
+#[module]
+pub struct NavidogAi;
+
+#[module]
+impl NavidogAi {
+    /// Lists all configured AI provider profiles with `hasApiKey` populated from the vault.
+    pub fn list_profiles() -> Result<String, String> {
+        let store = AiStore::new(app_data_root());
+        let profiles = store.load_profiles().map_err(|e| format!("{e:#}"))?;
+        to_json(&enrich_ai_profiles(profiles))
+    }
+
+    /// Saves or updates an AI provider profile and optionally stores or clears its API key in the secret vault.
+    pub fn save_profile(
+        profile_json: String,
+        api_key: Option<String>,
+        clear_api_key: bool,
+    ) -> Result<String, String> {
+        let mut profile: AiProfile =
+            serde_json::from_str(&profile_json).map_err(|e| format!("invalid AI profile: {e}"))?;
+        if profile.id.trim().is_empty() {
+            profile.id = Uuid::new_v4().to_string();
+        }
+        let slot = ai_profile_secret_slot(&profile.id);
+        let vault = credential_vault();
+        if clear_api_key {
+            vault.delete_named_secret(&slot).map_err(format_vault_err)?;
+        } else if let Some(key) = api_key.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            vault
+                .set_named_secret(&slot, &key)
+                .map_err(format_vault_err)?;
+        }
+        let store = AiStore::new(app_data_root());
+        let updated = store
+            .upsert_profile(profile)
+            .map_err(|e| format!("{e:#}"))?;
+        to_json(&enrich_ai_profiles(updated))
+    }
+
+    /// Deletes an AI provider profile and its stored API key.
+    pub fn delete_profile(id: String) -> Result<String, String> {
+        let store = AiStore::new(app_data_root());
+        let slot = ai_profile_secret_slot(&id);
+        let _ = credential_vault().delete_named_secret(&slot);
+        let updated = store.delete_profile(&id).map_err(|e| format!("{e:#}"))?;
+        if let Ok(mut settings) = store.load_settings()
+            && settings.active_profile_id.as_deref() == Some(id.as_str())
+        {
+            settings.active_profile_id = updated.first().map(|p| p.id.clone());
+            let _ = store.save_settings(&settings);
+        }
+        to_json(&enrich_ai_profiles(updated))
+    }
+
+    /// Loads global AI assistant settings.
+    pub fn get_settings() -> Result<String, String> {
+        let store = AiStore::new(app_data_root());
+        let settings = store.load_settings().map_err(|e| format!("{e:#}"))?;
+        to_json(&settings)
+    }
+
+    /// Saves global AI assistant settings.
+    pub fn save_settings(settings_json: String) -> Result<(), String> {
+        let settings: AiSettingsConfig = serde_json::from_str(&settings_json)
+            .map_err(|e| format!("invalid AI settings: {e}"))?;
+        let store = AiStore::new(app_data_root());
+        store.save_settings(&settings).map_err(|e| format!("{e:#}"))
+    }
+
+    /// Tests connectivity and credentials for an AI profile.
+    pub async fn test_profile(
+        profile_json: String,
+        api_key_override: Option<String>,
+    ) -> Result<String, String> {
+        let profile: AiProfile =
+            serde_json::from_str(&profile_json).map_err(|e| format!("invalid AI profile: {e}"))?;
+        let api_key = resolve_profile_api_key(&profile, api_key_override)?;
+        run_bg(async move {
+            let res = test_profile(&profile, api_key).await;
+            to_json(&res)
+        })
+        .await
+    }
+
+    /// Dynamically fetches available model names for an AI profile, falling back to built-in presets.
+    pub async fn fetch_models(
+        profile_json: String,
+        api_key_override: Option<String>,
+    ) -> Result<String, String> {
+        let profile: AiProfile =
+            serde_json::from_str(&profile_json).map_err(|e| format!("invalid AI profile: {e}"))?;
+        let api_key = resolve_profile_api_key(&profile, api_key_override)?;
+        run_bg(async move {
+            let models = fetch_models(&profile, api_key)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            to_json(&models)
+        })
+        .await
+    }
+
+    /// Lists persisted conversation headers scoped to a connection id (or `"__global__"`).
+    pub fn list_conversations(connection_id: String) -> Result<String, String> {
+        let store = AiStore::new(app_data_root());
+        let list = store
+            .list_conversations(&connection_id)
+            .map_err(|e| format!("{e:#}"))?;
+        to_json(&list)
+    }
+
+    /// Loads a full persisted AI conversation by id.
+    pub fn load_conversation(id: String) -> Result<String, String> {
+        let store = AiStore::new(app_data_root());
+        let conv = store.load_conversation(&id).map_err(|e| format!("{e:#}"))?;
+        to_json(&conv)
+    }
+
+    /// Deletes a single persisted AI conversation by id.
+    pub fn delete_conversation(id: String) -> Result<(), String> {
+        let store = AiStore::new(app_data_root());
+        store.delete_conversation(&id).map_err(|e| format!("{e:#}"))
+    }
+
+    /// Clears all persisted AI conversations scoped to a connection id.
+    pub fn clear_conversations(connection_id: String) -> Result<(), String> {
+        let store = AiStore::new(app_data_root());
+        store
+            .clear_conversations(&connection_id)
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    /// Executes one streaming AI turn (and Agent tool loop when enabled), pushing JSON events to `on_event`.
+    pub async fn run_turn(
+        run_id: String,
+        request_json: String,
+        #[args(eventJson)] on_event: Callback<String>,
+    ) -> Result<String, String> {
+        let req: AiTurnRequest = serde_json::from_str(&request_json)
+            .map_err(|e| format!("invalid AI turn request: {e}"))?;
+        let root = app_data_root();
+        let ai_store = AiStore::new(&root);
+        let settings = ai_store.load_settings().map_err(|e| format!("{e:#}"))?;
+        let profiles = ai_store.load_profiles().map_err(|e| format!("{e:#}"))?;
+
+        let target_profile_id = req
+            .profile_id
+            .clone()
+            .or_else(|| settings.active_profile_id.clone());
+        let profile = target_profile_id
+            .as_deref()
+            .and_then(|pid| profiles.iter().find(|p| p.id == pid))
+            .or_else(|| profiles.first())
+            .cloned()
+            .ok_or_else(|| "NO_AI_PROFILE: Configure an AI provider profile in Settings first.".to_owned())?;
+
+        let api_key = resolve_profile_api_key(&profile, None)?;
+
+        let connection = if let Some(ref cid) = req.connection_id
+            && !cid.is_empty()
+        {
+            ConfigStore::new(&root)
+                .load_connections()
+                .ok()
+                .and_then(|list| list.into_iter().find(|c| c.id == *cid))
+        } else {
+            None
+        };
+
+        let active_session = req
+            .connection_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .and_then(|cid| get_session(cid).ok());
+
+        let cancel = CancellationToken::new();
+        if let Ok(mut runs) = active_ai_runs().lock() {
+            runs.insert(run_id.clone(), cancel.clone());
+        }
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let emit_tx = tx.clone();
+        let emit: navidog_ai::EventSink = Arc::new(move |ev: AiStreamEvent| {
+            if let Ok(json) = serde_json::to_string(&ev) {
+                let _ = emit_tx.send(json);
+            }
+        });
+
+        let register_approval: navidog_ai::ApprovalRegistrar = Arc::new(|approval_id: String| {
+            let (atx, arx) = oneshot::channel::<bool>();
+            if let Ok(mut map) = pending_ai_approvals().lock() {
+                map.insert(approval_id, atx);
+            }
+            arx
+        });
+
+        let bg_run_id = run_id.clone();
+        let bg_cancel = cancel.clone();
+        let bg_handle = background(async move {
+            let server_version = match active_session.as_ref() {
+                Some(s) => s.server_version().await.ok(),
+                None => None,
+            };
+            let res = run_ai_turn(
+                req,
+                AiTurnContext {
+                    store: &ai_store,
+                    profile: &profile,
+                    api_key,
+                    connection: connection.as_ref(),
+                    session: active_session.as_deref(),
+                    server_version,
+                    max_schema_tables: settings.max_schema_tables,
+                    max_agent_steps: settings.max_agent_steps,
+                    emit: emit.clone(),
+                    register_approval,
+                    cancel: bg_cancel,
+                },
+            )
+            .await;
+            if let Err(err) = res {
+                (emit)(AiStreamEvent::Error {
+                    code: "internal_error".into(),
+                    message: format!("{err:#}"),
+                });
+            }
+            if let Ok(mut runs) = active_ai_runs().lock() {
+                runs.remove(&bg_run_id);
+            }
+            drop(tx);
+            Ok::<(), String>(())
+        });
+
+        // Pump events onto the NSH engine thread in real time so UI receives streaming chunks.
+        while let Some(ev_json) = rx.recv().await {
+            on_event.post(ev_json);
+        }
+
+        let _ = bg_handle.await;
+        if let Ok(mut runs) = active_ai_runs().lock() {
+            runs.remove(&run_id);
+        }
+        Ok("ok".to_owned())
+    }
+
+    /// Cancels an in-flight AI streaming turn immediately.
+    pub fn cancel_turn(run_id: String) -> Result<(), String> {
+        if let Ok(runs) = active_ai_runs().lock()
+            && let Some(token) = runs.get(&run_id)
+        {
+            token.cancel();
+        }
+        Ok(())
+    }
+
+    /// Resolves a pending SQL approval card (`approved = true` executes the exact SQL once).
+    pub fn resolve_approval(approval_id: String, approved: bool) -> Result<(), String> {
+        if let Ok(mut map) = pending_ai_approvals().lock()
+            && let Some(tx) = map.remove(&approval_id)
+        {
+            let _ = tx.send(approved);
+        }
+        Ok(())
     }
 }
 

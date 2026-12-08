@@ -8,6 +8,7 @@ publish = false
 anyhow.workspace = true
 chrono.workspace = true
 navidog-core = { path = "../../crates/navidog-core" }
+navidog-ai = { path = "../../crates/navidog-ai" }
 navidog-db = { path = "../../crates/navidog-db" }
 navidog-mysql = { path = "../../crates/navidog-mysql" }
 navidog-postgres = { path = "../../crates/navidog-postgres" }
@@ -18,4 +19,5 @@ nsh-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tokio-util = "0.7"
 uuid.workspace = true
