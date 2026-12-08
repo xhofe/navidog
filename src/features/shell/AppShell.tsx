@@ -1,5 +1,4 @@
 import { cleanup, platform, Text, View, type JSX } from "nsh";
-import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -30,28 +29,26 @@ import { bindSettingsEffects, hydrateSettings, settings } from "../../stores/set
 import { runUpdateCheck } from "../../stores/updater";
 import {
   activeTabId,
-  aiPanelSize,
+  AI_PANEL_ID,
   closeAllWorkspaceTabs,
   closeOtherWorkspaceTabs,
   closeWorkspaceTab,
   dockLayout,
   duplicateWorkspaceTab,
   hydrateWorkspace,
-  inspectorSize,
-  isInspectorOpen,
-  isSidebarOpen,
+  INSPECTOR_PANEL_ID,
+  isDockUtilityPanel,
+  isPanelInSideDock,
+  isSingleTabSideDockPanel,
+  NAVIGATOR_PANEL_ID,
   OBJECTS_HOME_TAB_ID,
-  rightPaneMode,
   scheduleWorkspacePersist,
-  setAiPanelSize,
   setDockLayoutPersisted,
-  setInspectorSize,
-  setSidebarSize,
-  sidebarSize,
   statusInfo,
   tabsById,
   type WorkspaceTab,
 } from "../../stores/workspace";
+import { AiAssistantPanel } from "../ai/AiAssistantPanel";
 import { CommandPalettes } from "../command-palette/CommandPalettes";
 import {
   ConnectionDialog,
@@ -60,7 +57,7 @@ import {
 } from "../connections/ConnectionDialog";
 import { ObjectDdlDesigner } from "../designer/ObjectDdlDesigner";
 import { TableDesigner } from "../designer/TableDesigner";
-import { RightSidebarPanel } from "../inspector/RightSidebarPanel";
+import { InspectorPanel } from "../inspector/InspectorPanel";
 import { CreateDbSchemaDialog, MaintenanceView } from "../maintenance/MaintenanceView";
 import { NavigatorTree } from "../navigator/NavigatorTree";
 import { ObjectListView } from "../objects/ObjectListView";
@@ -347,175 +344,235 @@ export function AppShell(props: AppShellSlots) {
     >
       <TitleBar />
 
-      {/* 3-pane native macOS split view: vibrant sidebars (no redundant single-dock headers) + center DockWorkspace */}
-      <ResizablePanelGroup
-        axis="horizontal"
-        class="flex-1"
-        handleClass="w-px bg-hairline group-hover:w-[2px] group-hover:bg-primary/50 group-active:bg-primary transition-colors duration-120"
-      >
-        {/* Left Sidebar — native AppKit NSVisualEffectView sidebar material */}
-        <ResizablePanel
-          fixed
-          size={sidebarSize()}
-          minSize={196}
-          maxSize={420}
-          visible={isSidebarOpen()}
-          onResize={({ size }) => setSidebarSize(size)}
-          class={isMac ? "bg-transparent" : "bg-sidebar"}
-        >
-          <View
-            macos={
-              isMac
-                ? { backdrop: { material: "sidebar", blending: "behindWindow", state: "followsWindowActiveState" } }
-                : undefined
-            }
-            class={`flex-1 ${isMac ? "bg-transparent" : "bg-sidebar"}`}
-          >
-            {props.renderSidebar ? props.renderSidebar() : <NavigatorTree />}
+      {/* Unified DockArea: vibrant draggable left/right utility docks (collapsing tab bar when single-tab) + opaque center workspace */}
+      <DockWorkspace
+        layout={dockLayout()}
+        onLayoutChange={({ layout }) => setDockLayoutPersisted(layout)}
+        onPanelActiveChange={({ panel, active }) => {
+          if (active && !isDockUtilityPanel(panel)) {
+            activeTabId.set(panel);
+            scheduleWorkspacePersist();
+          }
+        }}
+        onPanelRemove={({ panel }) => {
+          if (panel !== OBJECTS_HOME_TAB_ID && !isDockUtilityPanel(panel)) {
+            closeWorkspaceTab(panel);
+          }
+        }}
+        panels={[
+          { id: OBJECTS_HOME_TAB_ID, closable: false, zoomable: false },
+          { id: NAVIGATOR_PANEL_ID, closable: false, zoomable: false },
+          { id: INSPECTOR_PANEL_ID, closable: false, zoomable: false },
+          { id: AI_PANEL_ID, closable: false, zoomable: false },
+        ]}
+        renderEmpty={() => (
+          <View class="flex-1 bg-background">
+            <WelcomeSurface />
           </View>
-        </ResizablePanel>
+        )}
+        renderToolbar={(dockTab) => {
+          const layout = dockLayout();
+          if (isSingleTabSideDockPanel(layout, dockTab.panel)) {
+            return <View class="hidden" />;
+          }
+          const inSideDock = isPanelInSideDock(layout, dockTab.panel);
+          return (
+            <View
+              class={`h-[34px] flex-1 border-b border-hairline ${
+                inSideDock ? (isMac ? "bg-transparent" : "bg-sidebar") : "bg-surface-subtle/80"
+              }`}
+            />
+          );
+        }}
+        renderTab={(dockTab) => {
+          const layout = dockLayout();
+          if (isSingleTabSideDockPanel(layout, dockTab.panel)) {
+            return <View class="hidden" />;
+          }
 
-        {/* Center Document Workspace — full multi-tab + drag-to-split DockArea */}
-        <ResizablePanel minSize={360} class="flex-1 bg-background">
-          <DockWorkspace
-            layout={dockLayout()}
-            onLayoutChange={({ layout }) => setDockLayoutPersisted(layout)}
-            onPanelActiveChange={({ panel, active }) => {
-              if (active) {
-                activeTabId.set(panel);
-                scheduleWorkspacePersist();
-              }
-            }}
-            onPanelRemove={({ panel }) => {
-              if (panel !== OBJECTS_HOME_TAB_ID) {
-                closeWorkspaceTab(panel);
-              }
-            }}
-            panels={[{ id: OBJECTS_HOME_TAB_ID, closable: false, zoomable: false }]}
-            renderEmpty={() => <WelcomeSurface />}
-            renderTab={(dockTab) => {
-              if (dockTab.panel === OBJECTS_HOME_TAB_ID) {
-                return (
-                  <View
-                    class="flex-row items-center gap-1.5"
-                    onContextMenu={(e) => openTabContextMenu(OBJECTS_HOME_TAB_ID, e.pagePosition)}
-                  >
-                    <Icon name="layers" size={12} tone="primary" />
-                    <Text class="text-xs font-medium text-foreground">
-                      {t("app.objects_tab")}
-                    </Text>
-                  </View>
-                );
-              }
-              const tab = tabsById()[dockTab.panel];
-              return (
-                <View
-                  class="flex-row items-center gap-1"
-                  tooltip={tab ? <AppTooltip text={tab.title} /> : undefined}
-                  onContextMenu={(e) => openTabContextMenu(dockTab.panel, e.pagePosition)}
-                >
-                  {tab && (
-                    <>
-                      <Icon name={tabIcon(tab)} size={12} tone="muted-foreground" />
-                      <Text class="text-xs text-foreground">
-                        {formatTabLabel(tab.title)}
-                      </Text>
-                      {tab.dirty && <View class="size-1.5 rounded-full bg-primary" />}
-                    </>
-                  )}
-                  <View
-                    class="shrink-0"
-                    onTouchStart={(e) => e.stopPropagation()}
-                    onTouchMove={(e) => e.stopPropagation()}
-                    onStartShouldSetResponder={() => true}
-                    onResponderTerminationRequest={() => false}
-                  >
-                    <IconButton
-                      icon="x"
-                      iconSize={11}
-                      size="xs"
-                      hitSlop={4}
-                      accessibilityLabel={t("menu.close_tab")}
-                      onPress={() => closeWorkspaceTab(dockTab.panel)}
-                      class="size-5 shrink-0 rounded-[4px]"
-                    />
-                  </View>
+          const inSideDock = isPanelInSideDock(layout, dockTab.panel);
+          const barBg = inSideDock
+            ? isMac
+              ? "bg-transparent"
+              : "bg-sidebar"
+            : "bg-surface-subtle/80";
+          const pillCls = dockTab.active
+            ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/80 bg-card px-2 shadow-xs"
+            : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-accent/70";
+
+          if (dockTab.panel === NAVIGATOR_PANEL_ID) {
+            return (
+              <View class={`h-[34px] flex-row items-center border-b border-hairline px-1 ${barBg}`}>
+                <View testID="dock-tab-navigator" class={pillCls}>
+                  <Icon name="database" size={12} tone={dockTab.active ? "primary" : "muted-foreground"} />
+                  <Text class="text-xs font-medium text-foreground">{t("shell.sidebar_title")}</Text>
                 </View>
-              );
-            }}
-            renderPanel={(panel) => {
-              if (panel.id === OBJECTS_HOME_TAB_ID) {
-                return <ObjectsHomePanel />;
+              </View>
+            );
+          }
+          if (dockTab.panel === INSPECTOR_PANEL_ID) {
+            return (
+              <View class={`h-[34px] flex-row items-center border-b border-hairline px-1 ${barBg}`}>
+                <View testID="dock-tab-inspector" class={pillCls}>
+                  <Icon name="info" size={12} tone={dockTab.active ? "primary" : "muted-foreground"} />
+                  <Text class="text-xs font-medium text-foreground">{t("shell.inspector_title")}</Text>
+                </View>
+              </View>
+            );
+          }
+          if (dockTab.panel === AI_PANEL_ID) {
+            return (
+              <View class={`h-[34px] flex-row items-center border-b border-hairline px-1 ${barBg}`}>
+                <View testID="dock-tab-ai" class={pillCls}>
+                  <Icon name="sparkles" size={12} tone={dockTab.active ? "primary" : "muted-foreground"} />
+                  <Text class="text-xs font-medium text-foreground">{t("ai.tab_label")}</Text>
+                </View>
+              </View>
+            );
+          }
+          if (dockTab.panel === OBJECTS_HOME_TAB_ID) {
+            return (
+              <View class={`h-[34px] flex-row items-center border-b border-hairline px-1 ${barBg}`}>
+                <View
+                  class={pillCls}
+                  onContextMenu={(e) => openTabContextMenu(OBJECTS_HOME_TAB_ID, e.pagePosition)}
+                >
+                  <Icon name="layers" size={12} tone="primary" />
+                  <Text class="text-xs font-medium text-foreground">
+                    {t("app.objects_tab")}
+                  </Text>
+                </View>
+              </View>
+            );
+          }
+          const tab = tabsById()[dockTab.panel];
+          return (
+            <View class={`h-[34px] flex-row items-center border-b border-hairline px-1 ${barBg}`}>
+              <View
+                class={pillCls}
+                tooltip={tab ? <AppTooltip text={tab.title} /> : undefined}
+                onContextMenu={(e) => openTabContextMenu(dockTab.panel, e.pagePosition)}
+              >
+                {tab && (
+                  <>
+                    <Icon name={tabIcon(tab)} size={12} tone="muted-foreground" />
+                    <Text class="text-xs text-foreground">
+                      {formatTabLabel(tab.title)}
+                    </Text>
+                    {tab.dirty && <View class="size-1.5 rounded-full bg-primary" />}
+                  </>
+                )}
+                <View
+                  class="shrink-0"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onTouchMove={(e) => e.stopPropagation()}
+                  onStartShouldSetResponder={() => true}
+                  onResponderTerminationRequest={() => false}
+                >
+                  <IconButton
+                    icon="x"
+                    iconSize={11}
+                    size="xs"
+                    hitSlop={4}
+                    accessibilityLabel={t("menu.close_tab")}
+                    onPress={() => closeWorkspaceTab(dockTab.panel)}
+                    class="size-5 shrink-0 rounded-[4px]"
+                  />
+                </View>
+              </View>
+            </View>
+          );
+        }}
+        renderPanel={(panel) => {
+          const sidebarSurface = isMac ? "bg-transparent" : "bg-sidebar";
+          const sidebarBackdrop = isMac
+            ? {
+                backdrop: {
+                  material: "sidebar" as const,
+                  blending: "behindWindow" as const,
+                  state: "followsWindowActiveState" as const,
+                },
               }
-              const tab = tabsById()[panel.id];
-              if (!tab) return <WelcomeSurface />;
-              if (props.renderTabContent) return props.renderTabContent(tab);
-              switch (tab.kind) {
-                case "objects":
-                  return (
-                    <ConnectedTabGate tab={tab}>
-                      <ObjectListView tab={tab} />
-                    </ConnectedTabGate>
-                  );
-                case "table":
-                  return (
-                    <ConnectedTabGate tab={tab}>
-                      <TableViewer tab={tab} />
-                    </ConnectedTabGate>
-                  );
-                case "query":
-                  return <QueryWorkbench tab={tab} />;
-                case "table-designer":
-                  return (
-                    <ConnectedTabGate tab={tab}>
-                      <TableDesigner tab={tab} />
-                    </ConnectedTabGate>
-                  );
-                case "object-designer":
-                  return (
-                    <ConnectedTabGate tab={tab}>
-                      <ObjectDdlDesigner tab={tab} />
-                    </ConnectedTabGate>
-                  );
-                case "maintenance":
-                  return (
-                    <ConnectedTabGate tab={tab}>
-                      <MaintenanceView tab={tab} />
-                    </ConnectedTabGate>
-                  );
-              }
-            }}
-          />
-        </ResizablePanel>
+            : undefined;
 
-        {/* Right Trailing Pane (Inspector | AI Assistant) — native AppKit NSVisualEffectView sidebar material */}
-        <ResizablePanel
-          fixed
-          size={rightPaneMode() === "ai" ? aiPanelSize() : inspectorSize()}
-          minSize={rightPaneMode() === "ai" ? 300 : 220}
-          maxSize={rightPaneMode() === "ai" ? 680 : 440}
-          visible={isInspectorOpen()}
-          onResize={({ size }) => {
-            if (rightPaneMode() === "ai") {
-              setAiPanelSize(size);
-            } else {
-              setInspectorSize(size);
+          if (panel.id === NAVIGATOR_PANEL_ID) {
+            return (
+              <View macos={sidebarBackdrop} class={`flex-1 ${sidebarSurface}`}>
+                {props.renderSidebar ? props.renderSidebar() : <NavigatorTree />}
+              </View>
+            );
+          }
+          if (panel.id === INSPECTOR_PANEL_ID) {
+            return (
+              <View macos={sidebarBackdrop} class={`flex-1 ${sidebarSurface}`}>
+                {props.renderInspector ? props.renderInspector() : <InspectorPanel />}
+              </View>
+            );
+          }
+          if (panel.id === AI_PANEL_ID) {
+            return (
+              <View macos={sidebarBackdrop} class={`flex-1 ${sidebarSurface}`}>
+                <AiAssistantPanel />
+              </View>
+            );
+          }
+          if (panel.id === OBJECTS_HOME_TAB_ID) {
+            return (
+              <View class="flex-1 bg-background">
+                <ObjectsHomePanel />
+              </View>
+            );
+          }
+          const tab = tabsById()[panel.id];
+          if (!tab) {
+            return (
+              <View class="flex-1 bg-background">
+                <WelcomeSurface />
+              </View>
+            );
+          }
+          if (props.renderTabContent) {
+            return <View class="flex-1 bg-background">{props.renderTabContent(tab)}</View>;
+          }
+          const body = (() => {
+            switch (tab.kind) {
+              case "objects":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <ObjectListView tab={tab} />
+                  </ConnectedTabGate>
+                );
+              case "table":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <TableViewer tab={tab} />
+                  </ConnectedTabGate>
+                );
+              case "query":
+                return <QueryWorkbench tab={tab} />;
+              case "table-designer":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <TableDesigner tab={tab} />
+                  </ConnectedTabGate>
+                );
+              case "object-designer":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <ObjectDdlDesigner tab={tab} />
+                  </ConnectedTabGate>
+                );
+              case "maintenance":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <MaintenanceView tab={tab} />
+                  </ConnectedTabGate>
+                );
             }
-          }}
-          class={isMac ? "bg-transparent" : "bg-sidebar"}
-        >
-          <View
-            macos={
-              isMac
-                ? { backdrop: { material: "sidebar", blending: "behindWindow", state: "followsWindowActiveState" } }
-                : undefined
-            }
-            class={`flex-1 ${isMac ? "bg-transparent" : "bg-sidebar"}`}
-          >
-            {props.renderInspector ? props.renderInspector() : <RightSidebarPanel />}
-          </View>
-        </ResizablePanel>
-      </ResizablePanelGroup>
+          })();
+          return <View class="flex-1 bg-background">{body}</View>;
+        }}
+      />
 
       <StatusBar />
 

@@ -8,13 +8,13 @@ import {
   activeTabId,
   commandPaletteOpen,
   focusObjectsTab,
+  isAiPanelVisible,
   isInspectorOpen,
   isSidebarOpen,
   OBJECTS_HOME_TAB_ID,
   openNewConnectionDialog,
   openSettings,
   quickOpenOpen,
-  rightPaneMode,
   toggleAiPanel,
   toggleInspector,
   toggleSidebar,
@@ -175,16 +175,17 @@ export function TitleBar() {
           testID="titlebar-ai-toggle"
           icon="sparkles"
           size="sm"
-          active={isInspectorOpen() && rightPaneMode() === "ai"}
+          active={isAiPanelVisible()}
           accessibilityLabel={t("command.cmd_toggle_ai")}
           tooltip={`${t("command.cmd_toggle_ai")} (${shortcutLabel(SHORTCUTS.toggleAi)})`}
           onPress={toggleAiPanel}
           class="rounded-full"
         />
         <IconButton
+          testID="titlebar-right-dock-toggle"
           icon="sidebar-right"
           size="sm"
-          active={isInspectorOpen() && rightPaneMode() === "inspector"}
+          active={isInspectorOpen()}
           accessibilityLabel={t("menu.toggle_inspector")}
           tooltip={`${t("menu.toggle_inspector")} (${shortcutLabel(SHORTCUTS.toggleInspector)})`}
           onPress={toggleInspector}

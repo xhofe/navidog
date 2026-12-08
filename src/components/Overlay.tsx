@@ -39,6 +39,7 @@ export function AppTooltip(props: AppTooltipProps) {
 export interface AppPopoverProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onOpen?: () => void;
   trigger: JSX.Element;
   children?: JSX.Element;
   align?: "start" | "center" | "end";
@@ -51,6 +52,7 @@ export function Popover(props: AppPopoverProps) {
     <BasePopover
       open={props.open}
       onOpenChange={({ open }) => props.onOpenChange?.(open)}
+      onOpen={props.onOpen}
       trigger={props.trigger}
       align={props.align ?? "start"}
       offset={6}
