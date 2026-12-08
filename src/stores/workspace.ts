@@ -32,6 +32,8 @@ export interface WorkspaceTab {
   savedQueryName?: string | null;
   /** Optional initial or draft SQL for query tabs or object designer tabs. */
   initialSql?: string;
+  /** Transient flag: auto-run once on mount if the SQL is classified read-only. */
+  autoRunReadOnly?: boolean;
 }
 
 export interface InspectorTarget {
@@ -85,11 +87,16 @@ export function createDefaultDockLayout(): DockAreaLayout {
   };
 }
 
+export type RightPaneMode = "inspector" | "ai";
+export type SettingsTabId = "general" | "editor" | "ai" | "security" | "updates" | "about";
+
 export const dockLayout = signal<DockAreaLayout>(createDefaultDockLayout());
 export const sidebarOpen = signal(true);
 export const sidebarSize = signal(244);
 export const inspectorOpen = signal(true);
 export const inspectorSize = signal(272);
+export const aiPanelSize = signal(360);
+export const rightPaneMode = signal<RightPaneMode>("inspector");
 export const tabsById = signal<Record<string, WorkspaceTab>>({});
 export const activeTabId = signal<string | null>(OBJECTS_HOME_TAB_ID);
 export const activeObjectCategory = signal<ObjectCategoryKind>("table");
@@ -98,7 +105,7 @@ export const statusInfo = signal<StatusInfo>({});
 
 // Global overlays & dialogs
 export const settingsOpen = signal(false);
-export const settingsInitialTab = signal<"general" | "editor" | "security" | "updates" | "about">("general");
+export const settingsInitialTab = signal<SettingsTabId>("general");
 export const commandPaletteOpen = signal(false);
 export const quickOpenOpen = signal(false);
 export const connectionDialogState = signal<{ open: boolean; editId?: string | null }>({
@@ -115,6 +122,8 @@ interface PersistedWorkspace {
   sidebarSize?: number;
   inspectorOpen?: boolean;
   inspectorSize?: number;
+  aiPanelSize?: number;
+  rightPaneMode?: RightPaneMode;
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -134,6 +143,8 @@ export function scheduleWorkspacePersist(): void {
       sidebarSize: sidebarSize(),
       inspectorOpen: inspectorOpen(),
       inspectorSize: inspectorSize(),
+      aiPanelSize: aiPanelSize(),
+      rightPaneMode: rightPaneMode(),
     };
     void Storage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(payload));
   }, 200);
@@ -210,6 +221,12 @@ export async function hydrateWorkspace(): Promise<void> {
     if (typeof parsed.inspectorOpen === "boolean") inspectorOpen.set(parsed.inspectorOpen);
     if (typeof parsed.inspectorSize === "number" && parsed.inspectorSize >= 200) {
       inspectorSize.set(parsed.inspectorSize);
+    }
+    if (typeof parsed.aiPanelSize === "number" && parsed.aiPanelSize >= 300) {
+      aiPanelSize.set(Math.min(680, parsed.aiPanelSize));
+    }
+    if (parsed.rightPaneMode === "inspector" || parsed.rightPaneMode === "ai") {
+      rightPaneMode.set(parsed.rightPaneMode);
     }
     if (parsed.activeObjectCategory) {
       activeObjectCategory.set(parsed.activeObjectCategory);
@@ -455,6 +472,42 @@ export function setInspectorSize(size: number): void {
   scheduleWorkspacePersist();
 }
 
+export function setAiPanelSize(size: number): void {
+  const clamped = Math.max(300, Math.min(680, Math.round(size)));
+  if (aiPanelSize() === clamped) return;
+  aiPanelSize.set(clamped);
+  scheduleWorkspacePersist();
+}
+
+export function setRightPaneMode(mode: RightPaneMode): void {
+  if (rightPaneMode() === mode && inspectorOpen()) return;
+  animatePanelLayout();
+  rightPaneMode.set(mode);
+  if (!inspectorOpen()) inspectorOpen.set(true);
+  scheduleWorkspacePersist();
+}
+
+export function openAiPanel(): void {
+  setRightPaneMode("ai");
+}
+
+export function toggleAiPanel(): void {
+  animatePanelLayout();
+  if (inspectorOpen() && rightPaneMode() === "ai") {
+    inspectorOpen.set(false);
+  } else {
+    rightPaneMode.set("ai");
+    inspectorOpen.set(true);
+  }
+  scheduleWorkspacePersist();
+}
+
+export function toggleAiPanelExpanded(): void {
+  animatePanelLayout();
+  aiPanelSize.set(aiPanelSize() >= 480 ? 360 : 560);
+  scheduleWorkspacePersist();
+}
+
 export function toggleSidebar(): void {
   animatePanelLayout();
   sidebarOpen.update((v) => !v);
@@ -468,15 +521,44 @@ export function toggleInspector(): void {
 }
 
 export function openInspector(): void {
-  if (inspectorOpen()) return;
+  if (inspectorOpen() && rightPaneMode() === "inspector") return;
   animatePanelLayout();
+  rightPaneMode.set("inspector");
   inspectorOpen.set(true);
   scheduleWorkspacePersist();
 }
 
-export function openSettings(tab: "general" | "editor" | "security" | "updates" | "about" = "general"): void {
+export function openSettings(tab: SettingsTabId = "general"): void {
   settingsInitialTab.set(tab);
   settingsOpen.set(true);
+}
+
+/** Non-reactive bridge registry for active QueryWorkbench tabs (avoids reactive effect cycles). */
+export interface ActiveQueryBridge {
+  tabId: string;
+  getSql: () => string;
+  getSelectedSql: () => string;
+  getLastError: () => string | null;
+  getConnectionScope: () => { connectionId: string; database?: string; schema?: string };
+  applySql: (sql: string) => void;
+}
+
+const queryBridges = new Map<string, ActiveQueryBridge>();
+
+export function registerQueryBridge(bridge: ActiveQueryBridge): void {
+  queryBridges.set(bridge.tabId, bridge);
+}
+
+export function unregisterQueryBridge(tabId: string): void {
+  queryBridges.delete(tabId);
+}
+
+export function getActiveQueryBridge(): ActiveQueryBridge | null {
+  const curId = activeTabId();
+  if (curId && queryBridges.has(curId)) {
+    return queryBridges.get(curId)!;
+  }
+  return null;
 }
 
 export function openNewConnectionDialog(): void {

@@ -363,6 +363,8 @@ export function createDefaultConnection(dialect: Dialect = "postgres"): Connecti
       saveSecret: false,
     },
     notes: null,
+    aiPolicy: "full",
+    aiRules: null,
   };
 }
 
