@@ -22,6 +22,7 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
   await app.waitFor("id:settings-dialog");
   await app.waitFor("Appearance");
   await app.waitFor("Accent Color");
+  await app.waitFor("id:reset-dock-layout-btn");
 
   // Switch to Security tab and verify single master-key encryption controls
   await app.press("Security");
@@ -280,8 +281,16 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
   const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
   await app.waitFor("Welcome to Navidog");
 
-  // Open AI panel via titlebar toggle button -> shows right dock with Info & AI tabs
-  await app.press("id:titlebar-ai-toggle");
+  // Titlebar keeps a single right-sidebar toggle (no duplicate AI button)
+  assert(
+    app.layout("id:titlebar-ai-toggle") === null,
+    "titlebar should not render a separate AI toggle button next to right sidebar toggle",
+  );
+
+  // Open right dock via the single right-sidebar toggle and switch to the AI tab
+  await app.press("id:titlebar-right-dock-toggle");
+  await app.waitFor("Inspector");
+  await app.press("AI");
   await app.waitFor("id:ai-assistant-panel");
   await app.waitFor("Navidog AI Assistant");
   await app.waitFor("id:ai-mode-ask");
@@ -325,8 +334,8 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
   await app.window("settings").pressClose();
   await app.waitUntil(() => !app.windowIds().includes("settings"));
 
-  // Toggle AI panel closed via titlebar toggle
-  await app.press("id:titlebar-ai-toggle");
+  // Toggle right dock closed via the single right-sidebar toggle
+  await app.press("id:titlebar-right-dock-toggle");
   await app.waitUntil(() => app.layout("id:ai-assistant-panel") === null);
 });
 

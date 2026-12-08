@@ -46,28 +46,30 @@ export function Select(props: AppSelectProps) {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onChange={({ value }) => props.onChange(value)}
-      class={props.class}
+      class={`min-w-0 ${props.class ?? ""}`}
       trigger={
         <View
           tooltip={currentLabel() ? <AppTooltip text={currentLabel()} /> : undefined}
-          class={`flex-row items-center justify-between rounded-(--radius) border border-input bg-background hover:bg-accent/50 focus-visible:border-ring disabled:opacity-45 ${
+          class={`w-full min-w-0 flex-row items-center justify-between overflow-hidden rounded-(--radius) border border-input bg-background hover:bg-accent/50 focus-visible:border-ring disabled:opacity-45 ${
             isXs() ? "h-6 gap-1.5 px-2" : "h-7 gap-2 px-2.5"
           }`}
         >
           <Text
-            class={`truncate ${isXs() ? "text-[11px]" : "text-xs"} ${
+            class={`min-w-0 flex-1 truncate ${isXs() ? "text-[11px]" : "text-xs"} ${
               props.value ? "text-foreground" : "text-muted-foreground"
             }`}
             style={isXs() ? { fontVariant: ["tabular-nums"] } : undefined}
           >
             {currentLabel()}
           </Text>
-          <Icon name="chevron-down" size={isXs() ? 11 : 12} tone="muted-foreground" />
+          <View class="shrink-0">
+            <Icon name="chevron-down" size={isXs() ? 11 : 12} tone="muted-foreground" />
+          </View>
         </View>
       }
       popupClass="rounded-lg border border-border bg-popover p-1 shadow-md"
       listClass="max-h-60"
-      itemClass="h-7 flex-row items-center justify-between rounded-[5px] px-2 text-xs text-popover-foreground focus:bg-accent selected:bg-primary/10 selected:text-primary disabled:opacity-40"
+      itemClass="h-7 flex-row items-center justify-between overflow-hidden rounded-[5px] px-2 text-xs text-popover-foreground focus:bg-accent selected:bg-primary/10 selected:text-primary disabled:opacity-40"
       groupClass="px-2 py-1 text-xs font-medium text-muted-foreground"
       searchClass="mb-1 h-7 rounded-(--radius) border border-input bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground"
     />

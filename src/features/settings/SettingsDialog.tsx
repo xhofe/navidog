@@ -23,6 +23,7 @@ import {
   type LanguageMode,
 } from "../../stores/settings";
 import {
+  resetDockLayout,
   settingsInitialTab,
   settingsOpen,
   settingsRequestNonce,
@@ -231,6 +232,23 @@ export function SettingsDialog() {
                         ]}
                       />
                     </View>
+                  </SettingsItem>
+                </SettingsGroup>
+
+                <SettingsGroup title={t("settings.workspace_layout")}>
+                  <SettingsItem
+                    label={t("settings.reset_dock_layout")}
+                    description={t("settings.reset_dock_layout_desc")}
+                    first
+                  >
+                    <Button
+                      testID="reset-dock-layout-btn"
+                      size="xs"
+                      variant="outline"
+                      icon="refresh"
+                      label={t("settings.reset_dock_layout")}
+                      onPress={resetDockLayout}
+                    />
                   </SettingsItem>
                 </SettingsGroup>
               </View>

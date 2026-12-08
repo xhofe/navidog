@@ -33,7 +33,8 @@ menu:
   check_updates: 检查更新…
   about: 关于 Navidog
   toggle_sidebar: 显示/隐藏导航栏
-  toggle_inspector: 显示/隐藏信息窗格
+  toggle_inspector: 显示/隐藏右侧边栏
+  reset_dock_layout: 重置面板布局
   command_palette: 命令面板…
   quick_open: 快速跳转对象…
   run_query: 运行当前 / 选中语句
@@ -104,8 +105,9 @@ command:
   cmd_new_connection: 新建连接
   cmd_new_query: 新建 SQL 查询
   cmd_toggle_sidebar: 切换导航侧栏
-  cmd_toggle_inspector: 切换信息窗格
+  cmd_toggle_inspector: 切换右侧边栏
   cmd_toggle_ai: 切换 AI 助手
+  cmd_reset_dock_layout: 重置面板布局
   cmd_open_ai_settings: 配置 AI 助手
   cmd_open_settings: 打开偏好设置
   cmd_check_updates: 检查更新
@@ -136,6 +138,9 @@ settings:
   language_system: 跟随系统
   language_en: English
   language_zh: 简体中文
+  workspace_layout: 工作区布局
+  reset_dock_layout: 重置面板布局
+  reset_dock_layout_desc: 将左侧边栏、信息面板与 AI 助手恢复到默认停靠位置，保留已打开的标签页。
   page_size: 默认每页行数
   editor_font_size: 编辑器字号
   grid_font_size: 数据表格字号

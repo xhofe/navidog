@@ -33,7 +33,8 @@ menu:
   check_updates: Check for Updates…
   about: About Navidog
   toggle_sidebar: Toggle Sidebar
-  toggle_inspector: Toggle Inspector
+  toggle_inspector: Toggle Right Sidebar
+  reset_dock_layout: Reset Dock Layout
   command_palette: Command Palette…
   quick_open: Quick Open Object…
   run_query: Run Current / Selected
@@ -104,8 +105,9 @@ command:
   cmd_new_connection: New Connection
   cmd_new_query: New SQL Query
   cmd_toggle_sidebar: Toggle Navigation Sidebar
-  cmd_toggle_inspector: Toggle Inspector Pane
+  cmd_toggle_inspector: Toggle Right Sidebar
   cmd_toggle_ai: Toggle AI Assistant
+  cmd_reset_dock_layout: Reset Dock Layout
   cmd_open_ai_settings: Configure AI Assistant
   cmd_open_settings: Open Settings
   cmd_check_updates: Check for Updates
@@ -136,6 +138,9 @@ settings:
   language_system: Follow System
   language_en: English
   language_zh: 简体中文
+  workspace_layout: Workspace Layout
+  reset_dock_layout: Reset Dock Layout
+  reset_dock_layout_desc: Restore left sidebar, Inspector, and AI Assistant panels to their default dock positions without closing open tabs.
   page_size: Default Page Size
   editor_font_size: Editor Font Size
   grid_font_size: Grid Font Size
