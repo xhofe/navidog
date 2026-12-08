@@ -508,6 +508,7 @@ ai:
   generating: Thinking…
   thinking_streaming: Reasoning…
   thinking_label: Reasoning
+  thinking_with_tools: "Reasoning · %{count} tool call(s)"
   step_limit_reached: "Agent paused after %{steps} tool steps."
   no_profile_error: No AI provider profile configured yet. Add one in Settings → AI Assistant.
   scope_general: General

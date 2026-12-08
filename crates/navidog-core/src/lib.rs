@@ -11,8 +11,8 @@ pub mod uri;
 
 pub use ai::{
     AI_GLOBAL_CONNECTION_ID, AiApprovalMode, AiChatMessage, AiChatRole, AiConversation,
-    AiConversationSummary, AiMode, AiProfile, AiProviderKind, AiSettingsConfig, AiStore,
-    AiToolCallRecord, AiUsage, MAX_CONVERSATION_BYTES, ai_profile_secret_slot,
+    AiConversationSummary, AiMode, AiProfile, AiProviderKind, AiReasoningStep, AiSettingsConfig,
+    AiStore, AiToolCallRecord, AiUsage, MAX_CONVERSATION_BYTES, ai_profile_secret_slot,
 };
 pub use config::{
     AiConnectionPolicy, ConfigStore, ConnectionConfig, ConnectionGroup, Dialect, SshAuthMethod,

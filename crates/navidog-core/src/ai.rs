@@ -203,6 +203,14 @@ pub struct AiToolCallRecord {
     pub approved: Option<bool>,
 }
 
+/// Ordered reasoning or tool-call step recorded inside an assistant turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AiReasoningStep {
+    Reasoning { text: String },
+    ToolCall { call: AiToolCallRecord },
+}
+
 /// Optional token usage metadata returned by the model.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,10 +230,9 @@ pub struct AiChatMessage {
     pub id: String,
     pub role: AiChatRole,
     pub content: String,
+    /// Ordered reasoning segments interleaved with tool invocations produced during this turn.
     #[serde(default)]
-    pub reasoning: Option<String>,
-    #[serde(default)]
-    pub tool_calls: Vec<AiToolCallRecord>,
+    pub steps: Vec<AiReasoningStep>,
     #[serde(default)]
     pub mentions: Vec<String>,
     #[serde(default)]
@@ -239,8 +246,7 @@ impl AiChatMessage {
             id: Uuid::new_v4().to_string(),
             role: AiChatRole::User,
             content: content.into(),
-            reasoning: None,
-            tool_calls: Vec::new(),
+            steps: Vec::new(),
             mentions,
             usage: None,
             created_at: Utc::now().to_rfc3339(),
@@ -252,8 +258,7 @@ impl AiChatMessage {
             id: Uuid::new_v4().to_string(),
             role: AiChatRole::Assistant,
             content: content.into(),
-            reasoning: None,
-            tool_calls: Vec::new(),
+            steps: Vec::new(),
             mentions: Vec::new(),
             usage: None,
             created_at: Utc::now().to_rfc3339(),
@@ -540,15 +545,20 @@ fn prune_conversation_to_budget(conv: &mut AiConversation, max_bytes: usize) {
 
     // Pass 1: prune oldest verbose tool outputs while preserving conversation flow.
     for msg_idx in 0..conv.messages.len() {
-        let tc_len = conv.messages[msg_idx].tool_calls.len();
-        for tc_idx in 0..tc_len {
-            let needs_prune = conv.messages[msg_idx].tool_calls[tc_idx]
-                .output
-                .as_ref()
-                .is_some_and(|out| out.len() > 256);
+        let step_len = conv.messages[msg_idx].steps.len();
+        for step_idx in 0..step_len {
+            let needs_prune = matches!(
+                &conv.messages[msg_idx].steps[step_idx],
+                AiReasoningStep::ToolCall { call }
+                    if call.output.as_ref().is_some_and(|out| out.len() > 256)
+            );
             if needs_prune {
-                conv.messages[msg_idx].tool_calls[tc_idx].output =
-                    Some("[output pruned to stay within storage limit]".to_owned());
+                if let AiReasoningStep::ToolCall { call } =
+                    &mut conv.messages[msg_idx].steps[step_idx]
+                {
+                    call.output =
+                        Some("[output pruned to stay within storage limit]".to_owned());
+                }
                 if serialized_len(conv) <= max_bytes {
                     return;
                 }
@@ -630,14 +640,19 @@ mod tests {
 
         let mut c1 = AiConversation::new("conn-a", Some("app".into()), None, AiMode::Agent, "Chat A");
         let mut assistant = AiChatMessage::assistant("Done");
-        assistant.tool_calls.push(AiToolCallRecord {
-            id: "tc-1".into(),
-            name: "execute_query".into(),
-            arguments: serde_json::json!({"sql": "SELECT 1"}),
-            output: Some("x".repeat(MAX_CONVERSATION_BYTES + 10_000)),
-            error: None,
-            risk_level: Some("read-only".into()),
-            approved: Some(true),
+        assistant.steps.push(AiReasoningStep::Reasoning {
+            text: "Inspecting orders table first.".into(),
+        });
+        assistant.steps.push(AiReasoningStep::ToolCall {
+            call: AiToolCallRecord {
+                id: "tc-1".into(),
+                name: "execute_query".into(),
+                arguments: serde_json::json!({"sql": "SELECT 1"}),
+                output: Some("x".repeat(MAX_CONVERSATION_BYTES + 10_000)),
+                error: None,
+                risk_level: Some("read-only".into()),
+                approved: Some(true),
+            },
         });
         c1.messages.push(AiChatMessage::user("check orders", vec![]));
         c1.messages.push(assistant);
@@ -652,7 +667,11 @@ mod tests {
         assert_eq!(list_a[0].title, "Chat A");
 
         let loaded_a = store.load_conversation(&c1.id).unwrap().unwrap();
-        let pruned_out = loaded_a.messages[1].tool_calls[0].output.as_deref().unwrap();
+        assert_eq!(loaded_a.messages[1].steps.len(), 2);
+        let pruned_out = match &loaded_a.messages[1].steps[1] {
+            AiReasoningStep::ToolCall { call } => call.output.as_deref().unwrap(),
+            other => panic!("expected toolCall step, got {other:?}"),
+        };
         assert!(pruned_out.contains("pruned"));
 
         let list_b = store.list_conversations("conn-b").unwrap();
