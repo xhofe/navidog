@@ -871,6 +871,320 @@ pub fn editable_source_table(dialect: Dialect, sql: &str) -> Option<(Option<Stri
     Some((schema, table))
 }
 
+/// Risk level of a SQL payload used to enforce AI execution approval policies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SqlRiskLevel {
+    ReadOnly,
+    DmlWrite,
+    Ddl,
+    Destructive,
+}
+
+impl SqlRiskLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SqlRiskLevel::ReadOnly => "read-only",
+            SqlRiskLevel::DmlWrite => "dml-write",
+            SqlRiskLevel::Ddl => "ddl",
+            SqlRiskLevel::Destructive => "destructive",
+        }
+    }
+}
+
+/// Result of classifying one or more SQL statements for execution safety.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlRiskClassification {
+    pub level: SqlRiskLevel,
+    pub statement_count: usize,
+    pub reason: String,
+}
+
+fn classify_single_statement(dialect: Dialect, sql: &str) -> (SqlRiskLevel, String) {
+    let tokens: Vec<TokenSpan> = tokenize_spans(dialect, sql)
+        .into_iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment | TokenKind::Semicolon))
+        .collect();
+    let Some(&first) = tokens.first() else {
+        return (SqlRiskLevel::ReadOnly, "empty statement".into());
+    };
+    if first.kind != TokenKind::Word {
+        return (SqlRiskLevel::Destructive, "unrecognized leading token".into());
+    }
+    let head = first.text(sql).to_ascii_uppercase();
+
+    let has_top_level_word = |needle: &str| -> bool {
+        let mut depth = 0i32;
+        for &tok in &tokens {
+            let text = tok.text(sql);
+            if tok.kind == TokenKind::Symbol {
+                if text == "(" {
+                    depth += 1;
+                } else if text == ")" {
+                    depth -= 1;
+                }
+                continue;
+            }
+            if depth == 0 && tok.kind == TokenKind::Word && text.eq_ignore_ascii_case(needle) {
+                return true;
+            }
+        }
+        false
+    };
+
+    match head.as_str() {
+        "SELECT" => {
+            if has_top_level_word("INTO") {
+                (SqlRiskLevel::DmlWrite, "SELECT INTO writes data or creates a table".into())
+            } else {
+                (SqlRiskLevel::ReadOnly, "SELECT query".into())
+            }
+        }
+        "SHOW" | "DESCRIBE" | "DESC" | "VALUES" | "TABLE" => {
+            (SqlRiskLevel::ReadOnly, format!("{head} query"))
+        }
+        "PRAGMA" => {
+            let mutates = tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::Symbol && t.text(sql) == "=");
+            if mutates {
+                (SqlRiskLevel::Ddl, "PRAGMA assignment".into())
+            } else {
+                (SqlRiskLevel::ReadOnly, "PRAGMA inspection".into())
+            }
+        }
+        "EXPLAIN" => {
+            // `EXPLAIN ANALYZE` executes the inner statement; inspect its risk.
+            let is_analyze = tokens
+                .iter()
+                .skip(1)
+                .take(6)
+                .any(|t| t.kind == TokenKind::Word && t.text(sql).eq_ignore_ascii_case("ANALYZE"));
+            if !is_analyze {
+                return (SqlRiskLevel::ReadOnly, "EXPLAIN plan".into());
+            }
+            // Locate the inner statement verb after EXPLAIN options.
+            let mut depth = 0i32;
+            for &tok in tokens.iter().skip(1) {
+                let text = tok.text(sql);
+                if tok.kind == TokenKind::Symbol {
+                    if text == "(" {
+                        depth += 1;
+                    } else if text == ")" {
+                        depth -= 1;
+                    }
+                    continue;
+                }
+                if depth != 0 || tok.kind != TokenKind::Word {
+                    continue;
+                }
+                let upper = text.to_ascii_uppercase();
+                if matches!(
+                    upper.as_str(),
+                    "ANALYZE" | "VERBOSE" | "COSTS" | "BUFFERS" | "TIMING" | "SUMMARY" | "FORMAT" | "QUERY" | "PLAN" | "EXTENDED" | "PARTITIONS"
+                ) {
+                    continue;
+                }
+                let inner_sql = &sql[tok.start..];
+                let (inner_level, inner_reason) = classify_single_statement(dialect, inner_sql);
+                return (inner_level, format!("EXPLAIN ANALYZE ({inner_reason})"));
+            }
+            (SqlRiskLevel::ReadOnly, "EXPLAIN ANALYZE".into())
+        }
+        "WITH" => {
+            // Writable CTEs (e.g. Postgres `WITH ... DELETE ...`) must not be classified read-only.
+            let mut depth = 0i32;
+            for (i, &tok) in tokens.iter().enumerate().skip(1) {
+                let text = tok.text(sql);
+                if tok.kind == TokenKind::Symbol {
+                    if text == "(" {
+                        depth += 1;
+                    } else if text == ")" {
+                        depth -= 1;
+                    }
+                    continue;
+                }
+                if tok.kind != TokenKind::Word {
+                    continue;
+                }
+                let upper = text.to_ascii_uppercase();
+                match upper.as_str() {
+                    "DROP" | "TRUNCATE" => {
+                        return (SqlRiskLevel::Destructive, format!("CTE contains {upper}"));
+                    }
+                    "DELETE" | "UPDATE" => {
+                        let target_depth = depth;
+                        let mut cur_depth = depth;
+                        let mut has_where = false;
+                        for &ahead in tokens.iter().skip(i + 1) {
+                            let atext = ahead.text(sql);
+                            if ahead.kind == TokenKind::Symbol {
+                                if atext == "(" {
+                                    cur_depth += 1;
+                                } else if atext == ")" {
+                                    cur_depth -= 1;
+                                    if cur_depth < target_depth {
+                                        break;
+                                    }
+                                }
+                                continue;
+                            }
+                            if cur_depth == target_depth
+                                && ahead.kind == TokenKind::Word
+                                && atext.eq_ignore_ascii_case("WHERE")
+                            {
+                                has_where = true;
+                                break;
+                            }
+                        }
+                        if !has_where {
+                            return (
+                                SqlRiskLevel::Destructive,
+                                format!("CTE {upper} without WHERE"),
+                            );
+                        }
+                        return (SqlRiskLevel::DmlWrite, format!("writable CTE ({upper})"));
+                    }
+                    "INSERT" | "REPLACE" | "MERGE" => {
+                        return (SqlRiskLevel::DmlWrite, format!("writable CTE ({upper})"));
+                    }
+                    _ => {}
+                }
+            }
+            (SqlRiskLevel::ReadOnly, "read-only CTE".into())
+        }
+        "INSERT" | "REPLACE" | "MERGE" => {
+            (SqlRiskLevel::DmlWrite, format!("{head} data modification"))
+        }
+        "UPDATE" | "DELETE" => {
+            if has_top_level_word("WHERE") {
+                (SqlRiskLevel::DmlWrite, format!("{head} with WHERE clause"))
+            } else {
+                (
+                    SqlRiskLevel::Destructive,
+                    format!("{head} without WHERE clause affects all rows"),
+                )
+            }
+        }
+        "CREATE" | "ALTER" | "RENAME" | "COMMENT" | "VACUUM" | "ANALYZE" | "OPTIMIZE"
+        | "REINDEX" | "CHECK" | "REPAIR" | "ATTACH" | "DETACH" => {
+            (SqlRiskLevel::Ddl, format!("{head} schema or maintenance statement"))
+        }
+        "SET" => {
+            let is_global = tokens.get(1).is_some_and(|t| {
+                t.kind == TokenKind::Word
+                    && (t.text(sql).eq_ignore_ascii_case("GLOBAL")
+                        || t.text(sql).eq_ignore_ascii_case("PERSIST")
+                        || t.text(sql).eq_ignore_ascii_case("SYSTEM"))
+            });
+            if is_global {
+                (SqlRiskLevel::Destructive, "server-wide SET statement".into())
+            } else {
+                (SqlRiskLevel::Ddl, "session SET statement".into())
+            }
+        }
+        "USE" | "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" => {
+            (SqlRiskLevel::Ddl, format!("{head} session/transaction statement"))
+        }
+        "DROP" | "TRUNCATE" | "GRANT" | "REVOKE" | "PURGE" | "RESET" | "FLUSH" | "KILL"
+        | "SHUTDOWN" | "LOAD" | "COPY" | "CALL" | "EXEC" | "EXECUTE" | "DO" => {
+            (SqlRiskLevel::Destructive, format!("{head} high-risk statement"))
+        }
+        _ => (
+            SqlRiskLevel::Destructive,
+            format!("unclassified statement starting with {head}"),
+        ),
+    }
+}
+
+/// Classifies one or more SQL statements by execution risk, escalating to the highest risk level.
+pub fn classify_sql_risk(dialect: Dialect, sql: &str) -> SqlRiskClassification {
+    let statements = split_statements(dialect, sql);
+    if statements.is_empty() {
+        return SqlRiskClassification {
+            level: SqlRiskLevel::ReadOnly,
+            statement_count: 0,
+            reason: "empty SQL".into(),
+        };
+    }
+
+    let mut worst_level = SqlRiskLevel::ReadOnly;
+    let mut worst_reason = String::new();
+    for stmt in &statements {
+        let (level, reason) = classify_single_statement(dialect, &stmt.text);
+        if level > worst_level || worst_reason.is_empty() {
+            worst_level = level;
+            worst_reason = reason;
+        }
+    }
+
+    SqlRiskClassification {
+        level: worst_level,
+        statement_count: statements.len(),
+        reason: worst_reason,
+    }
+}
+
+/// Extracts distinct table/view names referenced after FROM/JOIN/INTO/UPDATE/TABLE clauses.
+pub fn extract_referenced_tables(dialect: Dialect, sql: &str) -> Vec<String> {
+    let tokens: Vec<TokenSpan> = tokenize_spans(dialect, sql)
+        .into_iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+        .collect();
+
+    let unquote = |tok: TokenSpan| -> Option<String> {
+        let s = tok.text(sql);
+        match tok.kind {
+            TokenKind::Word => Some(s.to_owned()),
+            TokenKind::QuotedIdent if s.len() >= 2 => {
+                Some(s[1..s.len() - 1].replace("\"\"", "\"").replace("``", "`"))
+            }
+            _ => None,
+        }
+    };
+
+    let mut result = Vec::new();
+    let mut seen = HashSet::new();
+    let mut idx = 0usize;
+    while idx < tokens.len() {
+        let tok = tokens[idx];
+        if tok.kind == TokenKind::Word {
+            let text = tok.text(sql);
+            if text.eq_ignore_ascii_case("FROM")
+                || text.eq_ignore_ascii_case("JOIN")
+                || text.eq_ignore_ascii_case("INTO")
+                || text.eq_ignore_ascii_case("UPDATE")
+                || text.eq_ignore_ascii_case("TABLE")
+            {
+                if let Some(&next) = tokens.get(idx + 1)
+                    && let Some(first) = unquote(next)
+                {
+                    // Skip subqueries like `FROM (SELECT ...)` and keywords like `IF EXISTS`.
+                    let candidate = if tokens
+                        .get(idx + 2)
+                        .is_some_and(|t| t.kind == TokenKind::Symbol && t.text(sql) == ".")
+                    {
+                        tokens.get(idx + 3).and_then(|&t| unquote(t)).unwrap_or(first)
+                    } else {
+                        first
+                    };
+                    let lower = candidate.to_ascii_lowercase();
+                    if !matches!(
+                        lower.as_str(),
+                        "select" | "lateral" | "only" | "if" | "exists" | "set" | "values"
+                    ) && seen.insert(lower)
+                    {
+                        result.push(candidate);
+                    }
+                }
+            }
+        }
+        idx += 1;
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -991,5 +1305,78 @@ mod tests {
         let with_crlf = format_sql(Dialect::Postgres, "SELECT 1 -- crlf comment\r\n; SELECT 2");
         assert!(with_crlf.contains("-- crlf comment"), "got: {with_crlf:?}");
         assert!(with_crlf.contains("SELECT 2;"), "got: {with_crlf:?}");
+    }
+
+    #[test]
+    fn classifies_sql_risk_across_dialects_and_multi_statements() {
+        assert_eq!(
+            classify_sql_risk(Dialect::Postgres, "-- comment\nSELECT * FROM users LIMIT 10;").level,
+            SqlRiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_sql_risk(
+                Dialect::Postgres,
+                "WITH recent AS (SELECT id FROM orders) SELECT * FROM recent;"
+            )
+            .level,
+            SqlRiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_sql_risk(
+                Dialect::Postgres,
+                "WITH gone AS (DELETE FROM logs WHERE id < 5 RETURNING id) SELECT * FROM gone;"
+            )
+            .level,
+            SqlRiskLevel::DmlWrite
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::MySql, "INSERT INTO users(name) VALUES ('a')").level,
+            SqlRiskLevel::DmlWrite
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::MySql, "UPDATE users SET active = 0 WHERE id = 1").level,
+            SqlRiskLevel::DmlWrite
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::MySql, "UPDATE users SET active = 0").level,
+            SqlRiskLevel::Destructive
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Postgres, "DELETE FROM sessions;").level,
+            SqlRiskLevel::Destructive
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Postgres, "ALTER TABLE users ADD COLUMN bio TEXT;").level,
+            SqlRiskLevel::Ddl
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Sqlite, "PRAGMA table_info(users);").level,
+            SqlRiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Sqlite, "PRAGMA foreign_keys = OFF;").level,
+            SqlRiskLevel::Ddl
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Postgres, "EXPLAIN ANALYZE DELETE FROM users;").level,
+            SqlRiskLevel::Destructive
+        );
+        assert_eq!(
+            classify_sql_risk(
+                Dialect::MySql,
+                "SELECT 'DROP TABLE users'; TRUNCATE TABLE audit_logs;"
+            )
+            .level,
+            SqlRiskLevel::Destructive
+        );
+    }
+
+    #[test]
+    fn extracts_referenced_table_names() {
+        let tables = extract_referenced_tables(
+            Dialect::Postgres,
+            "SELECT u.id FROM \"public\".\"users\" u JOIN orders o ON o.user_id = u.id LEFT JOIN products p ON p.id = o.product_id",
+        );
+        assert_eq!(tables, vec!["users", "orders", "products"]);
     }
 }
