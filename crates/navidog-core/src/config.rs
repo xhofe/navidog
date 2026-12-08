@@ -86,6 +86,19 @@ pub struct SshConfig {
     pub save_secret: bool,
 }
 
+/// Per-connection AI assistant access & data privacy policy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiConnectionPolicy {
+    /// Full AI access (schema metadata + bounded query execution per approval mode).
+    #[default]
+    Full,
+    /// Schema/DDL/EXPLAIN only; row data is never sent to the LLM and execute_query is blocked.
+    MetadataOnly,
+    /// AI assistant is completely disabled for this connection.
+    Disabled,
+}
+
 /// Saved connection metadata (secrets live in OS keyring, never in JSON).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,6 +124,10 @@ pub struct ConnectionConfig {
     #[serde(default)]
     pub ssh: SshConfig,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub ai_policy: AiConnectionPolicy,
+    #[serde(default)]
+    pub ai_rules: Option<String>,
 }
 
 impl ConnectionConfig {
@@ -152,6 +169,8 @@ impl ConnectionConfig {
                 ..SshConfig::default()
             },
             notes: None,
+            ai_policy: AiConnectionPolicy::Full,
+            ai_rules: None,
         }
     }
 }

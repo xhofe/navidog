@@ -269,8 +269,42 @@ impl SecretVault {
 
     /// Checks whether a secret slot exists without decrypting or accessing the OS keychain.
     pub fn has_secret(&self, connection_id: &str, kind: CredentialKind) -> Result<bool> {
+        self.has_named_secret(&kind.account_key(connection_id))
+    }
+
+    /// Checks whether an arbitrary named secret slot exists without decrypting.
+    pub fn has_named_secret(&self, slot: &str) -> Result<bool> {
         let file = self.load_file()?;
-        Ok(file.entries.contains_key(&kind.account_key(connection_id)))
+        Ok(file.entries.contains_key(slot))
+    }
+
+    /// Reads an arbitrary named secret slot from the encrypted vault.
+    pub fn get_named_secret(&self, slot: &str) -> Result<Option<String>> {
+        let file = self.load_file()?;
+        let Some(ct) = file.entries.get(slot) else {
+            return Ok(None);
+        };
+        let key = self.resolve_key(&file.crypto)?;
+        let pt = key.decrypt(slot, ct).map_err(|e| anyhow!(e))?;
+        Ok(Some(pt))
+    }
+
+    /// Stores an arbitrary named secret slot in the encrypted vault.
+    pub fn set_named_secret(&self, slot: &str, secret: &str) -> Result<()> {
+        let mut file = self.load_file_fresh()?;
+        let key = self.resolve_key(&file.crypto)?;
+        file.entries
+            .insert(slot.to_owned(), key.encrypt(slot, secret));
+        self.save_file(&file)
+    }
+
+    /// Deletes an arbitrary named secret slot from the encrypted vault.
+    pub fn delete_named_secret(&self, slot: &str) -> Result<()> {
+        let mut file = self.load_file_fresh()?;
+        if file.entries.remove(slot).is_some() {
+            self.save_file(&file)?;
+        }
+        Ok(())
     }
 
     /// Unlocks a master-password-protected vault for the current session.
@@ -383,31 +417,15 @@ impl SecretVault {
 
 impl CredentialStore for SecretVault {
     fn get_secret(&self, connection_id: &str, kind: CredentialKind) -> Result<Option<String>> {
-        let file = self.load_file()?;
-        let slot = kind.account_key(connection_id);
-        let Some(ct) = file.entries.get(&slot) else {
-            return Ok(None);
-        };
-        let key = self.resolve_key(&file.crypto)?;
-        let pt = key.decrypt(&slot, ct).map_err(|e| anyhow!(e))?;
-        Ok(Some(pt))
+        self.get_named_secret(&kind.account_key(connection_id))
     }
 
     fn set_secret(&self, connection_id: &str, kind: CredentialKind, secret: &str) -> Result<()> {
-        let mut file = self.load_file_fresh()?;
-        let key = self.resolve_key(&file.crypto)?;
-        let slot = kind.account_key(connection_id);
-        file.entries.insert(slot.clone(), key.encrypt(&slot, secret));
-        self.save_file(&file)
+        self.set_named_secret(&kind.account_key(connection_id), secret)
     }
 
     fn delete_secret(&self, connection_id: &str, kind: CredentialKind) -> Result<()> {
-        let mut file = self.load_file_fresh()?;
-        let slot = kind.account_key(connection_id);
-        if file.entries.remove(&slot).is_some() {
-            self.save_file(&file)?;
-        }
-        Ok(())
+        self.delete_named_secret(&kind.account_key(connection_id))
     }
 }
 
