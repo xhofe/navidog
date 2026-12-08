@@ -5,6 +5,8 @@ import {
   Badge,
   Button,
   CodeEditor,
+  DropdownMenu,
+  DropdownMenuItem,
   ErrorBanner,
   Field,
   Icon,
@@ -804,21 +806,6 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
           <Button
             size="xs"
             variant="ghost"
-            icon="sparkles"
-            label={t("ai.explain_sql")}
-            disabled={sql().trim().length === 0}
-            onPress={() => void askAiForEditor("explain")}
-          />
-          <Button
-            size="xs"
-            variant="ghost"
-            label={t("ai.optimize_sql")}
-            disabled={sql().trim().length === 0}
-            onPress={() => void askAiForEditor("optimize")}
-          />
-          <Button
-            size="xs"
-            variant="ghost"
             icon="save"
             label={t("common.save")}
             tooltip={t("query.save_query")}
@@ -830,6 +817,37 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
             label={t("query.save_as")}
             onPress={() => triggerSave(true)}
           />
+          <DropdownMenu
+            align="end"
+            trigger={
+              <Button
+                testID="query-ai-menu"
+                size="xs"
+                variant="ghost"
+                icon="sparkles"
+                label={t("ai.tab_label")}
+              />
+            }
+          >
+            <DropdownMenuItem
+              icon="sparkles"
+              label={t("ai.explain_sql")}
+              disabled={sql().trim().length === 0}
+              onSelect={() => void askAiForEditor("explain")}
+            />
+            <DropdownMenuItem
+              icon="zap"
+              label={t("ai.optimize_sql")}
+              disabled={sql().trim().length === 0}
+              onSelect={() => void askAiForEditor("optimize")}
+            />
+            <DropdownMenuItem
+              icon="alert-triangle"
+              label={t("ai.fix_with_ai")}
+              disabled={sql().trim().length === 0}
+              onSelect={() => void askAiForEditor("fix")}
+            />
+          </DropdownMenu>
         </View>
 
         {/* Explicit transaction controls */}

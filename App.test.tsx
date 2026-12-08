@@ -247,3 +247,41 @@ test("incremental SQL highlighter matches full lexing across edits and multiline
     "deleted line before unchanged suffix must shift decoration coordinates",
   );
 });
+
+test("toggles right-pane AI Assistant, switches Inspector/AI tabs, and opens AI Settings", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+
+  // Open AI panel via titlebar toggle button
+  await app.press("id:titlebar-ai-toggle");
+  await app.waitFor("id:right-sidebar-panel");
+  await app.waitFor("id:ai-assistant-panel");
+  await app.waitFor("Navidog AI Assistant");
+  await app.waitFor("id:ai-mode-ask");
+  await app.waitFor("id:ai-mode-agent");
+  await app.waitFor("id:ai-prompt-input");
+
+  // Open Settings from AI empty-state button or toolbar -> switch to AI Assistant tab
+  await app.press("label:Settings…");
+  await app.waitUntil(() => app.windowIds().includes("settings"));
+  await app.waitFor("id:settings-dialog");
+  await app.press("AI Assistant");
+  await app.waitFor("id:settings-ai-tab");
+  await app.waitFor("AI PROVIDER PROFILES");
+  await app.waitFor("ASSISTANT DEFAULTS & SAFETY LIMITS");
+
+  // Open the New AI Profile form
+  await app.press("id:ai-add-profile-btn");
+  await app.waitFor("New AI Profile");
+  await app.waitFor("Profile Name");
+  await app.waitFor("Provider");
+  await app.waitFor("Model");
+
+  await app.window("settings").pressClose();
+  await app.waitUntil(() => !app.windowIds().includes("settings"));
+
+  // Toggle AI panel closed via titlebar toggle
+  await app.press("id:titlebar-ai-toggle");
+  await app.waitUntil(() => app.layout("id:ai-assistant-panel") === null);
+});
+
