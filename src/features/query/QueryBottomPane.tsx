@@ -61,6 +61,7 @@ export interface QueryBottomPaneProps {
   onSnippetTagsChange: (v: string) => void;
   canSaveSnippet: boolean;
   onSaveSnippet: () => void;
+  onFixErrorWithAi?: (errorText: string) => void;
 }
 
 /** Bottom results/messages/explain/history/snippets pane and save-snippet modal for QueryWorkbench. */
@@ -145,7 +146,19 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
                     {m().text}
                   </Text>
                   <If when={m().kind === "error"}>
-                    <CopyErrorButton text={m().text} />
+                    <View class="flex-row items-center gap-1">
+                      <If when={Boolean(props.onFixErrorWithAi)}>
+                        <Button
+                          testID="query-fix-with-ai"
+                          size="xs"
+                          variant="outline"
+                          icon="sparkles"
+                          label={t("ai.fix_with_ai")}
+                          onPress={() => props.onFixErrorWithAi?.(m().text)}
+                        />
+                      </If>
+                      <CopyErrorButton text={m().text} />
+                    </View>
                   </If>
                 </View>
               )}

@@ -12,6 +12,7 @@ import {
   openWorkspaceTab,
   quickOpenOpen,
   tabsById,
+  toggleAiPanel,
   toggleInspector,
   toggleSidebar,
 } from "../stores/workspace";
@@ -26,6 +27,7 @@ export const SHORTCUTS = {
   nextTab: "mod+]",
   toggleSidebar: "mod+1",
   toggleInspector: "mod+2",
+  toggleAi: "mod+shift+a",
   settings: "mod+,",
   runQuery: "mod+r",
   runQueryAlt: "mod+enter",
@@ -91,6 +93,7 @@ export function bindGlobalShortcuts(): () => void {
       [SHORTCUTS.newQuery]: () => triggerNewQuery(),
       [SHORTCUTS.toggleSidebar]: () => toggleSidebar(),
       [SHORTCUTS.toggleInspector]: () => toggleInspector(),
+      [SHORTCUTS.toggleAi]: () => toggleAiPanel(),
       [SHORTCUTS.settings]: () => openSettings("general"),
       [SHORTCUTS.closeTab]: () => {
         const cur = activeTabId();
@@ -190,6 +193,11 @@ export function bindDesktopMenu(): void {
             label: t("menu.toggle_inspector"),
             shortcut: SHORTCUTS.toggleInspector,
             onSelect: () => toggleInspector(),
+          },
+          {
+            label: t("command.cmd_toggle_ai"),
+            shortcut: SHORTCUTS.toggleAi,
+            onSelect: () => toggleAiPanel(),
           },
           { type: "separator" },
           {

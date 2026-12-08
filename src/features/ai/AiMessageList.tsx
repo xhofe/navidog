@@ -337,7 +337,7 @@ export function AiMessageList(props: AiMessageListProps) {
             <If when={aiPendingApproval()}>
               {(pending) => (
                 <AiApprovalCard
-                  approval={pending}
+                  approval={pending()}
                   onApprove={() => respondToAiApproval(true)}
                   onReject={() => respondToAiApproval(false)}
                 />

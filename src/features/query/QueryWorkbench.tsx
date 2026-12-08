@@ -46,9 +46,12 @@ import {
   sqlHistory,
 } from "../../stores/connections";
 import { settings } from "../../stores/settings";
+import { triggerEditorAiAction } from "../../stores/ai";
 import {
   activeTabId,
+  registerQueryBridge,
   statusInfo,
+  unregisterQueryBridge,
   updateWorkspaceTab,
   type WorkspaceTab,
 } from "../../stores/workspace";
@@ -569,6 +572,73 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     }
   };
 
+  /** Safe Apply from AI code blocks: writes if empty, otherwise appends after a blank line without overwriting. */
+  const applySqlFromAi = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const current = sql();
+    const next = current.trim().length === 0 ? clean : `${current.trimEnd()}\n\n${clean}`;
+    sql.set(next);
+    editorRef?.setValue(next);
+    updateWorkspaceTab(props.tab.id, { dirty: true });
+    scheduleDraftSqlPersist();
+  };
+
+  const askAiForEditor = async (kind: "explain" | "optimize" | "fix", explicitError?: string | null) => {
+    let targetSql = sql();
+    if (editorRef && kind !== "fix") {
+      try {
+        const sel = (await editorRef.selectedText()).trim();
+        if (sel) targetSql = sel;
+      } catch {
+        // Fallback to full SQL buffer.
+      }
+    }
+    const latestErr =
+      explicitError ??
+      [...messages()].reverse().find((m) => m.kind === "error")?.text ??
+      null;
+    triggerEditorAiAction(kind, {
+      sql: targetSql,
+      error: latestErr,
+      connectionId: selectedConnId() || null,
+      database: selectedDatabase() || null,
+      schema: effectiveQuerySchema(),
+    });
+  };
+
+  registerQueryBridge({
+    tabId: props.tab.id,
+    getSql: () => sql(),
+    getSelectedSql: () => sql(),
+    getLastError: () =>
+      [...messages()].reverse().find((m) => m.kind === "error")?.text ?? null,
+    getConnectionScope: () => ({
+      connectionId: selectedConnId(),
+      database: selectedDatabase() || undefined,
+      schema: effectiveQuerySchema() ?? undefined,
+    }),
+    applySql: applySqlFromAi,
+  });
+
+  cleanup(() => {
+    unregisterQueryBridge(props.tab.id);
+  });
+
+  // Auto-run once if opened via AI code block "Run in New Tab" and verified read-only.
+  if (props.tab.autoRunReadOnly && sql().trim().length > 0) {
+    updateWorkspaceTab(props.tab.id, { autoRunReadOnly: false });
+    try {
+      if (nativeApi.classifySqlRisk(currentDialect(), sql()).level === "read-only") {
+        setTimeout(() => {
+          if (!closed) void runSql(false);
+        }, 40);
+      }
+    } catch {
+      // Do not auto-run if classification fails.
+    }
+  }
+
   // Register global keyboard handlers (Cmd+R / Cmd+Shift+R / Cmd+S) when this query tab is active
   effect(() => {
     if (activeTabId() !== props.tab.id) return;
@@ -734,6 +804,21 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
           <Button
             size="xs"
             variant="ghost"
+            icon="sparkles"
+            label={t("ai.explain_sql")}
+            disabled={sql().trim().length === 0}
+            onPress={() => void askAiForEditor("explain")}
+          />
+          <Button
+            size="xs"
+            variant="ghost"
+            label={t("ai.optimize_sql")}
+            disabled={sql().trim().length === 0}
+            onPress={() => void askAiForEditor("optimize")}
+          />
+          <Button
+            size="xs"
+            variant="ghost"
             icon="save"
             label={t("common.save")}
             tooltip={t("query.save_query")}
@@ -832,6 +917,17 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
                   {
                     label: t("query.new_snippet"),
                     onSelect: () => snippetDialogOpen.set(true),
+                  },
+                  { type: "separator" },
+                  {
+                    label: t("ai.explain_sql"),
+                    disabled: sql().trim().length === 0,
+                    onSelect: () => void askAiForEditor("explain"),
+                  },
+                  {
+                    label: t("ai.optimize_sql"),
+                    disabled: sql().trim().length === 0,
+                    onSelect: () => void askAiForEditor("optimize"),
                   },
                   { type: "separator" },
                   {
@@ -942,6 +1038,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
             onSnippetTagsChange={(v) => snippetTags.set(v)}
             canSaveSnippet={Boolean(snippetTitle().trim() && sql().trim())}
             onSaveSnippet={saveCurrentSnippet}
+            onFixErrorWithAi={(errText) => void askAiForEditor("fix", errText)}
           />
         </ResizablePanel>
       </ResizablePanelGroup>

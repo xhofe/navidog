@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button, Field, Select, Switch } from "../../components";
 import type {
+  AiConnectionPolicy,
   ConnectionConfig,
   ConnectionGroup,
   SshAuthMethod,
@@ -331,6 +332,30 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
             value={props.draft.notes ?? ""}
             onChange={(v: string) => props.patch({ notes: v || null })}
             placeholder={t("connection.notes_placeholder")}
+            multiline
+          />
+          <View class="gap-1">
+            <Text class="text-xs font-medium text-foreground">
+              {t("connection.ai_policy")}
+            </Text>
+            <Select
+              accessibilityLabel={t("connection.ai_policy")}
+              value={props.draft.aiPolicy ?? "full"}
+              onChange={(v: string | null) =>
+                props.patch({ aiPolicy: (v ?? "full") as AiConnectionPolicy })
+              }
+              options={[
+                { value: "full", label: t("connection.ai_policy_full") },
+                { value: "metadata-only", label: t("connection.ai_policy_metadata_only") },
+                { value: "disabled", label: t("connection.ai_policy_disabled") },
+              ]}
+            />
+          </View>
+          <Field
+            label={t("connection.ai_rules")}
+            value={props.draft.aiRules ?? ""}
+            onChange={(v: string) => props.patch({ aiRules: v || null })}
+            placeholder={t("connection.ai_rules_placeholder")}
             multiline
           />
         </FormCard>

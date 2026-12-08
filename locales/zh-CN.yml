@@ -59,6 +59,7 @@ common:
   filter: 筛选
   clear: 清空
   copy: 复制
+  copied: 已复制
   paste: 粘贴
   add: 添加
   remove: 移除
@@ -104,6 +105,8 @@ command:
   cmd_new_query: 新建 SQL 查询
   cmd_toggle_sidebar: 切换导航侧栏
   cmd_toggle_inspector: 切换信息窗格
+  cmd_toggle_ai: 切换 AI 助手
+  cmd_open_ai_settings: 配置 AI 助手
   cmd_open_settings: 打开偏好设置
   cmd_check_updates: 检查更新
   cmd_theme_light: 切换为浅色外观
@@ -116,6 +119,7 @@ settings:
   title: 偏好设置
   tab_general: 常规
   tab_editor: 编辑器与表格
+  tab_ai: AI 助手
   tab_security: 安全与密码
   tab_updates: 软件更新
   tab_about: 关于
@@ -235,6 +239,12 @@ connection:
   ssh_key_path: 私钥路径
   ssh_passphrase: 私钥密码短语
   notes_placeholder: 可选连接备注信息…
+  ai_policy: AI 访问策略
+  ai_policy_full: 完整访问（Schema 与受限查询）
+  ai_policy_metadata_only: 仅元数据（禁止发送表数据行）
+  ai_policy_disabled: 为此连接禁用 AI
+  ai_rules: AI 业务规则
+  ai_rules_placeholder: 可选：自动注入该连接 AI 提示词的业务约定（如软删除条件、字段命名规范等）…
   test_connection: 测试连接
   testing: 正在测试…
   test_success: 连接成功（%{version}，耗时 %{ms} ms）。
@@ -467,3 +477,92 @@ maintenance:
   charset: 字符集
   collation: 排序规则
   owner: 所有者
+
+ai:
+  tab_label: AI
+  new_chat: 新建对话
+  history_title: 对话历史
+  history_empty: 当前作用域下暂无历史对话。
+  expand_width: 加宽 AI 面板
+  collapse_width: 恢复 AI 面板宽度
+  open_settings: AI 设置
+  configure_provider: 配置 AI 模型
+  empty_title: Navidog AI 助手
+  empty_desc: 支持 SQL 生成、库表问答、查询解释与优化，以及受控的 Agent 多步排查。
+  quick_summarize_schema: 总结当前数据库的主要表结构与关联关系
+  quick_write_query: 帮我编写一条针对当前数据库的 SQL 查询
+  quick_find_slow: 分析并优化我当前的 SQL 查询与索引设计
+  mode_ask: Ask
+  mode_agent: Agent
+  approval_mode_label: SQL 审批模式
+  approval_mode_all: 全部审批
+  approval_mode_read_auto: 只读自动
+  approval_mode_auto: 自动审批
+  approval_mode_full: 完全权限
+  full_access_warning: 已开启完全权限 —— 所有 SQL（含高危破坏性语句）将免审批直接执行。
+  profile_label: AI 配置
+  prompt_placeholder: 询问表结构、编写 SQL，或输入 @ 引用表与当前查询…
+  disabled_placeholder: 当前连接已禁用 AI 助手。
+  send: 发送
+  stop: 停止
+  retry: 重试
+  continue: 继续执行
+  generating: 正在思考…
+  thinking_streaming: 正在推理…
+  thinking_label: 思考过程
+  step_limit_reached: "Agent 已达到 %{steps} 步工具调用上限，已暂停。"
+  no_profile_error: 尚未配置 AI 模型提供商，请前往「设置 → AI 助手」添加。
+  scope_general: 通用模式
+  scope_general_hint: 通用模式（连接数据库后可解锁 Schema 内省与查询工具）
+  policy_metadata_only: 仅元数据
+  policy_disabled: 已禁用 AI
+  connection_disabled_title: 当前连接已禁用 AI 助手
+  connection_disabled_desc: 此连接的 AI 访问策略为「禁用」，请在连接设置中调整后再使用。
+  edit_connection_policy: 编辑连接策略
+  mention_current_query: 当前查询
+  mention_search: 筛选表、视图或当前查询…
+  mention_empty: 当前作用域下没有可引用的表或视图。
+  code_apply: 应用
+  code_run_tab: 新标签运行
+  explain_sql: AI 解释
+  optimize_sql: AI 优化
+  fix_with_ai: 用 AI 修复
+  action_prompt_explain: 请逐步解释当前 SQL 查询的逻辑，包括关联、过滤条件及潜在性能影响。
+  action_prompt_optimize: 请分析并优化当前 SQL 查询以提升性能与可读性，如有需要请给出索引建议。
+  action_prompt_fix: 请诊断并修复当前 SQL 查询中的语法或执行错误。
+  action_prompt_fix_with_error: "请根据以下数据库报错修复当前 SQL 查询：\n%{error}"
+  approval_title: SQL 执行审批
+  approval_allow_once: 允许本次执行
+  approval_reject: 拒绝
+  risk_read_only: 只读查询
+  risk_dml_write: 数据变更
+  risk_ddl: 结构变更
+  risk_destructive: 高危操作
+  settings_profiles_title: AI 模型配置
+  settings_profiles_desc: 可保存多套云端或本地模型配置，API Key 统一加密存储于 Navidog Secret Vault 中。
+  settings_no_profiles: 尚未添加任何 AI 模型配置。
+  settings_add_profile: 添加配置
+  settings_new_profile: 新建 AI 配置
+  settings_edit_profile: 编辑 AI 配置
+  settings_active: 当前使用
+  settings_key_saved: 已保存密钥
+  settings_use: 设为默认
+  settings_profile_name: 配置名称
+  settings_provider: 提供商
+  settings_base_url: Base URL（可选）
+  settings_api_key: API Key
+  settings_key_placeholder_saved: 留空则保持已保存密钥不变
+  settings_key_optional_ollama: 本地 Ollama 可留空
+  settings_vault_hint: 使用主密钥或机器密钥加密保存于 secrets.enc.json。
+  settings_clear_key: 清除已保存密钥
+  settings_model: 模型名称
+  settings_fetch_models: 拉取模型
+  settings_pick_model: 选择已拉取的模型…
+  settings_test: 测试连接
+  settings_name_model_required: 配置名称和模型名称不能为空。
+  settings_defaults_title: 默认行为与安全上限
+  settings_default_mode: 默认对话模式
+  settings_approval_desc: 控制 Agent 模式下哪些风险等级的 SQL 无需人工确认即可自动执行。
+  settings_max_tables: 上下文最多注入表数量
+  settings_max_steps: 单轮 Agent 最大工具步数
+

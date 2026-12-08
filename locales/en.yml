@@ -59,6 +59,7 @@ common:
   filter: Filter
   clear: Clear
   copy: Copy
+  copied: Copied
   paste: Paste
   add: Add
   remove: Remove
@@ -104,6 +105,8 @@ command:
   cmd_new_query: New SQL Query
   cmd_toggle_sidebar: Toggle Navigation Sidebar
   cmd_toggle_inspector: Toggle Inspector Pane
+  cmd_toggle_ai: Toggle AI Assistant
+  cmd_open_ai_settings: Configure AI Assistant
   cmd_open_settings: Open Settings
   cmd_check_updates: Check for Updates
   cmd_theme_light: Switch Appearance to Light
@@ -116,6 +119,7 @@ settings:
   title: Settings
   tab_general: General
   tab_editor: Editor & Grid
+  tab_ai: AI Assistant
   tab_security: Security
   tab_updates: Updates
   tab_about: About
@@ -235,6 +239,12 @@ connection:
   ssh_key_path: Private Key Path
   ssh_passphrase: Key Passphrase
   notes_placeholder: Optional notes for this connection…
+  ai_policy: AI Access Policy
+  ai_policy_full: Full Access (Schema & Bounded Queries)
+  ai_policy_metadata_only: Metadata Only (Never Send Row Data)
+  ai_policy_disabled: Disabled for This Connection
+  ai_rules: AI Rules
+  ai_rules_placeholder: Optional custom rules injected into AI prompts for this connection (e.g., soft-delete filters, naming conventions)…
   test_connection: Test Connection
   testing: Testing…
   test_success: Connection succeeded (%{version}, %{ms} ms).
@@ -467,3 +477,93 @@ maintenance:
   charset: Character Set
   collation: Collation
   owner: Owner
+
+ai:
+  tab_label: AI
+  new_chat: New Chat
+  history_title: Conversation History
+  history_empty: No saved conversations for this scope yet.
+  expand_width: Expand AI panel
+  collapse_width: Restore AI panel width
+  open_settings: AI Settings
+  configure_provider: Configure AI Provider
+  empty_title: Navidog AI Assistant
+  empty_desc: Ask SQL questions, inspect schema, explain/optimize queries, or run safe bounded Agent investigations.
+  quick_summarize_schema: Summarize the main tables and relationships in this database
+  quick_write_query: Help me write a SQL query for this database
+  quick_find_slow: Suggest indexes or optimizations for my current query
+  mode_ask: Ask
+  mode_agent: Agent
+  approval_mode_label: SQL Approval Mode
+  approval_mode_all: Approve All
+  approval_mode_read_auto: Read Auto
+  approval_mode_auto: Auto Approve
+  approval_mode_full: Full Access
+  full_access_warning: Full Access enabled — all SQL (including destructive statements) runs without approval.
+  profile_label: AI Profile
+  prompt_placeholder: Ask about tables, SQL, or type @ to reference context…
+  disabled_placeholder: AI is disabled for this connection.
+  send: Send
+  stop: Stop
+  retry: Retry
+  continue: Continue
+  generating: Thinking…
+  thinking_streaming: Reasoning…
+  thinking_label: Reasoning
+  step_limit_reached: "Agent paused after %{steps} tool steps."
+  no_profile_error: No AI provider profile configured yet. Add one in Settings → AI Assistant.
+  scope_general: General
+  scope_general_hint: General mode (connect to a database to unlock schema tools)
+  policy_metadata_only: Metadata Only
+  policy_disabled: AI Disabled
+  connection_disabled_title: AI Assistant is disabled for this connection
+  connection_disabled_desc: This connection's AI Access Policy is set to Disabled. Change it in Connection Settings to allow schema or query assistance.
+  edit_connection_policy: Edit Connection Policy
+  mention_current_query: Current Query
+  mention_search: Filter tables, views, or query…
+  mention_empty: No matching tables or views in active scope.
+  code_apply: Apply
+  code_run_tab: Run in New Tab
+  explain_sql: AI Explain
+  optimize_sql: AI Optimize
+  fix_with_ai: Fix with AI
+  action_prompt_explain: Explain what the current SQL query does step by step, including joins, filters, and performance implications.
+  action_prompt_optimize: Analyze and optimize the current SQL query for better performance and clarity, suggesting indexes if helpful.
+  action_prompt_fix: Diagnose and fix the syntax or runtime issue in the current SQL query.
+  action_prompt_fix_with_error: "Fix the current SQL query based on this database error:\n%{error}"
+  approval_title: SQL Execution Approval
+  approval_allow_once: Allow Once
+  approval_reject: Reject
+  risk_read_only: Read-Only
+  risk_dml_write: DML Write
+  risk_ddl: DDL
+  risk_destructive: Destructive
+  settings_profiles_title: AI Provider Profiles
+  settings_profiles_desc: Configure one or more cloud or local LLM providers. API keys are encrypted in Navidog's Secret Vault.
+  settings_no_profiles: No AI providers configured yet.
+  settings_add_profile: Add Profile
+  settings_new_profile: New AI Profile
+  settings_edit_profile: Edit AI Profile
+  settings_active: Active
+  settings_key_saved: Key Saved
+  settings_use: Use
+  settings_profile_name: Profile Name
+  settings_provider: Provider
+  settings_base_url: Base URL (Optional)
+  settings_api_key: API Key
+  settings_key_placeholder_saved: Leave blank to keep saved key
+  settings_key_optional_ollama: Optional for local Ollama
+  settings_vault_hint: Stored encrypted in secrets.enc.json (Machine Key or Master Password).
+  settings_clear_key: Clear Saved Key
+  settings_model: Model
+  settings_fetch_models: Fetch Models
+  settings_pick_model: Choose fetched model…
+  settings_test: Test Connection
+  settings_name_model_required: Profile name and model are required.
+  settings_defaults_title: Assistant Defaults & Safety Limits
+  settings_default_mode: Default Mode
+  settings_approval_desc: Controls which SQL statements Agent mode may execute without asking first.
+  settings_max_tables: Max Schema Tables in Context
+  settings_max_steps: Max Agent Steps per Turn
+
+

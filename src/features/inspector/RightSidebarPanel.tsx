@@ -21,7 +21,7 @@ export function RightSidebarPanel() {
           value={rightPaneMode()}
           onChange={(v) => setRightPaneMode(v as RightPaneMode)}
           items={[
-            { id: "inspector", label: t("shell.inspector") },
+            { id: "inspector", label: t("shell.inspector_title") },
             { id: "ai", label: t("ai.tab_label") },
           ]}
         />
