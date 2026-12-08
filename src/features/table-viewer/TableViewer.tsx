@@ -266,8 +266,12 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
       activeDatasetId !== null && pendingChangeCount() > 0 && loadedDatabase !== resolvedDb;
     if (sig !== lastQuerySig) {
       lastQuerySig = sig;
-      if (!dbDivergedWithPending) {
-        needsLoad = true;
+      needsLoad = true;
+      // Invalidate any in-flight request for the previous signature so a late response
+      // cannot overwrite a hidden or pending-edit tab with stale rows or clear `needsLoad`.
+      if (!visible || dbDivergedWithPending) {
+        loadSeq++;
+        loading.set(false);
       }
     }
     if (!visible) return;

@@ -320,7 +320,8 @@ pub fn statement_at_offset(
     })
 }
 
-/// Returns true if any statement in `sql` starts with a DDL keyword that may mutate schema metadata.
+/// Returns true if any statement in `sql` starts with a keyword that may mutate schema metadata
+/// (including DDL, procedural blocks, and SQL-text `ROLLBACK`/`ABORT` of transactional DDL).
 pub fn contains_ddl_statement(dialect: Dialect, sql: &str) -> bool {
     let spans = tokenize_spans(dialect, sql);
     let mut at_stmt_start = true;
@@ -340,6 +341,8 @@ pub fn contains_ddl_statement(dialect: Dialect, sql: &str) -> bool {
                     || word.eq_ignore_ascii_case("COMMENT")
                     || word.eq_ignore_ascii_case("DO")
                     || word.eq_ignore_ascii_case("CALL")
+                    || word.eq_ignore_ascii_case("ROLLBACK")
+                    || word.eq_ignore_ascii_case("ABORT")
                 {
                     return true;
                 }
@@ -969,6 +972,14 @@ mod tests {
         assert!(contains_ddl_statement(
             Dialect::MySql,
             "CALL migrate_users();"
+        ));
+        assert!(contains_ddl_statement(
+            Dialect::Postgres,
+            "ROLLBACK TO SAVEPOINT sp1;"
+        ));
+        assert!(contains_ddl_statement(
+            Dialect::Postgres,
+            "ABORT;"
         ));
     }
 

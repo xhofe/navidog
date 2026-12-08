@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use navidog_core::{
@@ -33,7 +34,10 @@ fn native(registry: &mut Registry) {
         .module::<NavidogSchema>();
 }
 
+static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+
 struct ActiveSession {
+    id: u64,
     name: String,
     dialect: Dialect,
     session: Arc<dyn Session>,
@@ -49,6 +53,7 @@ const MAX_TABLE_META_CACHE: usize = 128;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct TableMetaKey {
     connection_id: String,
+    session_id: u64,
     database: String,
     schema: String,
     table: String,
@@ -57,12 +62,14 @@ struct TableMetaKey {
 impl TableMetaKey {
     fn new(
         connection_id: &str,
+        session_id: u64,
         database: Option<&str>,
         schema: Option<&str>,
         table: &str,
     ) -> Self {
         Self {
             connection_id: connection_id.to_owned(),
+            session_id,
             database: database.unwrap_or("").to_owned(),
             schema: schema.unwrap_or("").to_owned(),
             table: table.to_owned(),
@@ -74,6 +81,7 @@ struct TableMetaCache {
     entries: HashMap<TableMetaKey, TableMetadata>,
     lru: VecDeque<TableMetaKey>,
     generations: HashMap<String, u64>,
+    active_sessions: HashMap<String, u64>,
 }
 
 impl TableMetaCache {
@@ -82,6 +90,7 @@ impl TableMetaCache {
             entries: HashMap::new(),
             lru: VecDeque::new(),
             generations: HashMap::new(),
+            active_sessions: HashMap::new(),
         }
     }
 
@@ -89,7 +98,21 @@ impl TableMetaCache {
         self.generations.get(connection_id).copied().unwrap_or(0)
     }
 
+    fn register_session(&mut self, connection_id: &str, session_id: u64) {
+        self.invalidate_connection(connection_id);
+        self.active_sessions
+            .insert(connection_id.to_owned(), session_id);
+    }
+
+    fn clear_session(&mut self, connection_id: &str) {
+        self.active_sessions.remove(connection_id);
+        self.invalidate_connection(connection_id);
+    }
+
     fn get(&mut self, key: &TableMetaKey) -> Option<TableMetadata> {
+        if self.active_sessions.get(&key.connection_id) != Some(&key.session_id) {
+            return None;
+        }
         let val = self.entries.get(key)?.clone();
         if let Some(pos) = self.lru.iter().position(|k| k == key) {
             self.lru.remove(pos);
@@ -99,7 +122,9 @@ impl TableMetaCache {
     }
 
     fn put(&mut self, key: TableMetaKey, meta: TableMetadata, expected_gen: u64) {
-        if self.generation(&key.connection_id) != expected_gen {
+        if self.active_sessions.get(&key.connection_id) != Some(&key.session_id)
+            || self.generation(&key.connection_id) != expected_gen
+        {
             return;
         }
         if let Some(pos) = self.lru.iter().position(|k| k == &key) {
@@ -141,25 +166,39 @@ fn meta_cache_generation(connection_id: &str) -> u64 {
 
 fn get_cached_table_meta(
     connection_id: &str,
+    session_id: u64,
     database: Option<&str>,
     schema: Option<&str>,
     table: &str,
 ) -> Option<TableMetadata> {
-    let key = TableMetaKey::new(connection_id, database, schema, table);
+    let key = TableMetaKey::new(connection_id, session_id, database, schema, table);
     table_meta_cache().lock().ok()?.get(&key)
 }
 
 fn put_cached_table_meta(
     connection_id: &str,
+    session_id: u64,
     database: Option<&str>,
     schema: Option<&str>,
     table: &str,
     meta: TableMetadata,
     expected_gen: u64,
 ) {
-    let key = TableMetaKey::new(connection_id, database, schema, table);
+    let key = TableMetaKey::new(connection_id, session_id, database, schema, table);
     if let Ok(mut cache) = table_meta_cache().lock() {
         cache.put(key, meta, expected_gen);
+    }
+}
+
+fn register_session_meta_cache(connection_id: &str, session_id: u64) {
+    if let Ok(mut cache) = table_meta_cache().lock() {
+        cache.register_session(connection_id, session_id);
+    }
+}
+
+fn clear_session_meta_cache(connection_id: &str) {
+    if let Ok(mut cache) = table_meta_cache().lock() {
+        cache.clear_session(connection_id);
     }
 }
 
@@ -289,17 +328,21 @@ fn open_credential_store(_root: &std::path::Path) -> &'static KeyringStore {
     credential_vault()
 }
 
-fn get_active(connection_id: &str) -> Result<(String, Dialect, Arc<dyn Session>), String> {
+fn get_active(connection_id: &str) -> Result<(u64, String, Dialect, Arc<dyn Session>), String> {
     let map = session_registry()
         .read()
         .map_err(|_| "session registry lock poisoned".to_owned())?;
     map.get(connection_id)
-        .map(|s| (s.name.clone(), s.dialect, Arc::clone(&s.session)))
+        .map(|s| (s.id, s.name.clone(), s.dialect, Arc::clone(&s.session)))
         .ok_or_else(|| format!("connection '{connection_id}' is not connected"))
 }
 
+fn get_session_with_id(connection_id: &str) -> Result<(u64, Arc<dyn Session>), String> {
+    get_active(connection_id).map(|(id, _, _, s)| (id, s))
+}
+
 fn get_session(connection_id: &str) -> Result<Arc<dyn Session>, String> {
-    get_active(connection_id).map(|(_, _, s)| s)
+    get_active(connection_id).map(|(_, _, _, s)| s)
 }
 
 fn parse_dialect(raw: &str) -> Result<Dialect, String> {
@@ -855,14 +898,16 @@ impl NavidogDb {
                 .await
                 .unwrap_or_else(|_| cfg.dialect.display_name().to_owned());
 
-            invalidate_connection_meta_cache(&connection_id);
+            let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
             {
                 let mut reg = session_registry()
                     .write()
                     .map_err(|_| "session registry lock poisoned".to_owned())?;
+                register_session_meta_cache(&connection_id, session_id);
                 reg.insert(
                     connection_id,
                     ActiveSession {
+                        id: session_id,
                         name: cfg.name.clone(),
                         dialect: cfg.dialect,
                         session,
@@ -882,10 +927,10 @@ impl NavidogDb {
 
     /// Closes an active session.
     pub fn disconnect(connection_id: String) -> Result<bool, String> {
-        invalidate_connection_meta_cache(&connection_id);
         let mut reg = session_registry()
             .write()
             .map_err(|_| "session registry lock poisoned".to_owned())?;
+        clear_session_meta_cache(&connection_id);
         Ok(reg.remove(&connection_id).is_some())
     }
 
@@ -949,7 +994,7 @@ impl NavidogDb {
         schema: Option<String>,
         table: String,
     ) -> Result<String, String> {
-        let session = get_session(&connection_id)?;
+        let (session_id, session) = get_session_with_id(&connection_id)?;
         run_bg(async move {
             let meta_gen = meta_cache_generation(&connection_id);
             let meta = session
@@ -958,6 +1003,7 @@ impl NavidogDb {
                 .map_err(|e| format!("{e:#}"))?;
             put_cached_table_meta(
                 &connection_id,
+                session_id,
                 database.as_deref(),
                 schema.as_deref(),
                 &table,
@@ -994,12 +1040,13 @@ impl NavidogDb {
         connection_id: String,
         request_json: String,
     ) -> Result<String, String> {
-        let session = get_session(&connection_id)?;
+        let (session_id, session) = get_session_with_id(&connection_id)?;
         let req: TableReadRequest =
             serde_json::from_str(&request_json).map_err(|e| format!("invalid page request: {e}"))?;
         run_bg(async move {
             let cached_meta = match get_cached_table_meta(
                 &connection_id,
+                session_id,
                 req.database.as_deref(),
                 req.schema.as_deref(),
                 &req.table,
@@ -1014,6 +1061,7 @@ impl NavidogDb {
                     if let Some(ref meta) = fetched {
                         put_cached_table_meta(
                             &connection_id,
+                            session_id,
                             req.database.as_deref(),
                             req.schema.as_deref(),
                             &req.table,
@@ -1135,7 +1183,7 @@ impl NavidogDb {
         database: Option<String>,
         sql: String,
     ) -> Result<String, String> {
-        let (conn_name, dialect, session) = get_active(&connection_id)?;
+        let (session_id, conn_name, dialect, session) = get_active(&connection_id)?;
         let root = app_data_root();
         let conn_id_for_log = connection_id.clone();
         let db_for_log = database.clone();
@@ -1159,6 +1207,7 @@ impl NavidogDb {
                             r.editable_schema = schema.clone();
                             let meta = match get_cached_table_meta(
                                 &conn_id_for_log,
+                                session_id,
                                 db_for_log.as_deref(),
                                 schema.as_deref(),
                                 &table,
@@ -1177,6 +1226,7 @@ impl NavidogDb {
                                     if let Some(ref m) = fetched {
                                         put_cached_table_meta(
                                             &conn_id_for_log,
+                                            session_id,
                                             db_for_log.as_deref(),
                                             schema.as_deref(),
                                             &table,
@@ -1770,5 +1820,46 @@ impl NavidogSchema {
             to_json(&plan)
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_meta(table: &str) -> TableMetadata {
+        TableMetadata {
+            dialect: Dialect::Sqlite,
+            database: Some("db".into()),
+            schema: None,
+            name: table.into(),
+            columns: vec![],
+            indexes: vec![],
+            foreign_keys: vec![],
+            checks: vec![],
+            triggers: vec![],
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+        }
+    }
+
+    #[test]
+    fn table_meta_cache_rejects_stale_session_even_with_current_generation() {
+        let mut cache = TableMetaCache::new();
+        cache.register_session("c1", 1);
+        cache.register_session("c1", 2);
+
+        // Simulate Session 1 finishing after Session 2 registered and sampling Session 2's generation.
+        let gen_after_reconnect = cache.generation("c1");
+        let stale_key = TableMetaKey::new("c1", 1, Some("db"), None, "users");
+        cache.put(stale_key.clone(), dummy_meta("users"), gen_after_reconnect);
+        assert!(cache.get(&stale_key).is_none());
+
+        let live_key = TableMetaKey::new("c1", 2, Some("db"), None, "users");
+        assert!(cache.get(&live_key).is_none());
+        cache.put(live_key.clone(), dummy_meta("users"), gen_after_reconnect);
+        assert!(cache.get(&live_key).is_some());
     }
 }

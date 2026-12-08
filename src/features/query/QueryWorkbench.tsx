@@ -69,6 +69,59 @@ function mapCompletionKind(kind: CompletionItem["kind"]): EditorCompletionKind {
   }
 }
 
+const SCHEMA_MUTATING_LEAD_KW = new Set([
+  "CREATE",
+  "ALTER",
+  "DROP",
+  "RENAME",
+  "TRUNCATE",
+  "COMMENT",
+  "DO",
+  "CALL",
+  "ROLLBACK",
+  "ABORT",
+]);
+
+function stripLeadingSqlComments(sql: string): string {
+  let s = sql.trimStart();
+  while (s.length > 0) {
+    if (s.startsWith("--") || s.startsWith("#")) {
+      const nl = s.indexOf("\n");
+      s = nl === -1 ? "" : s.slice(nl + 1).trimStart();
+    } else if (s.startsWith("/*")) {
+      let depth = 1;
+      let i = 2;
+      while (i < s.length && depth > 0) {
+        if (s[i] === "/" && s[i + 1] === "*") {
+          depth++;
+          i += 2;
+        } else if (s[i] === "*" && s[i + 1] === "/") {
+          depth--;
+          i += 2;
+        } else {
+          i++;
+        }
+      }
+      s = depth === 0 ? s.slice(i).trimStart() : "";
+    } else {
+      break;
+    }
+  }
+  return s;
+}
+
+function sqlMayMutateSchema(dialect: Dialect, sql: string): boolean {
+  const stmts = nativeApi.splitStatements(dialect, sql);
+  for (const stmt of stmts) {
+    const rest = stripLeadingSqlComments(stmt.text);
+    const match = /^[A-Za-z_]+/.exec(rest);
+    if (match && SCHEMA_MUTATING_LEAD_KW.has(match[0].toUpperCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Full SQL Query Workbench with syntax-highlighted Editor, context-aware completion,
  * multi-result DataGrid tabs, EXPLAIN viewer, explicit transactions, SQL history, and snippets.
@@ -163,6 +216,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
 
   // Track in-flight describe calls for this workbench without reactive churn.
   const inflightTables = new Set<string>();
+  const completionRefreshNonce = signal(0);
 
   const currentConn = () => connections().find((c) => c.id === selectedConnId());
   const currentDialect = (): Dialect => currentConn()?.dialect ?? "sqlite";
@@ -191,6 +245,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
 
   // Warm shared bounded table-column cache only while this query tab is active
   effect(() => {
+    void completionRefreshNonce();
     if (activeTabId() !== props.tab.id) return;
     const connId = selectedConnId();
     const db = selectedDatabase() || currentConn()?.database || null;
@@ -287,14 +342,11 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     const runDialect = currentDialect();
     const runSchema = runDialect === "postgres" ? effectiveQuerySchema() : null;
 
-    const mayContainDdl = /\b(?:create|alter|drop|rename|truncate|comment|do|call)\b/i.test(text);
+    const mayMutateSchema = sqlMayMutateSchema(runDialect, text);
     const myToken = ++cancelToken;
     running.set(true);
     try {
       const exec = await nativeApi.executeSql(connId, text, runDb);
-      if (mayContainDdl) {
-        clearCompletionColumnsForPrefix(`${connId}::`);
-      }
       if (closed || myToken !== cancelToken) {
         disposeRawResultSets(exec.results);
         return;
@@ -346,15 +398,16 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
       }));
       refreshHistory();
     } catch (err) {
-      if (mayContainDdl) {
-        clearCompletionColumnsForPrefix(`${connId}::`);
-      }
       if (myToken !== cancelToken) return;
       const msg = err instanceof Error ? err.message : String(err);
       messages.update((list) => [...list, { id: nextMsgId++, kind: "error", text: msg }]);
       bottomTab.set("messages");
       refreshHistory();
     } finally {
+      if (mayMutateSchema) {
+        clearCompletionColumnsForPrefix(`${connId}::`);
+        if (!closed) completionRefreshNonce.update((n) => n + 1);
+      }
       if (myToken === cancelToken) running.set(false);
     }
   };

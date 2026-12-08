@@ -79,25 +79,29 @@ struct FileStamp {
     ino: u64,
 }
 
-fn file_stamp(path: &Path) -> Option<FileStamp> {
-    let meta = fs::metadata(path).ok()?;
+fn stamp_from_metadata(meta: &fs::Metadata) -> FileStamp {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Some(FileStamp {
+        FileStamp {
             len: meta.len(),
             modified: meta.modified().ok(),
             dev: meta.dev(),
             ino: meta.ino(),
-        })
+        }
     }
     #[cfg(not(unix))]
     {
-        Some(FileStamp {
+        FileStamp {
             len: meta.len(),
             modified: meta.modified().ok(),
-        })
+        }
     }
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some(stamp_from_metadata(&meta))
 }
 
 /// Single-key encrypted secret vault (`secrets.enc.json`, mode `0600`).
@@ -144,14 +148,27 @@ impl SecretVault {
         }
     }
 
-    fn read_file_from_disk(&self) -> Result<VaultFile> {
-        if !self.path.exists() {
-            return Ok(VaultFile::default());
-        }
-        let raw = fs::read_to_string(&self.path)
+    /// Reads the vault file and its `FileStamp` from the same open file handle so cached contents
+    /// can never be paired with a concurrent replacement file's metadata.
+    fn read_file_with_stamp(&self) -> Result<(Option<FileStamp>, VaultFile)> {
+        use std::io::Read;
+        let mut file = match fs::File::open(&self.path) {
+            Ok(f) => f,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((None, VaultFile::default()));
+            }
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("failed to read {}", self.path.display()));
+            }
+        };
+        let stamp = file.metadata().ok().map(|m| stamp_from_metadata(&m));
+        let mut raw = String::new();
+        file.read_to_string(&mut raw)
             .with_context(|| format!("failed to read {}", self.path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse {}", self.path.display()))
+        let parsed = serde_json::from_str(&raw)
+            .with_context(|| format!("failed to parse {}", self.path.display()))?;
+        Ok((stamp, parsed))
     }
 
     /// Reads the vault file using the in-memory cache when the on-disk file stamp is unchanged.
@@ -166,8 +183,8 @@ impl SecretVault {
         {
             return Ok(cached.clone());
         }
-        let loaded = self.read_file_from_disk()?;
-        *guard = Some((stamp, loaded.clone()));
+        let (opened_stamp, loaded) = self.read_file_with_stamp()?;
+        *guard = Some((opened_stamp, loaded.clone()));
         Ok(loaded)
     }
 
@@ -178,9 +195,8 @@ impl SecretVault {
             .cached_file
             .lock()
             .map_err(|_| anyhow!("vault file lock poisoned"))?;
-        let loaded = self.read_file_from_disk()?;
-        let stamp = file_stamp(&self.path);
-        *guard = Some((stamp, loaded.clone()));
+        let (opened_stamp, loaded) = self.read_file_with_stamp()?;
+        *guard = Some((opened_stamp, loaded.clone()));
         Ok(loaded)
     }
 
@@ -198,9 +214,10 @@ impl SecretVault {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
         }
+        // Invalidate cache rather than re-statting the destination path, which could belong
+        // to another writer that raced right after rename.
+        *guard = None;
         fs::rename(&tmp, &self.path)?;
-        let stamp = file_stamp(&self.path);
-        *guard = Some((stamp, vault.clone()));
         Ok(())
     }
 

@@ -62,7 +62,7 @@ export function InspectorPanel() {
     if (effectiveTab() !== "ddl") return;
     const tItem = target();
     if (!tItem || tItem.kind === "connection" || tItem.kind === "database") return;
-    if (!tItem.ddlLoaded && !tItem.ddlLoading) {
+    if (!tItem.ddlLoaded && !tItem.ddlLoading && !tItem.ddlFailed) {
       void ensureInspectorDdlLoaded();
     }
   });

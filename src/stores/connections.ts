@@ -48,6 +48,7 @@ export interface InspectorTarget {
   ddl?: string | null;
   ddlLoaded?: boolean;
   ddlLoading?: boolean;
+  ddlFailed?: boolean;
   loading?: boolean;
 }
 
@@ -836,12 +837,13 @@ export async function inspectObject(
       ddl,
       ddlLoaded,
       ddlLoading: false,
+      ddlFailed: fetchDdlNow && !ddlRes.ok && !ddlLoaded,
       loading: false,
     });
   } catch {
     if (connGen !== getConnCacheGen(connectionId) || mySeq !== inspectRequestSeq) return;
     inspectorTarget.update((cur) =>
-      cur ? { ...cur, loading: false, ddlLoading: false } : null,
+      cur ? { ...cur, loading: false, ddlLoading: false, ddlFailed: true } : null,
     );
   }
 }
@@ -854,7 +856,8 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
     cur.kind === "connection" ||
     cur.kind === "database" ||
     cur.ddlLoaded ||
-    cur.ddlLoading
+    cur.ddlLoading ||
+    cur.ddlFailed
   ) {
     return;
   }
@@ -866,7 +869,7 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
       t.connectionId === cur.connectionId &&
       t.kind === cur.kind &&
       t.name === cur.name
-        ? { ...t, ddl: cached.ddl, ddlLoaded: true, ddlLoading: false }
+        ? { ...t, ddl: cached.ddl, ddlLoaded: true, ddlLoading: false, ddlFailed: false }
         : t,
     );
     return;
@@ -876,7 +879,7 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
   const mySeq = inspectRequestSeq;
   inspectorTarget.update((t) =>
     t && t.connectionId === cur.connectionId && t.name === cur.name
-      ? { ...t, ddlLoading: true }
+      ? { ...t, ddlLoading: true, ddlFailed: false }
       : t,
   );
   try {
@@ -900,12 +903,14 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
       t.connectionId === cur.connectionId &&
       t.kind === cur.kind &&
       t.name === cur.name
-        ? { ...t, ddl, ddlLoaded: true, ddlLoading: false }
+        ? { ...t, ddl, ddlLoaded: true, ddlLoading: false, ddlFailed: false }
         : t,
     );
   } catch {
     if (connGen !== getConnCacheGen(cur.connectionId) || mySeq !== inspectRequestSeq) return;
-    inspectorTarget.update((t) => (t ? { ...t, ddlLoading: false } : null));
+    inspectorTarget.update((t) =>
+      t ? { ...t, ddlLoading: false, ddlFailed: true } : null,
+    );
   }
 }
 
