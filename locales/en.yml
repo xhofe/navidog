@@ -483,8 +483,6 @@ ai:
   new_chat: New Chat
   history_title: Conversation History
   history_empty: No saved conversations for this scope yet.
-  expand_width: Expand AI panel
-  collapse_width: Restore AI panel width
   open_settings: AI Settings
   configure_provider: Configure AI Provider
   empty_title: Navidog AI Assistant
@@ -555,11 +553,13 @@ ai:
   settings_key_optional_ollama: Optional for local Ollama
   settings_vault_hint: Stored encrypted in secrets.enc.json (Machine Key or Master Password).
   settings_clear_key: Clear Saved Key
-  settings_model: Model
+  settings_models: Models
+  settings_add_model: Add
+  settings_add_model_placeholder: "Add model ID (e.g. %{example})…"
+  settings_filter_models: Filter fetched models…
   settings_fetch_models: Fetch Models
-  settings_pick_model: Choose fetched model…
   settings_test: Test Connection
-  settings_name_model_required: Profile name and model are required.
+  settings_name_model_required: Profile name and at least one model are required.
   settings_defaults_title: Assistant Defaults & Safety Limits
   settings_default_mode: Default Mode
   settings_approval_desc: Controls which SQL statements Agent mode may execute without asking first.

@@ -107,7 +107,13 @@ export function ConnectionDialog() {
     if (!raw) return;
     try {
       const parsed = nativeApi.parseUri(raw);
-      draft.set({ ...parsed.config, id: draft().id });
+      const prev = draft();
+      draft.set({
+        ...parsed.config,
+        id: prev.id,
+        aiPolicy: prev.aiPolicy,
+        aiRules: prev.aiRules,
+      });
       if (parsed.password) dbPassword.set(parsed.password);
       formError.set(null);
     } catch (err) {

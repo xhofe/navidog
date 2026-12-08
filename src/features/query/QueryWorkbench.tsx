@@ -337,10 +337,10 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     return full.trim();
   };
 
-  const runSql = async (runAll: boolean) => {
+  const runSql = async (runAll: boolean, explicitSql?: string) => {
     const connId = await ensureActiveConnection();
     if (!connId || closed) return;
-    const text = await resolveStatementToRun(runAll);
+    const text = explicitSql !== undefined ? explicitSql.trim() : await resolveStatementToRun(runAll);
     if (!text || closed) return;
 
     const runDb = selectedDatabase() || currentConn()?.database || null;
@@ -628,12 +628,13 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
   });
 
   // Auto-run once if opened via AI code block "Run in New Tab" and verified read-only.
-  if (props.tab.autoRunReadOnly && sql().trim().length > 0) {
+  const capturedAutoRunSql = props.tab.initialSql?.trim() ?? "";
+  if (props.tab.autoRunReadOnly && capturedAutoRunSql.length > 0) {
     updateWorkspaceTab(props.tab.id, { autoRunReadOnly: false });
     try {
-      if (nativeApi.classifySqlRisk(currentDialect(), sql()).level === "read-only") {
+      if (nativeApi.classifySqlRisk(currentDialect(), capturedAutoRunSql).level === "read-only") {
         setTimeout(() => {
-          if (!closed) void runSql(false);
+          if (!closed) void runSql(false, capturedAutoRunSql);
         }, 40);
       }
     } catch {

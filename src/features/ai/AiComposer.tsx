@@ -11,10 +11,12 @@ import {
   aiMode,
   aiProfiles,
   aiStreaming,
+  getActiveAiModelKey,
   getActiveAiProfile,
+  getAiModelChoices,
   removeAiMention,
   sendAiPrompt,
-  setActiveAiProfile,
+  setActiveAiModelSelection,
   setAiApprovalMode,
   setAiMode,
   stopAiTurn,
@@ -89,10 +91,10 @@ export function AiComposer(props: AiComposerProps) {
     { value: "full-access", label: t("ai.approval_mode_full") },
   ];
 
-  const profileOptions = () =>
-    aiProfiles().map((p) => ({
-      value: p.id,
-      label: `${p.name} (${p.model})`,
+  const modelOptions = () =>
+    getAiModelChoices().map((c) => ({
+      value: c.value,
+      label: c.label,
     }));
 
   const activeProfile = () => getActiveAiProfile();
@@ -281,12 +283,13 @@ export function AiComposer(props: AiComposerProps) {
           >
             <Select
               size="xs"
+              searchable
               accessibilityLabel={t("ai.profile_label")}
-              value={activeProfile()?.id ?? ""}
+              value={getActiveAiModelKey()}
               onChange={(v) => {
-                if (v) setActiveAiProfile(v);
+                if (v) setActiveAiModelSelection(v);
               }}
-              options={profileOptions()}
+              options={modelOptions()}
             />
           </If>
         </View>
