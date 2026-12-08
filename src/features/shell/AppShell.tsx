@@ -30,6 +30,7 @@ import { bindSettingsEffects, hydrateSettings, settings } from "../../stores/set
 import { runUpdateCheck } from "../../stores/updater";
 import {
   activeTabId,
+  aiPanelSize,
   closeAllWorkspaceTabs,
   closeOtherWorkspaceTabs,
   closeWorkspaceTab,
@@ -40,7 +41,9 @@ import {
   isInspectorOpen,
   isSidebarOpen,
   OBJECTS_HOME_TAB_ID,
+  rightPaneMode,
   scheduleWorkspacePersist,
+  setAiPanelSize,
   setDockLayoutPersisted,
   setInspectorSize,
   setSidebarSize,
@@ -57,7 +60,7 @@ import {
 } from "../connections/ConnectionDialog";
 import { ObjectDdlDesigner } from "../designer/ObjectDdlDesigner";
 import { TableDesigner } from "../designer/TableDesigner";
-import { InspectorPanel } from "../inspector/InspectorPanel";
+import { RightSidebarPanel } from "../inspector/RightSidebarPanel";
 import { CreateDbSchemaDialog, MaintenanceView } from "../maintenance/MaintenanceView";
 import { NavigatorTree } from "../navigator/NavigatorTree";
 import { ObjectListView } from "../objects/ObjectListView";
@@ -485,14 +488,20 @@ export function AppShell(props: AppShellSlots) {
           />
         </ResizablePanel>
 
-        {/* Right Inspector — native AppKit NSVisualEffectView sidebar material */}
+        {/* Right Trailing Pane (Inspector | AI Assistant) — native AppKit NSVisualEffectView sidebar material */}
         <ResizablePanel
           fixed
-          size={inspectorSize()}
-          minSize={220}
-          maxSize={440}
+          size={rightPaneMode() === "ai" ? aiPanelSize() : inspectorSize()}
+          minSize={rightPaneMode() === "ai" ? 300 : 220}
+          maxSize={rightPaneMode() === "ai" ? 680 : 440}
           visible={isInspectorOpen()}
-          onResize={({ size }) => setInspectorSize(size)}
+          onResize={({ size }) => {
+            if (rightPaneMode() === "ai") {
+              setAiPanelSize(size);
+            } else {
+              setInspectorSize(size);
+            }
+          }}
           class={isMac ? "bg-transparent" : "bg-sidebar"}
         >
           <View
@@ -503,7 +512,7 @@ export function AppShell(props: AppShellSlots) {
             }
             class={`flex-1 ${isMac ? "bg-transparent" : "bg-sidebar"}`}
           >
-            {props.renderInspector ? props.renderInspector() : <InspectorPanel />}
+            {props.renderInspector ? props.renderInspector() : <RightSidebarPanel />}
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>
