@@ -44,7 +44,7 @@ pub fn build_client(
     let model_name = model_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(profile.model.trim());
+        .unwrap_or_else(|| profile.primary_model().trim());
     if model_name.is_empty() {
         return Err(anyhow!("model name cannot be empty"));
     }
@@ -186,8 +186,13 @@ pub async fn fetch_models(profile: &AiProfile, api_key: Option<String>) -> Resul
                 .unwrap_or("http://127.0.0.1:11434")
                 .trim_end_matches('/');
             let url = format!("{base}/api/tags");
-            let resp = http.get(url).send().await?;
-            let json: Value = resp.error_for_status()?.json().await?;
+            let resp = http.get(url).send().await.map_err(|e| e.without_url())?;
+            let json: Value = resp
+                .error_for_status()
+                .map_err(|e| e.without_url())?
+                .json()
+                .await
+                .map_err(|e| e.without_url())?;
             json["models"]
                 .as_array()
                 .map(|arr| {
@@ -210,7 +215,15 @@ pub async fn fetch_models(profile: &AiProfile, api_key: Option<String>) -> Resul
             if let Some(ref k) = key {
                 req = req.header("x-api-key", k);
             }
-            let json: Value = req.send().await?.error_for_status()?.json().await?;
+            let json: Value = req
+                .send()
+                .await
+                .map_err(|e| e.without_url())?
+                .error_for_status()
+                .map_err(|e| e.without_url())?
+                .json()
+                .await
+                .map_err(|e| e.without_url())?;
             json["data"]
                 .as_array()
                 .map(|arr| {
@@ -228,11 +241,20 @@ pub async fn fetch_models(profile: &AiProfile, api_key: Option<String>) -> Resul
                 .filter(|s| !s.is_empty())
                 .unwrap_or("https://generativelanguage.googleapis.com/v1beta")
                 .trim_end_matches('/');
-            let url = match key {
-                Some(ref k) => format!("{base}/models?key={k}"),
-                None => format!("{base}/models"),
-            };
-            let json: Value = http.get(url).send().await?.error_for_status()?.json().await?;
+            let url = format!("{base}/models");
+            let mut req = http.get(url);
+            if let Some(ref k) = key {
+                req = req.header("x-goog-api-key", k);
+            }
+            let json: Value = req
+                .send()
+                .await
+                .map_err(|e| e.without_url())?
+                .error_for_status()
+                .map_err(|e| e.without_url())?
+                .json()
+                .await
+                .map_err(|e| e.without_url())?;
             json["models"]
                 .as_array()
                 .map(|arr| {
@@ -268,7 +290,15 @@ pub async fn fetch_models(profile: &AiProfile, api_key: Option<String>) -> Resul
             if let Some(ref k) = key {
                 req = req.bearer_auth(k);
             }
-            let json: Value = req.send().await?.error_for_status()?.json().await?;
+            let json: Value = req
+                .send()
+                .await
+                .map_err(|e| e.without_url())?
+                .error_for_status()
+                .map_err(|e| e.without_url())?
+                .json()
+                .await
+                .map_err(|e| e.without_url())?;
             json["data"]
                 .as_array()
                 .map(|arr| {

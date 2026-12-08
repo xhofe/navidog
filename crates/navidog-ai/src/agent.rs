@@ -19,7 +19,9 @@ use uuid::Uuid;
 use crate::context::{PromptContextInput, build_system_prompt};
 use crate::events::{AiStreamEvent, AiTurnRequest};
 use crate::provider::build_client;
-use crate::tools::{GateDecision, agent_tool_definitions, evaluate_tool_gate, execute_tool};
+use crate::tools::{
+    GateDecision, agent_tool_definitions, evaluate_tool_gate, execute_tool, resolve_tool_database,
+};
 
 /// Callback sink that emits incremental JSON-serializable events to the native bridge.
 pub type EventSink = Arc<dyn Fn(AiStreamEvent) + Send + Sync>;
@@ -122,22 +124,28 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         }
     };
 
-    let system_prompt = build_system_prompt(
-        &PromptContextInput {
-            mode: req.mode,
-            connection: ctx.connection,
-            database: conv.database.as_deref(),
-            schema: conv.schema.as_deref(),
-            server_version: ctx.server_version.as_deref(),
-            active_sql: req.active_sql.as_deref(),
-            last_error: req.last_error.as_deref(),
-            prompt: &req.prompt,
-            mentions: &req.mentions,
-            max_schema_tables: ctx.max_schema_tables,
-        },
-        ctx.session,
-    )
-    .await;
+    let prompt_input = PromptContextInput {
+        mode: req.mode,
+        connection: ctx.connection,
+        database: conv.database.as_deref(),
+        schema: conv.schema.as_deref(),
+        server_version: ctx.server_version.as_deref(),
+        active_sql: req.active_sql.as_deref(),
+        last_error: req.last_error.as_deref(),
+        prompt: &req.prompt,
+        mentions: &req.mentions,
+        max_schema_tables: ctx.max_schema_tables,
+    };
+    let system_prompt = tokio::select! {
+        _ = ctx.cancel.cancelled() => {
+            (ctx.emit)(AiStreamEvent::Done {
+                conversation_id: conv.id,
+                cancelled: true,
+            });
+            return Ok(());
+        }
+        prompt = build_system_prompt(&prompt_input, ctx.session) => prompt,
+    };
 
     // 4. Convert persisted history to `genai::chat::ChatMessage` list.
     let mut chat_messages = build_history_messages(&conv.messages);
@@ -201,7 +209,7 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                     code: "llm_error".into(),
                     message: err.to_string(),
                 });
-                save_partial_assistant(
+                let _ = save_partial_assistant(
                     ctx.store,
                     &mut conv,
                     &mut assistant_record,
@@ -257,7 +265,7 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                         code: "stream_error".into(),
                         message: err.to_string(),
                     });
-                    save_partial_assistant(
+                    let _ = save_partial_assistant(
                         ctx.store,
                         &mut conv,
                         &mut assistant_record,
@@ -331,20 +339,30 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                 &tc.fn_arguments,
             );
 
+            let effective_db = resolve_tool_database(conv.database.as_deref(), &tc.fn_arguments)
+                .map(str::to_owned);
+
             let (output, error, approved_flag) = match gate {
                 GateDecision::Block(reason) => (None, Some(reason), Some(false)),
                 GateDecision::AutoAllow => {
-                    match execute_tool(
-                        sess,
-                        conv.database.as_deref(),
-                        conv.schema.as_deref(),
-                        &tc.fn_name,
-                        &tc.fn_arguments,
-                    )
-                    .await
-                    {
-                        Ok(out) => (Some(out), None, Some(true)),
-                        Err(err) => (None, Some(err.to_string()), Some(true)),
+                    let tool_res = tokio::select! {
+                        _ = ctx.cancel.cancelled() => {
+                            cancelled = true;
+                            None
+                        }
+                        res = execute_tool(
+                            sess,
+                            dialect,
+                            effective_db.as_deref(),
+                            conv.schema.as_deref(),
+                            &tc.fn_name,
+                            &tc.fn_arguments,
+                        ) => Some(res),
+                    };
+                    match tool_res {
+                        None => (None, Some("Cancelled by user".into()), Some(true)),
+                        Some(Ok(out)) => (Some(out), None, Some(true)),
+                        Some(Err(err)) => (None, Some(err.to_string()), Some(true)),
                     }
                 }
                 GateDecision::RequireApproval { sql, risk } => {
@@ -358,7 +376,7 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                         risk_level: risk.level,
                         risk_reason: risk.reason,
                         connection_id: conv.connection_id.clone(),
-                        database: conv.database.clone(),
+                        database: effective_db.clone(),
                     });
 
                     let approved = tokio::select! {
@@ -374,22 +392,39 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                     }
 
                     if approved {
-                        // Execute the exact approved SQL string once.
+                        // Execute the exact approved SQL string once against the exact displayed database.
                         let mut exact_args = tc.fn_arguments.clone();
                         if let Some(map) = exact_args.as_object_mut() {
                             map.insert("sql".into(), serde_json::Value::String(sql));
+                            if let Some(ref db_name) = effective_db {
+                                map.insert("database".into(), serde_json::Value::String(db_name.clone()));
+                            }
                         }
-                        match execute_tool(
-                            sess,
-                            conv.database.as_deref(),
-                            conv.schema.as_deref(),
-                            &tc.fn_name,
-                            &exact_args,
-                        )
-                        .await
-                        {
-                            Ok(out) => (Some(out), None, Some(true)),
-                            Err(err) => (None, Some(err.to_string()), Some(true)),
+                        let tool_res = tokio::select! {
+                            _ = ctx.cancel.cancelled() => {
+                                cancelled = true;
+                                None
+                            }
+                            res = execute_tool(
+                                sess,
+                                dialect,
+                                effective_db.as_deref(),
+                                conv.schema.as_deref(),
+                                &tc.fn_name,
+                                &exact_args,
+                            ) => Some(res),
+                        };
+                        match tool_res {
+                            None => (
+                                None,
+                                Some(
+                                    "Turn cancelled while waiting for SQL result; verify database state before retrying."
+                                        .into(),
+                                ),
+                                Some(true),
+                            ),
+                            Some(Ok(out)) => (Some(out), None, Some(true)),
+                            Some(Err(err)) => (None, Some(err.to_string()), Some(true)),
                         }
                     } else {
                         (
@@ -443,7 +478,7 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         &accumulated_text,
         &accumulated_reasoning,
         &total_usage,
-    );
+    )?;
 
     if hit_step_limit {
         (ctx.emit)(AiStreamEvent::StepLimitReached {
@@ -466,9 +501,9 @@ fn save_partial_assistant(
     text: &str,
     reasoning: &str,
     usage: &AiUsage,
-) {
+) -> Result<()> {
     if text.is_empty() && reasoning.is_empty() && record.tool_calls.is_empty() {
-        return;
+        return Ok(());
     }
     record.content = text.to_owned();
     record.reasoning = if reasoning.is_empty() {
@@ -482,7 +517,8 @@ fn save_partial_assistant(
     record.created_at = Utc::now().to_rfc3339();
     conv.messages.push(record.clone());
     conv.updated_at = Utc::now().to_rfc3339();
-    let _ = store.save_conversation(conv);
+    store.save_conversation(conv)?;
+    Ok(())
 }
 
 fn build_history_messages(messages: &[AiChatMessage]) -> Vec<ChatMessage> {
@@ -493,8 +529,27 @@ fn build_history_messages(messages: &[AiChatMessage]) -> Vec<ChatMessage> {
         match msg.role {
             AiChatRole::User => out.push(ChatMessage::user(msg.content.clone())),
             AiChatRole::Assistant => {
+                let mut combined = String::new();
+                if !msg.tool_calls.is_empty() {
+                    combined.push_str("[Completed tool calls from previous step — do not repeat unnecessarily]\n");
+                    for tc in &msg.tool_calls {
+                        let args_str = serde_json::to_string(&tc.arguments).unwrap_or_default();
+                        let res_str = match (&tc.output, &tc.error) {
+                            (Some(o), _) => o.chars().take(1200).collect::<String>(),
+                            (None, Some(e)) => format!("ERROR: {e}"),
+                            (None, None) => "OK".to_owned(),
+                        };
+                        combined.push_str(&format!("- {}({}): {}\n", tc.name, args_str, res_str));
+                    }
+                }
                 if !msg.content.trim().is_empty() {
-                    out.push(ChatMessage::assistant(msg.content.clone()));
+                    if !combined.is_empty() {
+                        combined.push('\n');
+                    }
+                    combined.push_str(&msg.content);
+                }
+                if !combined.is_empty() {
+                    out.push(ChatMessage::assistant(combined));
                 }
             }
         }

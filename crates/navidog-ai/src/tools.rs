@@ -185,19 +185,25 @@ pub fn agent_tool_definitions(policy: AiConnectionPolicy) -> Vec<Tool> {
     tools
 }
 
+/// Resolves the effective target database for a tool call (`arguments.database` override or conversation default).
+pub fn resolve_tool_database<'a>(default_db: Option<&'a str>, arguments: &'a Value) -> Option<&'a str> {
+    arguments["database"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(default_db)
+}
+
 /// Executes an already-authorized tool against the active `Session` and returns bounded text output.
 pub async fn execute_tool(
     session: &dyn Session,
+    dialect: Dialect,
     default_db: Option<&str>,
     default_schema: Option<&str>,
     tool_name: &str,
     arguments: &Value,
 ) -> Result<String> {
-    let db = arguments["database"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or(default_db);
+    let db = resolve_tool_database(default_db, arguments);
     let schema = arguments["schema"]
         .as_str()
         .map(str::trim)
@@ -275,12 +281,23 @@ pub async fn execute_tool(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!("missing required argument `sql`"))?;
+            let risk = classify_sql_risk(dialect, sql);
             let exec = tokio::time::timeout(
                 Duration::from_secs(TOOL_QUERY_TIMEOUT_SECS),
                 session.execute_sql(db, sql),
             )
             .await
-            .map_err(|_| anyhow!("Query timed out after {TOOL_QUERY_TIMEOUT_SECS}s"))??;
+            .map_err(|_| {
+                if risk.level == SqlRiskLevel::ReadOnly {
+                    anyhow!("Query timed out after {TOOL_QUERY_TIMEOUT_SECS}s")
+                } else {
+                    anyhow!(
+                        "Write query timed out after {TOOL_QUERY_TIMEOUT_SECS}s with an UNKNOWN outcome: \
+                         the statement may still have completed on the database server. \
+                         Do NOT retry it before inspecting the current database state."
+                    )
+                }
+            })??;
             let mut parts = Vec::new();
             for (i, rs) in exec.results.iter().enumerate() {
                 if exec.results.len() > 1 {
