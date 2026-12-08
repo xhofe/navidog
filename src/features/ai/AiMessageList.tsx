@@ -10,6 +10,7 @@ import {
 import { tokenizeSqlSpans } from "../../lib/sqlHighlight";
 import {
   activeAiConversation,
+  aiCanRetry,
   aiError,
   aiPendingApproval,
   aiStepLimit,
@@ -480,13 +481,15 @@ export function AiMessageList(props: AiMessageListProps) {
                   onPress={() => openSettings("ai")}
                 />
               </If>
-              <Button
-                size="xs"
-                variant="outline"
-                icon="refresh"
-                label={t("ai.retry")}
-                onPress={() => void retryLastAiTurn()}
-              />
+              <If when={aiCanRetry()}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon="refresh"
+                  label={t("ai.retry")}
+                  onPress={() => void retryLastAiTurn()}
+                />
+              </If>
               <IconButton
                 icon="x"
                 size="xs"

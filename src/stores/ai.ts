@@ -39,6 +39,11 @@ export interface AiScope {
   schema: string | null;
 }
 
+export interface AiDraftMention extends AiMentionInput {
+  /** Tracks which connection produced a `query` attachment so SQL never leaks across connections. */
+  sourceConnectionId?: string | null;
+}
+
 export interface AiModelChoice {
   value: string;
   profileId: string;
@@ -80,12 +85,16 @@ export const aiThinkingActive = signal(false);
 export const aiPendingApproval = signal<PendingAiApproval | null>(null);
 export const aiStepLimit = signal<{ conversationId: string; stepsUsed: number } | null>(null);
 export const aiError = signal<string | null>(null);
+export const aiCanRetry = signal(false);
 export const aiDraftPrompt = signal("");
-export const aiMentions = signal<AiMentionInput[]>([]);
+export const aiMentions = signal<AiDraftMention[]>([]);
 
 let aiHydrated = false;
 let currentRunId: string | null = null;
+let currentRunPromise: Promise<void> | null = null;
+let activeViewGeneration = 0;
 let lastRequestPayload: AiTurnRequest | null = null;
+let lastTurnSavedUserMessage = false;
 
 // Plain JS streaming accumulators flushed at ~30ms cadence to avoid per-token reactive churn.
 let pendingTextBuf = "";
@@ -132,18 +141,36 @@ function isVaultLockedError(err: unknown): boolean {
 /**
  * Single source of truth for the active AI database scope across the AI panel,
  * composer mentions, history filtering, and turn execution.
+ * Always keeps `(connectionId, database, schema)` from the same source so
+ * a Navigator schema (e.g. Postgres) never leaks onto a different Query connection (e.g. SQLite).
  */
 export function getEffectiveAiScope(): AiScope {
   const bridge = getActiveQueryBridge();
   const bridgeScope = bridge?.getConnectionScope();
-  const realConnId = bridgeScope?.connectionId || activeConnectionId() || null;
-  const database = bridgeScope?.database || activeDatabase() || null;
-  const schema = bridgeScope?.schema || activeSchema() || null;
+  if (bridgeScope?.connectionId) {
+    const conn = getConnectionById(bridgeScope.connectionId);
+    return {
+      connectionId: bridgeScope.connectionId,
+      realConnectionId: bridgeScope.connectionId,
+      database: bridgeScope.database || conn?.database || null,
+      schema: bridgeScope.schema || null,
+    };
+  }
+  const realConnId = activeConnectionId() || null;
+  if (realConnId) {
+    const conn = getConnectionById(realConnId);
+    return {
+      connectionId: realConnId,
+      realConnectionId: realConnId,
+      database: activeDatabase() || conn?.database || null,
+      schema: activeSchema() || null,
+    };
+  }
   return {
-    connectionId: realConnId || AI_GLOBAL_CONNECTION_ID,
-    realConnectionId: realConnId,
-    database,
-    schema,
+    connectionId: AI_GLOBAL_CONNECTION_ID,
+    realConnectionId: null,
+    database: null,
+    schema: null,
   };
 }
 
@@ -325,6 +352,7 @@ export function refreshAiConversations(connectionId?: string): void {
       if (!aiStreaming()) {
         activeAiConversation.set(null);
         aiError.set(null);
+        aiCanRetry.set(false);
         aiStepLimit.set(null);
       }
     }
@@ -335,6 +363,7 @@ export function refreshAiConversations(connectionId?: string): void {
 
 export function selectAiConversation(id: string): void {
   if (aiStreaming()) return;
+  activeViewGeneration++;
   try {
     const loaded = nativeApi.loadAiConversation(id);
     activeAiConversation.set(loaded);
@@ -345,6 +374,7 @@ export function selectAiConversation(id: string): void {
     aiStreamSteps.set([]);
     aiThinkingActive.set(false);
     aiError.set(null);
+    aiCanRetry.set(false);
     aiStepLimit.set(null);
   } catch (err) {
     aiError.set(err instanceof Error ? err.message : String(err));
@@ -352,6 +382,9 @@ export function selectAiConversation(id: string): void {
 }
 
 export function startNewAiChat(): void {
+  // Invalidate any in-flight run's ownership of the displayed view before cancelling
+  // so its finalizer never restores the previous conversation over the fresh chat.
+  activeViewGeneration++;
   if (aiStreaming()) stopAiTurn();
   activeAiConversation.set(null);
   aiStreamText.set("");
@@ -360,6 +393,7 @@ export function startNewAiChat(): void {
   aiPendingApproval.set(null);
   aiStepLimit.set(null);
   aiError.set(null);
+  aiCanRetry.set(false);
 }
 
 export function deleteAiConversationItem(id: string): void {
@@ -374,22 +408,35 @@ export function deleteAiConversationItem(id: string): void {
   }
 }
 
-export function clearAiConversationsForCurrentScope(): void {
-  if (aiStreaming()) stopAiTurn();
+export async function clearAiConversationsForCurrentScope(): Promise<void> {
   const scope = aiConversationScopeConnId();
+  activeViewGeneration++;
+  const inflight = currentRunPromise;
+  if (aiStreaming()) stopAiTurn();
+  activeAiConversation.set(null);
+  aiStreamText.set("");
+  aiStreamSteps.set([]);
+  aiThinkingActive.set(false);
+  aiPendingApproval.set(null);
+  aiError.set(null);
+  aiCanRetry.set(false);
+  // Wait for any cancelled native run to finish flushing its partial save before clearing disk files.
+  if (inflight) {
+    try {
+      await inflight;
+    } catch {
+      // Ignore settle errors from the cancelled turn.
+    }
+  }
   try {
     nativeApi.clearAiConversations(scope);
-    activeAiConversation.set(null);
-    aiStreamText.set("");
-    aiStreamSteps.set([]);
-    aiThinkingActive.set(false);
-    refreshAiConversations(scope);
+    refreshAiConversations(getEffectiveAiScope().connectionId);
   } catch (err) {
     aiError.set(err instanceof Error ? err.message : String(err));
   }
 }
 
-export function addAiMention(mention: AiMentionInput): void {
+export function addAiMention(mention: AiDraftMention): void {
   aiMentions.update((list) => {
     if (list.some((m) => m.kind === mention.kind && m.label === mention.label)) {
       return list;
@@ -436,6 +483,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   const profile = getActiveAiProfile();
   if (!profile) {
     aiError.set(t("ai.no_profile_error"));
+    aiCanRetry.set(false);
     return;
   }
 
@@ -455,8 +503,13 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
     modelOverride: req.modelOverride ?? (getActiveAiModel() || null),
   };
 
+  const myGen = ++activeViewGeneration;
+  const runScopeConnId = effectiveReq.connectionId || AI_GLOBAL_CONNECTION_ID;
+
   lastRequestPayload = effectiveReq;
+  lastTurnSavedUserMessage = Boolean(effectiveReq.continueTurn);
   aiError.set(null);
+  aiCanRetry.set(false);
   aiStepLimit.set(null);
   aiPendingApproval.set(null);
   pendingTextBuf = "";
@@ -485,7 +538,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       activeAiConversation.set({
         id: effectiveReq.conversationId ?? `pending-${Date.now()}`,
         title: effectiveReq.prompt.slice(0, 48) || t("ai.new_chat"),
-        connectionId: effectiveReq.connectionId || AI_GLOBAL_CONNECTION_ID,
+        connectionId: runScopeConnId,
         database: effectiveReq.database ?? null,
         schema: effectiveReq.schema ?? null,
         mode: effectiveReq.mode,
@@ -501,15 +554,32 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   aiStreaming.set(true);
 
   let finalConvId = effectiveReq.conversationId ?? null;
+  let saveFailed = false;
+
+  const isOwner = () => myGen === activeViewGeneration;
 
   const handleEvent = (ev: AiStreamEvent) => {
-    switch (ev.type) {
-      case "conversationStarted":
-        finalConvId = ev.conversationId;
+    if (ev.type === "conversationStarted") {
+      finalConvId = ev.conversationId;
+      lastTurnSavedUserMessage = true;
+      if (isOwner()) {
         activeAiConversation.update((cur) =>
           cur ? { ...cur, id: ev.conversationId, title: ev.title } : cur,
         );
-        break;
+      }
+      return;
+    }
+    if (ev.type === "done") {
+      finalConvId = ev.conversationId;
+      if (isOwner()) {
+        aiThinkingActive.set(false);
+        flushStreamBuffers();
+      }
+      return;
+    }
+    if (!isOwner()) return;
+
+    switch (ev.type) {
       case "textDelta":
         if (aiThinkingActive()) aiThinkingActive.set(false);
         pendingTextBuf += ev.delta;
@@ -578,56 +648,87 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
         aiThinkingActive.set(false);
         flushStreamBuffers();
         aiError.set(ev.message);
-        break;
-      case "done":
-        aiThinkingActive.set(false);
-        finalConvId = ev.conversationId;
-        flushStreamBuffers();
+        if (ev.code === "save_error") {
+          saveFailed = true;
+          lastRequestPayload = null;
+          aiCanRetry.set(false);
+        } else {
+          aiCanRetry.set(true);
+        }
         break;
       case "usage":
         break;
     }
   };
 
-  try {
-    await nativeApi.runAiTurn(runId, effectiveReq, handleEvent);
-  } catch (err) {
-    flushStreamBuffers();
-    if (isVaultLockedError(err)) {
-      masterUnlockPrompt.set({
-        onUnlocked: () => {
-          void executeTurnRequest(effectiveReq);
-        },
-      });
-    } else {
-      aiError.set(err instanceof Error ? err.message : String(err));
-    }
-  } finally {
-    flushStreamBuffers();
-    if (currentRunId === runId) {
-      currentRunId = null;
-    }
-    aiStreaming.set(false);
-    aiThinkingActive.set(false);
-    aiPendingApproval.set(null);
-
-    let reloadedSaved = false;
-    if (finalConvId && !finalConvId.startsWith("pending-")) {
-      try {
-        const saved = nativeApi.loadAiConversation(finalConvId);
-        if (saved) {
-          activeAiConversation.set(saved);
-          reloadedSaved = true;
+  const runTask = (async () => {
+    try {
+      await nativeApi.runAiTurn(runId, effectiveReq, handleEvent);
+    } catch (err) {
+      if (isOwner()) {
+        flushStreamBuffers();
+        if (isVaultLockedError(err)) {
+          masterUnlockPrompt.set({
+            onUnlocked: () => {
+              void executeTurnRequest(effectiveReq);
+            },
+          });
+        } else {
+          aiError.set(err instanceof Error ? err.message : String(err));
+          aiCanRetry.set(true);
         }
-      } catch {
-        // Keep streamed buffers visible if loading the saved conversation failed.
       }
-      refreshAiConversations(effectiveReq.connectionId || AI_GLOBAL_CONNECTION_ID);
-    }
+    } finally {
+      if (isOwner()) {
+        flushStreamBuffers();
+      } else {
+        pendingTextBuf = "";
+        pendingReasoningBuf = "";
+      }
+      if (currentRunId === runId) {
+        currentRunId = null;
+      }
+      aiStreaming.set(false);
+      aiThinkingActive.set(false);
+      aiPendingApproval.set(null);
 
-    if (reloadedSaved || (!aiStreamText() && aiStreamSteps().length === 0)) {
-      aiStreamText.set("");
-      aiStreamSteps.set([]);
+      const currentScopeConnId = getEffectiveAiScope().connectionId;
+      const scopeStillMatches = currentScopeConnId === runScopeConnId;
+
+      let reloadedSaved = false;
+      if (isOwner() && !saveFailed && scopeStillMatches && finalConvId && !finalConvId.startsWith("pending-")) {
+        try {
+          const saved = nativeApi.loadAiConversation(finalConvId);
+          if (saved) {
+            activeAiConversation.set(saved);
+            reloadedSaved = true;
+          }
+        } catch {
+          // Keep streamed buffers visible if loading the saved conversation failed.
+        }
+      }
+
+      // Always refresh the currently active scope (reconciling the panel if the user switched connections mid-turn).
+      refreshAiConversations(currentScopeConnId);
+
+      if (
+        !isOwner() ||
+        !scopeStillMatches ||
+        reloadedSaved ||
+        (!saveFailed && !aiStreamText() && aiStreamSteps().length === 0)
+      ) {
+        aiStreamText.set("");
+        aiStreamSteps.set([]);
+      }
+    }
+  })();
+
+  currentRunPromise = runTask;
+  try {
+    await runTask;
+  } finally {
+    if (currentRunPromise === runTask) {
+      currentRunPromise = null;
     }
   }
 }
@@ -658,11 +759,19 @@ export async function sendAiPrompt(explicitPrompt?: string): Promise<void> {
     (bridgeScope?.connectionId || null) === connId &&
     targetConn?.aiPolicy !== "disabled";
 
-  const mentions = aiMentions().map((m) =>
-    m.kind === "query" && !m.sql && bridge && bridgeMatchesTarget
-      ? { ...m, sql: bridge.getSql() }
-      : m,
-  );
+  // Filter out stale query attachments captured on another connection so cross-connection SQL never leaks.
+  const mentions: AiMentionInput[] = [];
+  for (const m of aiMentions()) {
+    if (m.kind === "query") {
+      if ((m.sourceConnectionId ?? null) !== connId || targetConn?.aiPolicy === "disabled") {
+        continue;
+      }
+      const sql = bridgeMatchesTarget && bridge ? bridge.getSql() : m.sql ?? null;
+      mentions.push({ kind: m.kind, label: m.label, schema: m.schema ?? null, sql });
+    } else {
+      mentions.push({ kind: m.kind, label: m.label, schema: m.schema ?? null, sql: m.sql ?? null });
+    }
+  }
 
   if (explicitPrompt === undefined) {
     aiDraftPrompt.set("");
@@ -707,10 +816,15 @@ export async function continueAiAfterStepLimit(): Promise<void> {
 }
 
 export async function retryLastAiTurn(): Promise<void> {
-  if (!lastRequestPayload || aiStreaming()) return;
+  if (!lastRequestPayload || !aiCanRetry() || aiStreaming()) return;
+  const savedConvId = activeAiConversation()?.id;
+  const hasSavedConv = Boolean(savedConvId && !savedConvId.startsWith("pending-"));
+  const alreadySavedUser = lastTurnSavedUserMessage && hasSavedConv;
+
   await executeTurnRequest({
     ...lastRequestPayload,
-    conversationId: activeAiConversation()?.id ?? lastRequestPayload.conversationId,
+    conversationId: hasSavedConv ? savedConvId! : lastRequestPayload.conversationId,
+    continueTurn: alreadySavedUser,
   });
 }
 
@@ -728,10 +842,13 @@ export function triggerEditorAiAction(
   openAiPanel();
   if (aiStreaming()) return;
 
-  const connId = payload.connectionId || activeConnectionId() || null;
+  // Keep `(connectionId, database, schema)` from a single source (explicit payload or Navigator).
+  const hasExplicitConn = Boolean(payload.connectionId);
+  const connId = hasExplicitConn ? payload.connectionId! : activeConnectionId() || null;
   const targetConn = connId ? getConnectionById(connId) : undefined;
   if (targetConn?.aiPolicy === "disabled") {
     aiError.set(t("ai.connection_disabled_title"));
+    aiCanRetry.set(false);
     return;
   }
 
@@ -748,8 +865,13 @@ export function triggerEditorAiAction(
   }
 
   const targetConnKey = connId || AI_GLOBAL_CONNECTION_ID;
-  const targetDb = payload.database ?? activeDatabase() ?? null;
-  const targetSchema = payload.schema ?? activeSchema() ?? null;
+  const targetDb = hasExplicitConn
+    ? payload.database || targetConn?.database || null
+    : activeDatabase() || targetConn?.database || null;
+  const targetSchema = hasExplicitConn
+    ? payload.schema ?? null
+    : activeSchema() || null;
+
   const existing = activeAiConversation();
   const sameScope =
     Boolean(existing) &&
@@ -774,6 +896,28 @@ export function triggerEditorAiAction(
   });
 }
 
+function resolveActionTargetScope(): {
+  connectionId: string;
+  database?: string;
+  schema?: string;
+} {
+  const conv = activeAiConversation();
+  if (conv && conv.connectionId !== AI_GLOBAL_CONNECTION_ID) {
+    const conn = getConnectionById(conv.connectionId);
+    return {
+      connectionId: conv.connectionId,
+      database: conv.database ?? conn?.database ?? undefined,
+      schema: conv.schema ?? undefined,
+    };
+  }
+  const scope = getEffectiveAiScope();
+  return {
+    connectionId: scope.realConnectionId || "",
+    database: scope.database ?? undefined,
+    schema: scope.schema ?? undefined,
+  };
+}
+
 /** Applies SQL from an AI code block into the active QueryWorkbench (safe append if non-empty) or opens a new tab. */
 export function applyAiSqlToQuery(sql: string): void {
   const trimmed = sql.trim();
@@ -783,19 +927,14 @@ export function applyAiSqlToQuery(sql: string): void {
     bridge.applySql(trimmed);
     return;
   }
-  const conv = activeAiConversation();
-  const scope = getEffectiveAiScope();
-  const connId =
-    conv && conv.connectionId !== AI_GLOBAL_CONNECTION_ID
-      ? conv.connectionId
-      : scope.realConnectionId || "";
+  const target = resolveActionTargetScope();
   openWorkspaceTab({
     id: `query:ai:${Date.now()}`,
     kind: "query",
     title: t("query.untitled"),
-    connectionId: connId,
-    database: conv?.database ?? scope.database ?? undefined,
-    schema: conv?.schema ?? scope.schema ?? undefined,
+    connectionId: target.connectionId,
+    database: target.database,
+    schema: target.schema,
     initialSql: trimmed,
   });
 }
@@ -804,13 +943,8 @@ export function applyAiSqlToQuery(sql: string): void {
 export function runAiSqlInNewTab(sql: string): void {
   const trimmed = sql.trim();
   if (!trimmed) return;
-  const conv = activeAiConversation();
-  const scope = getEffectiveAiScope();
-  const connId =
-    conv && conv.connectionId !== AI_GLOBAL_CONNECTION_ID
-      ? conv.connectionId
-      : scope.realConnectionId || "";
-  const conn = getConnectionById(connId);
+  const target = resolveActionTargetScope();
+  const conn = getConnectionById(target.connectionId);
   let isReadOnly = false;
   if (conn) {
     try {
@@ -824,9 +958,9 @@ export function runAiSqlInNewTab(sql: string): void {
     id: `query:ai-run:${Date.now()}`,
     kind: "query",
     title: t("query.untitled"),
-    connectionId: connId,
-    database: conv?.database ?? scope.database ?? undefined,
-    schema: conv?.schema ?? scope.schema ?? undefined,
+    connectionId: target.connectionId,
+    database: target.database,
+    schema: target.schema,
     initialSql: trimmed,
     autoRunReadOnly: isReadOnly,
   });

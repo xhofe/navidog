@@ -2,7 +2,7 @@ import { Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Button, Icon, Popover, Select, TextInput } from "../../components";
-import { type AiApprovalMode, type AiMentionInput, type AiMode } from "../../lib/native";
+import { type AiApprovalMode, type AiMode } from "../../lib/native";
 import {
   addAiMention,
   aiApprovalMode,
@@ -21,6 +21,7 @@ import {
   setAiApprovalMode,
   setAiMode,
   stopAiTurn,
+  type AiDraftMention,
 } from "../../stores/ai";
 import { objectsByScope, scopeKey } from "../../stores/connections";
 import { getActiveQueryBridge, openSettings } from "../../stores/workspace";
@@ -36,14 +37,15 @@ export function AiComposer(props: AiComposerProps) {
   let promptInputRef: InputRef | null = null;
   let mentionSearchRef: InputRef | null = null;
 
-  const availableMentions = (): AiMentionInput[] => {
-    const out: AiMentionInput[] = [];
+  const availableMentions = (): AiDraftMention[] => {
+    const out: AiDraftMention[] = [];
     const bridge = getActiveQueryBridge();
     if (bridge && bridge.getSql().trim().length > 0) {
       out.push({
         kind: "query",
         label: t("ai.mention_current_query"),
         sql: bridge.getSql(),
+        sourceConnectionId: bridge.getConnectionScope().connectionId || null,
       });
     }
     const scope = getEffectiveAiScope();
@@ -73,7 +75,7 @@ export function AiComposer(props: AiComposerProps) {
     }
   };
 
-  const pickMention = (item: AiMentionInput) => {
+  const pickMention = (item: AiDraftMention) => {
     addAiMention(item);
     // Strip trailing `@` trigger if the user typed it to open the picker.
     if (aiDraftPrompt().endsWith("@")) {

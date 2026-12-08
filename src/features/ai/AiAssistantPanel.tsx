@@ -37,7 +37,19 @@ export function AiAssistantPanel() {
     refreshAiConversations(scope);
   });
 
-  const scope = () => getEffectiveAiScope();
+  const scope = () => {
+    const conv = activeAiConversation();
+    if (conv) {
+      const realConnId = conv.connectionId === "__global__" ? null : conv.connectionId;
+      return {
+        connectionId: conv.connectionId,
+        realConnectionId: realConnId,
+        database: conv.database ?? null,
+        schema: conv.schema ?? null,
+      };
+    }
+    return getEffectiveAiScope();
+  };
   const conn = () => {
     const cid = scope().realConnectionId;
     return cid ? getConnectionById(cid) : undefined;
@@ -86,7 +98,7 @@ export function AiAssistantPanel() {
                     variant="ghost"
                     label={t("common.clear")}
                     onPress={() => {
-                      clearAiConversationsForCurrentScope();
+                      void clearAiConversationsForCurrentScope();
                       historyOpen.set(false);
                     }}
                   />
