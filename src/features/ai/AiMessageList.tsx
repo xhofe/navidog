@@ -1,0 +1,427 @@
+import { Clipboard, Scroll, signal, Text, View } from "nsh";
+import { Button as BaseButton, TextView, type TextViewCodeBlock } from "nsh/base";
+import { t } from "nsh/i18n";
+import { Badge, Button, ErrorBanner, Icon, IconButton, Spinner } from "../../components";
+import { type AiChatMessage, type AiToolCallRecord } from "../../lib/native";
+import {
+  activeAiConversation,
+  aiError,
+  aiPendingApproval,
+  aiStepLimit,
+  aiStreamReasoning,
+  aiStreamText,
+  aiStreamTools,
+  aiStreaming,
+  applyAiSqlToQuery,
+  continueAiAfterStepLimit,
+  getActiveAiProfile,
+  respondToAiApproval,
+  retryLastAiTurn,
+  runAiSqlInNewTab,
+} from "../../stores/ai";
+import { openSettings } from "../../stores/workspace";
+import { AiApprovalCard } from "./AiApprovalCard";
+
+function isSqlLanguage(lang?: string): boolean {
+  if (!lang) return false;
+  const lc = lang.toLowerCase();
+  return (
+    lc === "sql" ||
+    lc === "mysql" ||
+    lc === "postgres" ||
+    lc === "postgresql" ||
+    lc === "pgsql" ||
+    lc === "sqlite" ||
+    lc === "mariadb"
+  );
+}
+
+function CodeBlockCard(props: { block: TextViewCodeBlock }) {
+  const copied = signal(false);
+  const sqlBlock = () => isSqlLanguage(props.block.language);
+
+  const handleCopy = () => {
+    void Clipboard.writeText(props.block.code);
+    copied.set(true);
+    setTimeout(() => copied.set(false), 1400);
+  };
+
+  return (
+    <View
+      class="my-1.5 overflow-hidden rounded-lg border border-border/80 bg-background"
+      style={{ borderCurve: "continuous" }}
+    >
+      <View class="flex-row items-center justify-between gap-2 border-b border-hairline bg-surface-subtle px-2.5 py-1">
+        <Text class="font-mono text-[10.5px] uppercase text-muted-foreground">
+          {props.block.language || "code"}
+        </Text>
+        <View class="flex-row items-center gap-1">
+          <Button
+            size="xs"
+            variant="ghost"
+            icon={copied() ? "check" : "copy"}
+            label={copied() ? t("common.copied") : t("common.copy")}
+            onPress={handleCopy}
+          />
+          <If when={sqlBlock()}>
+            <Button
+              size="xs"
+              variant="ghost"
+              icon="file-code"
+              label={t("ai.code_apply")}
+              onPress={() => applyAiSqlToQuery(props.block.code)}
+            />
+            <Button
+              size="xs"
+              variant="ghost"
+              icon="play"
+              label={t("ai.code_run_tab")}
+              onPress={() => runAiSqlInNewTab(props.block.code)}
+            />
+          </If>
+        </View>
+      </View>
+      <Scroll horizontal class="p-2.5">
+        <Text class="font-mono text-[11.5px] leading-relaxed text-foreground">
+          {props.block.code}
+        </Text>
+      </Scroll>
+    </View>
+  );
+}
+
+function ReasoningBlock(props: { text: string; streaming?: boolean }) {
+  const open = signal(false);
+  return (
+    <View
+      class="rounded-md border border-hairline bg-surface-subtle/70"
+      style={{ borderCurve: "continuous" }}
+    >
+      <BaseButton
+        onPress={() => open.update((v) => !v)}
+        class="flex-row items-center gap-1.5 px-2 py-1"
+      >
+        <Icon
+          name={open() ? "chevron-down" : "chevron-right"}
+          size={11}
+          tone="muted-foreground"
+        />
+        <Text class="text-[11px] font-medium text-muted-foreground">
+          {props.streaming ? t("ai.thinking_streaming") : t("ai.thinking_label")}
+        </Text>
+        <If when={Boolean(props.streaming)}>
+          <Spinner size={10} tone="muted-foreground" />
+        </If>
+      </BaseButton>
+      <If when={open()}>
+        <View class="border-t border-hairline px-2.5 py-1.5">
+          <Text class="text-[11px] leading-relaxed text-muted-foreground">
+            {props.text}
+          </Text>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function ToolCallRow(props: { call: AiToolCallRecord }) {
+  const expanded = signal(false);
+  const isRunning = () => props.call.output === undefined && props.call.error === undefined;
+  const sqlArg = () =>
+    typeof props.call.arguments?.sql === "string"
+      ? props.call.arguments.sql
+      : typeof props.call.arguments?.table === "string"
+        ? props.call.arguments.table
+        : null;
+
+  return (
+    <View
+      class="rounded-md border border-hairline bg-card/70"
+      style={{ borderCurve: "continuous" }}
+    >
+      <BaseButton
+        onPress={() => expanded.update((v) => !v)}
+        class="flex-row items-center justify-between gap-2 px-2 py-1"
+      >
+        <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+          <If
+            when={isRunning()}
+            else={
+              <Icon
+                name={props.call.error ? "alert-triangle" : "check-circle"}
+                size={11}
+                tone={props.call.error ? "destructive" : "success"}
+              />
+            }
+          >
+            <Spinner size={11} tone="primary" />
+          </If>
+          <Text class="font-mono text-[11px] font-medium text-foreground">
+            {props.call.name}
+          </Text>
+          <If when={Boolean(sqlArg())}>
+            <Text class="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
+              {sqlArg()!.replace(/\s+/g, " ").slice(0, 60)}
+            </Text>
+          </If>
+        </View>
+        <Icon
+          name={expanded() ? "chevron-down" : "chevron-right"}
+          size={11}
+          tone="muted-foreground"
+        />
+      </BaseButton>
+
+      <If when={expanded()}>
+        <View class="gap-1.5 border-t border-hairline p-2">
+          <If when={Object.keys(props.call.arguments ?? {}).length > 0}>
+            <Text class="font-mono text-[10.5px] text-muted-foreground">
+              {JSON.stringify(props.call.arguments, null, 2)}
+            </Text>
+          </If>
+          <If when={Boolean(props.call.error)}>
+            <Text class="font-mono text-[11px] text-destructive">
+              {props.call.error}
+            </Text>
+          </If>
+          <If when={Boolean(props.call.output)}>
+            <View class="max-h-40 rounded bg-background/80 p-1.5">
+              <Scroll>
+                <Text class="font-mono text-[10.5px] text-foreground">
+                  {props.call.output!.slice(0, 2400)}
+                </Text>
+              </Scroll>
+            </View>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function MessageBubble(props: { message: AiChatMessage }) {
+  const isUser = () => props.message.role === "user";
+
+  return (
+    <View class={`gap-1.5 ${isUser() ? "items-end" : "items-start"}`}>
+      <If when={isUser()}>
+        <View
+          class="max-w-[92%] gap-1 rounded-xl bg-primary/14 px-3 py-2"
+          style={{ borderCurve: "continuous" }}
+        >
+          <If when={props.message.mentions.length > 0}>
+            <View class="flex-row flex-wrap gap-1">
+              {props.message.mentions.map((m) => (
+                <Badge label={`@${m}`} tone="primary" />
+              ))}
+            </View>
+          </If>
+          <Text class="text-xs leading-relaxed text-foreground">
+            {props.message.content}
+          </Text>
+        </View>
+      </If>
+
+      <If when={!isUser()}>
+        <View class="w-full gap-1.5">
+          <If when={Boolean(props.message.reasoning)}>
+            <ReasoningBlock text={props.message.reasoning!} />
+          </If>
+          <If when={props.message.toolCalls.length > 0}>
+            <View class="gap-1">
+              {props.message.toolCalls.map((tc) => (
+                <ToolCallRow call={tc} />
+              ))}
+            </View>
+          </If>
+          <If when={props.message.content.trim().length > 0}>
+            <TextView
+              markdown={props.message.content}
+              selectable
+              classes={{
+                root: "text-xs leading-relaxed text-foreground",
+                paragraph: "text-xs leading-relaxed text-foreground my-1",
+                code: "font-mono text-[11px] bg-muted/80 px-1 py-0.5 rounded",
+              }}
+              renderCodeBlock={(block) => <CodeBlockCard block={block} />}
+            />
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+export interface AiMessageListProps {
+  onQuickPrompt: (prompt: string) => void;
+}
+
+/** Scrollable conversation transcript + live streaming assistant bubble + approval/step banners. */
+export function AiMessageList(props: AiMessageListProps) {
+  const messages = () => activeAiConversation()?.messages ?? [];
+  const hasProfile = () => Boolean(getActiveAiProfile());
+
+  const quickPrompts = () => [
+    t("ai.quick_summarize_schema"),
+    t("ai.quick_write_query"),
+    t("ai.quick_find_slow"),
+  ];
+
+  return (
+    <Scroll class="flex-1 px-3 py-2.5">
+      <View class="gap-3">
+        <If when={messages().length === 0 && !aiStreaming()}>
+          <View class="items-center gap-3 py-6">
+            <View
+              class="size-9 items-center justify-center rounded-xl bg-primary/14"
+              style={{ borderCurve: "continuous" }}
+            >
+              <Icon name="sparkles" size={18} tone="primary" />
+            </View>
+            <View class="items-center gap-1 px-2">
+              <Text class="text-xs font-semibold text-foreground">
+                {t("ai.empty_title")}
+              </Text>
+              <Text class="text-center text-[11.5px] leading-relaxed text-muted-foreground">
+                {t("ai.empty_desc")}
+              </Text>
+            </View>
+
+            <If when={!hasProfile()}>
+              <Button
+                testID="ai-configure-btn"
+                size="sm"
+                variant="primary"
+                icon="settings"
+                label={t("ai.configure_provider")}
+                onPress={() => openSettings("ai")}
+              />
+            </If>
+
+            <If when={hasProfile()}>
+              <View class="w-full gap-1.5 pt-1">
+                {quickPrompts().map((qp) => (
+                  <BaseButton
+                    onPress={() => props.onQuickPrompt(qp)}
+                    class="flex-row items-center gap-2 rounded-lg border border-hairline bg-card/60 px-2.5 py-2 hover:bg-accent"
+                    style={{ borderCurve: "continuous" }}
+                  >
+                    <Icon name="sparkles" size={12} tone="primary" />
+                    <Text class="flex-1 text-left text-[11.5px] text-foreground">
+                      {qp}
+                    </Text>
+                  </BaseButton>
+                ))}
+              </View>
+            </If>
+          </View>
+        </If>
+
+        {messages().map((msg) => (
+          <MessageBubble message={msg} />
+        ))}
+
+        {/* Live streaming turn */}
+        <If when={aiStreaming()}>
+          <View class="w-full gap-1.5">
+            <If when={aiStreamReasoning().length > 0}>
+              <ReasoningBlock text={aiStreamReasoning()} streaming />
+            </If>
+            <If when={aiStreamTools().length > 0}>
+              <View class="gap-1">
+                {aiStreamTools().map((tc) => (
+                  <ToolCallRow call={tc} />
+                ))}
+              </View>
+            </If>
+            <If when={aiPendingApproval()}>
+              {(pending) => (
+                <AiApprovalCard
+                  approval={pending}
+                  onApprove={() => respondToAiApproval(true)}
+                  onReject={() => respondToAiApproval(false)}
+                />
+              )}
+            </If>
+            <If
+              when={aiStreamText().length > 0}
+              else={
+                <If when={!aiPendingApproval()}>
+                  <View class="flex-row items-center gap-1.5 py-1">
+                    <Spinner size={12} tone="primary" />
+                    <Text class="text-[11.5px] text-muted-foreground">
+                      {t("ai.generating")}
+                    </Text>
+                  </View>
+                </If>
+              }
+            >
+              <TextView
+                markdown={aiStreamText()}
+                options={{ streaming: true }}
+                selectable
+                classes={{
+                  root: "text-xs leading-relaxed text-foreground",
+                  paragraph: "text-xs leading-relaxed text-foreground my-1",
+                  code: "font-mono text-[11px] bg-muted/80 px-1 py-0.5 rounded",
+                }}
+                streamingCaret={
+                  <View class="inline-block h-3 w-1.5 rounded-sm bg-primary/80" />
+                }
+                renderCodeBlock={(block) => <CodeBlockCard block={block} />}
+              />
+            </If>
+          </View>
+        </If>
+
+        {/* Step limit reached banner */}
+        <If when={aiStepLimit() && !aiStreaming()}>
+          <View
+            class="flex-row items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2"
+            style={{ borderCurve: "continuous" }}
+          >
+            <Text class="flex-1 text-[11.5px] text-foreground">
+              {t("ai.step_limit_reached", { steps: aiStepLimit()!.stepsUsed })}
+            </Text>
+            <Button
+              size="xs"
+              variant="primary"
+              label={t("ai.continue")}
+              onPress={() => void continueAiAfterStepLimit()}
+            />
+          </View>
+        </If>
+
+        {/* Error banner with retry */}
+        <If when={aiError() && !aiStreaming()}>
+          <View class="gap-1.5">
+            <ErrorBanner message={aiError()!} />
+            <View class="flex-row items-center justify-end gap-1.5">
+              <If when={!hasProfile()}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  label={t("ai.open_settings")}
+                  onPress={() => openSettings("ai")}
+                />
+              </If>
+              <Button
+                size="xs"
+                variant="outline"
+                icon="refresh"
+                label={t("ai.retry")}
+                onPress={() => void retryLastAiTurn()}
+              />
+              <IconButton
+                icon="x"
+                size="xs"
+                accessibilityLabel={t("common.close")}
+                onPress={() => aiError.set(null)}
+              />
+            </View>
+          </View>
+        </If>
+      </View>
+    </Scroll>
+  );
+}

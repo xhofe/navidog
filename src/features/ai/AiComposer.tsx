@@ -1,0 +1,320 @@
+import { Scroll, signal, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { t } from "nsh/i18n";
+import { Badge, Button, Icon, IconButton, Popover, Select, TextInput } from "../../components";
+import { type AiApprovalMode, type AiMentionInput, type AiMode } from "../../lib/native";
+import {
+  addAiMention,
+  aiApprovalMode,
+  aiDraftPrompt,
+  aiMentions,
+  aiMode,
+  aiProfiles,
+  aiStreaming,
+  getActiveAiProfile,
+  removeAiMention,
+  sendAiPrompt,
+  setActiveAiProfile,
+  setAiApprovalMode,
+  setAiMode,
+  stopAiTurn,
+} from "../../stores/ai";
+import {
+  activeConnectionId,
+  activeDatabase,
+  activeSchema,
+  objectsByScope,
+  scopeKey,
+} from "../../stores/connections";
+import { getActiveQueryBridge, openSettings } from "../../stores/workspace";
+
+export interface AiComposerProps {
+  disabled?: boolean;
+}
+
+/** Multi-line prompt composer with `@` schema/query mentions, Ask/Agent toggle, and 4-tier approval switcher. */
+export function AiComposer(props: AiComposerProps) {
+  const mentionOpen = signal(false);
+  const mentionFilter = signal("");
+
+  const availableMentions = (): AiMentionInput[] => {
+    const out: AiMentionInput[] = [];
+    const bridge = getActiveQueryBridge();
+    if (bridge && bridge.getSql().trim().length > 0) {
+      out.push({
+        kind: "query",
+        label: t("ai.mention_current_query"),
+        sql: bridge.getSql(),
+      });
+    }
+    const connId = activeConnectionId();
+    if (connId) {
+      const db = activeDatabase();
+      const sc = activeSchema();
+      const tableBucket = objectsByScope()[scopeKey(connId, db, sc, "table")] ?? [];
+      const viewBucket = objectsByScope()[scopeKey(connId, db, sc, "view")] ?? [];
+      for (const item of tableBucket) {
+        out.push({ kind: "table", label: item.name, schema: item.schema ?? sc ?? null });
+      }
+      for (const item of viewBucket) {
+        out.push({ kind: "view", label: item.name, schema: item.schema ?? sc ?? null });
+      }
+    }
+    const q = mentionFilter().trim().toLowerCase();
+    if (!q) return out.slice(0, 40);
+    return out.filter((m) => m.label.toLowerCase().includes(q)).slice(0, 40);
+  };
+
+  const handlePromptChange = (val: string) => {
+    aiDraftPrompt.set(val);
+    if (val.endsWith("@") && !mentionOpen()) {
+      mentionFilter.set("");
+      mentionOpen.set(true);
+    }
+  };
+
+  const pickMention = (item: AiMentionInput) => {
+    addAiMention(item);
+    // Strip trailing `@` trigger if the user typed it to open the picker.
+    if (aiDraftPrompt().endsWith("@")) {
+      aiDraftPrompt.update((cur) => cur.slice(0, -1));
+    }
+    mentionOpen.set(false);
+  };
+
+  const approvalOptions: Array<{ value: AiApprovalMode; label: string }> = [
+    { value: "approve-all", label: t("ai.approval_mode_all") },
+    { value: "read-auto", label: t("ai.approval_mode_read_auto") },
+    { value: "auto-approve", label: t("ai.approval_mode_auto") },
+    { value: "full-access", label: t("ai.approval_mode_full") },
+  ];
+
+  const profileOptions = () =>
+    aiProfiles().map((p) => ({
+      value: p.id,
+      label: `${p.name} (${p.model})`,
+    }));
+
+  const activeProfile = () => getActiveAiProfile();
+  const canSend = () =>
+    !props.disabled &&
+    !aiStreaming() &&
+    Boolean(activeProfile()) &&
+    aiDraftPrompt().trim().length > 0;
+
+  return (
+    <View class="gap-1.5 border-t border-hairline px-2.5 py-2">
+      {/* Attached `@` mention chips */}
+      <If when={aiMentions().length > 0}>
+        <View class="flex-row flex-wrap items-center gap-1">
+          {aiMentions().map((m) => (
+            <View
+              class="flex-row items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5"
+              style={{ borderCurve: "continuous" }}
+            >
+              <Icon
+                name={m.kind === "query" ? "terminal" : m.kind === "view" ? "eye" : "table"}
+                size={10}
+                tone="primary"
+              />
+              <Text class="text-[10.5px] font-medium text-primary">@{m.label}</Text>
+              <BaseButton
+                onPress={() => removeAiMention(m.kind, m.label)}
+                class="ml-0.5"
+                accessibilityLabel={t("common.delete")}
+              >
+                <Icon name="x" size={10} tone="primary" />
+              </BaseButton>
+            </View>
+          ))}
+        </View>
+      </If>
+
+      {/* Full Access warning pill */}
+      <If when={aiMode() === "agent" && aiApprovalMode() === "full-access"}>
+        <View
+          class="flex-row items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1"
+          style={{ borderCurve: "continuous" }}
+        >
+          <Icon name="alert-triangle" size={11} tone="destructive" />
+          <Text class="flex-1 text-[10.5px] font-medium text-destructive">
+            {t("ai.full_access_warning")}
+          </Text>
+        </View>
+      </If>
+
+      {/* Prompt input */}
+      <TextInput
+        testID="ai-prompt-input"
+        value={aiDraftPrompt()}
+        onChange={handlePromptChange}
+        multiline
+        disabled={Boolean(props.disabled)}
+        placeholder={
+          props.disabled
+            ? t("ai.disabled_placeholder")
+            : t("ai.prompt_placeholder")
+        }
+        class="min-h-[60px] max-h-32 bg-background/90"
+      />
+
+      {/* Controls row 1: @ mention + Ask/Agent + Approval tier */}
+      <View class="flex-row items-center justify-between gap-1.5">
+        <View class="flex-row items-center gap-1">
+          <Popover
+            open={mentionOpen()}
+            onOpenChange={(o) => mentionOpen.set(o)}
+            align="start"
+            class="w-60 p-2"
+            trigger={
+              <Button
+                testID="ai-mention-btn"
+                size="xs"
+                variant="outline"
+                label="@"
+                disabled={Boolean(props.disabled)}
+                onPress={() => {
+                  mentionFilter.set("");
+                  mentionOpen.update((v) => !v);
+                }}
+              />
+            }
+          >
+            <View class="gap-1.5">
+              <TextInput
+                size="xs"
+                value={mentionFilter()}
+                onChange={(v) => mentionFilter.set(v)}
+                placeholder={t("ai.mention_search")}
+              />
+              <Scroll class="max-h-48">
+                <View class="gap-0.5">
+                  <If
+                    when={availableMentions().length > 0}
+                    else={
+                      <Text class="px-2 py-2 text-center text-[11px] text-muted-foreground">
+                        {t("ai.mention_empty")}
+                      </Text>
+                    }
+                  >
+                    {availableMentions().map((item) => (
+                      <BaseButton
+                        onPress={() => pickMention(item)}
+                        class="flex-row items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-accent"
+                      >
+                        <Icon
+                          name={
+                            item.kind === "query"
+                              ? "terminal"
+                              : item.kind === "view"
+                                ? "eye"
+                                : "table"
+                          }
+                          size={11}
+                          tone="muted-foreground"
+                        />
+                        <Text class="flex-1 truncate text-xs text-foreground">
+                          {item.label}
+                        </Text>
+                      </BaseButton>
+                    ))}
+                  </If>
+                </View>
+              </Scroll>
+            </View>
+          </Popover>
+
+          {/* Ask / Agent mode toggle */}
+          <View
+            class="flex-row items-center rounded-md border border-border/80 bg-surface-subtle p-0.5"
+            style={{ borderCurve: "continuous" }}
+          >
+            {(["ask", "agent"] as AiMode[]).map((m) => (
+              <BaseButton
+                testID={`ai-mode-${m}`}
+                onPress={() => setAiMode(m)}
+                class={`rounded-[4px] px-2 py-0.5 ${
+                  aiMode() === m ? "bg-card shadow-xs" : ""
+                }`}
+              >
+                <Text
+                  class={`text-[11px] font-medium ${
+                    aiMode() === m ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {m === "ask" ? t("ai.mode_ask") : t("ai.mode_agent")}
+                </Text>
+              </BaseButton>
+            ))}
+          </View>
+        </View>
+
+        <If when={aiMode() === "agent"}>
+          <View class="w-28">
+            <Select
+              size="xs"
+              accessibilityLabel={t("ai.approval_mode_label")}
+              value={aiApprovalMode()}
+              onChange={(v) => {
+                if (v) setAiApprovalMode(v as AiApprovalMode);
+              }}
+              options={approvalOptions}
+            />
+          </View>
+        </If>
+      </View>
+
+      {/* Controls row 2: Profile selector + Send / Stop */}
+      <View class="flex-row items-center justify-between gap-1.5">
+        <View class="min-w-0 flex-1">
+          <If
+            when={aiProfiles().length > 0}
+            else={
+              <Button
+                size="xs"
+                variant="outline"
+                icon="settings"
+                label={t("ai.configure_provider")}
+                onPress={() => openSettings("ai")}
+              />
+            }
+          >
+            <Select
+              size="xs"
+              accessibilityLabel={t("ai.profile_label")}
+              value={activeProfile()?.id ?? ""}
+              onChange={(v) => {
+                if (v) setActiveAiProfile(v);
+              }}
+              options={profileOptions()}
+            />
+          </If>
+        </View>
+
+        <If
+          when={aiStreaming()}
+          else={
+            <Button
+              testID="ai-send-btn"
+              size="xs"
+              variant="primary"
+              icon="arrow-up"
+              label={t("ai.send")}
+              disabled={!canSend()}
+              onPress={() => void sendAiPrompt()}
+            />
+          }
+        >
+          <Button
+            testID="ai-stop-btn"
+            size="xs"
+            variant="destructive"
+            icon="square"
+            label={t("ai.stop")}
+            onPress={stopAiTurn}
+          />
+        </If>
+      </View>
+    </View>
+  );
+}
