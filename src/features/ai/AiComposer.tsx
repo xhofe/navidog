@@ -1,7 +1,7 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Badge, Button, Icon, IconButton, Popover, Select, TextInput } from "../../components";
+import { Button, Icon, Popover, Select, TextInput } from "../../components";
 import { type AiApprovalMode, type AiMentionInput, type AiMode } from "../../lib/native";
 import {
   addAiMention,
@@ -14,6 +14,7 @@ import {
   getActiveAiModelKey,
   getActiveAiProfile,
   getAiModelChoices,
+  getEffectiveAiScope,
   removeAiMention,
   sendAiPrompt,
   setActiveAiModelSelection,
@@ -21,23 +22,19 @@ import {
   setAiMode,
   stopAiTurn,
 } from "../../stores/ai";
-import {
-  activeConnectionId,
-  activeDatabase,
-  activeSchema,
-  objectsByScope,
-  scopeKey,
-} from "../../stores/connections";
+import { objectsByScope, scopeKey } from "../../stores/connections";
 import { getActiveQueryBridge, openSettings } from "../../stores/workspace";
 
 export interface AiComposerProps {
   disabled?: boolean;
 }
 
-/** Multi-line prompt composer with `@` schema/query mentions, Ask/Agent toggle, and 4-tier approval switcher. */
+/** Multi-line prompt composer with `@` schema/query mentions, Ask/Agent toggle, and model switcher. */
 export function AiComposer(props: AiComposerProps) {
   const mentionOpen = signal(false);
   const mentionFilter = signal("");
+  let promptInputRef: InputRef | null = null;
+  let mentionSearchRef: InputRef | null = null;
 
   const availableMentions = (): AiMentionInput[] => {
     const out: AiMentionInput[] = [];
@@ -49,17 +46,17 @@ export function AiComposer(props: AiComposerProps) {
         sql: bridge.getSql(),
       });
     }
-    const connId = activeConnectionId();
-    if (connId) {
-      const db = activeDatabase();
-      const sc = activeSchema();
-      const tableBucket = objectsByScope()[scopeKey(connId, db, sc, "table")] ?? [];
-      const viewBucket = objectsByScope()[scopeKey(connId, db, sc, "view")] ?? [];
+    const scope = getEffectiveAiScope();
+    if (scope.realConnectionId) {
+      const tableBucket =
+        objectsByScope()[scopeKey(scope.realConnectionId, scope.database, scope.schema, "table")] ?? [];
+      const viewBucket =
+        objectsByScope()[scopeKey(scope.realConnectionId, scope.database, scope.schema, "view")] ?? [];
       for (const item of tableBucket) {
-        out.push({ kind: "table", label: item.name, schema: item.schema ?? sc ?? null });
+        out.push({ kind: "table", label: item.name, schema: item.schema ?? scope.schema ?? null });
       }
       for (const item of viewBucket) {
-        out.push({ kind: "view", label: item.name, schema: item.schema ?? sc ?? null });
+        out.push({ kind: "view", label: item.name, schema: item.schema ?? scope.schema ?? null });
       }
     }
     const q = mentionFilter().trim().toLowerCase();
@@ -68,8 +65,9 @@ export function AiComposer(props: AiComposerProps) {
   };
 
   const handlePromptChange = (val: string) => {
+    const prev = aiDraftPrompt();
     aiDraftPrompt.set(val);
-    if (val.endsWith("@") && !mentionOpen()) {
+    if (val.length > prev.length && val.endsWith("@") && !mentionOpen()) {
       mentionFilter.set("");
       mentionOpen.set(true);
     }
@@ -82,6 +80,7 @@ export function AiComposer(props: AiComposerProps) {
       aiDraftPrompt.update((cur) => cur.slice(0, -1));
     }
     mentionOpen.set(false);
+    setTimeout(() => promptInputRef?.focus(), 0);
   };
 
   const approvalOptions: Array<{ value: AiApprovalMode; label: string }> = [
@@ -145,12 +144,19 @@ export function AiComposer(props: AiComposerProps) {
         </View>
       </If>
 
-      {/* Prompt input */}
+      {/* Prompt input: Return sends, Shift+Return inserts a newline */}
       <TextInput
+        ref={(node) => {
+          promptInputRef = node;
+        }}
         testID="ai-prompt-input"
         value={aiDraftPrompt()}
         onChange={handlePromptChange}
         multiline
+        submitBehavior="submit"
+        onSubmit={() => {
+          if (canSend()) void sendAiPrompt();
+        }}
         disabled={Boolean(props.disabled)}
         placeholder={
           props.disabled
@@ -165,7 +171,13 @@ export function AiComposer(props: AiComposerProps) {
         <View class="flex-row items-center gap-1">
           <Popover
             open={mentionOpen()}
-            onOpenChange={(o) => mentionOpen.set(o)}
+            onOpenChange={(o) => {
+              mentionOpen.set(o);
+              if (o) mentionFilter.set("");
+            }}
+            onOpen={() => {
+              mentionSearchRef?.focus();
+            }}
             align="start"
             class="w-60 p-2"
             trigger={
@@ -175,18 +187,23 @@ export function AiComposer(props: AiComposerProps) {
                 variant="outline"
                 label="@"
                 disabled={Boolean(props.disabled)}
-                onPress={() => {
-                  mentionFilter.set("");
-                  mentionOpen.update((v) => !v);
-                }}
               />
             }
           >
             <View class="gap-1.5">
               <TextInput
+                ref={(node) => {
+                  mentionSearchRef = node;
+                }}
+                testID="ai-mention-search-input"
                 size="xs"
+                autoFocus
                 value={mentionFilter()}
                 onChange={(v) => mentionFilter.set(v)}
+                onSubmit={() => {
+                  const first = availableMentions()[0];
+                  if (first) pickMention(first);
+                }}
                 placeholder={t("ai.mention_search")}
               />
               <Scroll class="max-h-48">
@@ -266,7 +283,7 @@ export function AiComposer(props: AiComposerProps) {
         </If>
       </View>
 
-      {/* Controls row 2: Profile selector + Send / Stop */}
+      {/* Controls row 2: Model selector + Send / Stop */}
       <View class="flex-row items-center justify-between gap-1.5">
         <View class="min-w-0 flex-1">
           <If

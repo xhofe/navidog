@@ -387,3 +387,42 @@ const defaultHighlighter = createSqlHighlighter();
 export function buildSqlDecorations(text: string): EditorDecoration[] {
   return defaultHighlighter(text);
 }
+
+export interface SqlTextSpan {
+  text: string;
+  token?: EditorToken;
+}
+
+/**
+ * Tokenizes SQL text into flat ordered spans for read-only syntax-highlighted rendering
+ * (e.g. AI assistant SQL code blocks) using the same lexer as `CodeEditor`.
+ */
+export function tokenizeSqlSpans(code: string): SqlTextSpan[] {
+  if (!code) return [];
+  const lines = code.split("\n");
+  const spans: SqlTextSpan[] = [];
+  let state = STATE_NORMAL;
+
+  for (let l = 0; l < lines.length; l++) {
+    const line = lines[l]!;
+    const { tokens, stateOut } = lexSqlLine(line, state);
+    state = stateOut;
+
+    let pos = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!;
+      if (tok.startCol > pos) {
+        spans.push({ text: line.slice(pos, tok.startCol) });
+      }
+      spans.push({ text: line.slice(tok.startCol, tok.endCol), token: tok.token });
+      pos = tok.endCol;
+    }
+    if (pos < line.length) {
+      spans.push({ text: line.slice(pos) });
+    }
+    if (l + 1 < lines.length) {
+      spans.push({ text: "\n" });
+    }
+  }
+  return spans;
+}
