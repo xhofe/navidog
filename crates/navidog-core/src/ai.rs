@@ -105,7 +105,8 @@ pub struct AiProfile {
     pub provider: AiProviderKind,
     #[serde(default)]
     pub base_url: Option<String>,
-    pub model: String,
+    /// One or more configured models available under this provider profile.
+    pub models: Vec<String>,
     #[serde(default)]
     pub has_api_key: bool,
 }
@@ -117,9 +118,19 @@ impl AiProfile {
             name: name.into(),
             provider,
             base_url: provider.default_base_url().map(str::to_owned),
-            model: provider.default_model().to_owned(),
+            models: vec![provider.default_model().to_owned()],
             has_api_key: false,
         }
+    }
+
+    /// Returns the first non-empty configured model (falling back to the provider preset).
+    pub fn primary_model(&self) -> &str {
+        self.models
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .find(|m| !m.is_empty())
+            .unwrap_or_else(|| self.provider.default_model())
     }
 }
 
@@ -134,6 +145,8 @@ pub fn ai_profile_secret_slot(profile_id: &str) -> String {
 pub struct AiSettingsConfig {
     #[serde(default)]
     pub active_profile_id: Option<String>,
+    #[serde(default)]
+    pub active_model: Option<String>,
     #[serde(default)]
     pub default_mode: AiMode,
     #[serde(default)]
@@ -156,6 +169,7 @@ impl Default for AiSettingsConfig {
     fn default() -> Self {
         Self {
             active_profile_id: None,
+            active_model: None,
             default_mode: AiMode::Agent,
             approval_mode: AiApprovalMode::ReadAuto,
             max_schema_tables: default_max_schema_tables(),
@@ -563,13 +577,15 @@ mod tests {
         let store = AiStore::new(&dir);
 
         let mut profile = AiProfile::new("Work Claude", AiProviderKind::Anthropic);
-        profile.model = "claude-sonnet-4-5".into();
+        profile.models = vec!["claude-sonnet-4-5".into(), "claude-opus-4-1".into()];
         let list = store.upsert_profile(profile.clone()).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "Work Claude");
+        assert_eq!(list[0].models.len(), 2);
 
         let mut settings = AiSettingsConfig::default();
         settings.active_profile_id = Some(profile.id.clone());
+        settings.active_model = Some("claude-opus-4-1".into());
         settings.approval_mode = AiApprovalMode::AutoApprove;
         store.save_settings(&settings).unwrap();
         assert_eq!(store.load_settings().unwrap(), settings);

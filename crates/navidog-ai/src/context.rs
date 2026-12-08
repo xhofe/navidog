@@ -112,6 +112,20 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
+fn truncate_inline(text: &str, max_chars: usize) -> String {
+    let clean = text.replace('\n', " ");
+    let mut chars = clean.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
+
+const MAX_COMMENT_CHARS: usize = 120;
+const MAX_SCHEMA_CONTEXT_CHARS: usize = 24_000;
+
 fn format_table_metadata(meta: &TableMetadata) -> String {
     let mut out = String::new();
     let header = match &meta.schema {
@@ -122,7 +136,7 @@ fn format_table_metadata(meta: &TableMetadata) -> String {
     if let Some(ref comment) = meta.comment
         && !comment.is_empty()
     {
-        out.push_str(&format!(" — {comment}"));
+        out.push_str(&format!(" — {}", truncate_inline(comment, MAX_COMMENT_CHARS)));
     }
     out.push('\n');
     for col in &meta.columns {
@@ -145,7 +159,7 @@ fn format_table_metadata(meta: &TableMetadata) -> String {
             .comment
             .as_deref()
             .filter(|c| !c.is_empty())
-            .map(|c| format!(" -- {c}"))
+            .map(|c| format!(" -- {}", truncate_inline(c, MAX_COMMENT_CHARS)))
             .unwrap_or_default();
         out.push_str(&format!(
             "- `{}` {}{}{}\n",
@@ -312,14 +326,28 @@ pub async fn build_system_prompt(
         }
     }
 
+    let mut remaining_schema_budget = MAX_SCHEMA_CONTEXT_CHARS;
+    let mut omitted_detailed = 0usize;
+
     if !detailed_blocks.is_empty() {
         out.push_str("\n## Detailed Referenced Tables\n");
         for block in detailed_blocks {
-            out.push_str(&block);
+            let cost = block.chars().count();
+            if cost <= remaining_schema_budget {
+                out.push_str(&block);
+                remaining_schema_budget -= cost;
+            } else {
+                omitted_detailed += 1;
+            }
+        }
+        if omitted_detailed > 0 {
+            out.push_str(&format!(
+                "... ({omitted_detailed} detailed table definitions omitted due to context budget; use `describe_table` to inspect them)\n"
+            ));
         }
     }
 
-    // List tables (and views) for compact schema summary capped at `max_schema_tables`.
+    // List tables (and views) for compact schema summary capped at `max_schema_tables` and shared text budget.
     let mut all_objects = sess
         .list_objects(input.database, input.schema, ObjectKind::Table)
         .await
@@ -331,7 +359,7 @@ pub async fn build_system_prompt(
         all_objects.extend(views);
     }
 
-    let (ranked, hidden) = rank_tables_for_context(
+    let (ranked, mut hidden) = rank_tables_for_context(
         &all_objects,
         &mentioned_names,
         &sql_refs,
@@ -340,11 +368,7 @@ pub async fn build_system_prompt(
     );
 
     if !ranked.is_empty() {
-        out.push_str(&format!(
-            "\n## Available Tables & Views (showing {} of {})\n",
-            ranked.len(),
-            all_objects.len()
-        ));
+        let mut lines = Vec::new();
         for tbl in &ranked {
             let kind_tag = if tbl.kind == ObjectKind::View {
                 " [VIEW]"
@@ -359,9 +383,24 @@ pub async fn build_system_prompt(
                 .comment
                 .as_deref()
                 .filter(|c| !c.is_empty())
-                .map(|c| format!(" — {c}"))
+                .map(|c| format!(" — {}", truncate_inline(c, MAX_COMMENT_CHARS)))
                 .unwrap_or_default();
-            out.push_str(&format!("- `{}`{}{}{}\n", tbl.name, kind_tag, rows_tag, comment_tag));
+            let line = format!("- `{}`{}{}{}\n", tbl.name, kind_tag, rows_tag, comment_tag);
+            let cost = line.chars().count();
+            if cost <= remaining_schema_budget {
+                remaining_schema_budget -= cost;
+                lines.push(line);
+            } else {
+                hidden += 1;
+            }
+        }
+        out.push_str(&format!(
+            "\n## Available Tables & Views (showing {} of {})\n",
+            lines.len(),
+            all_objects.len()
+        ));
+        for line in lines {
+            out.push_str(&line);
         }
         if hidden > 0 {
             out.push_str(&format!(

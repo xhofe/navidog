@@ -1846,32 +1846,74 @@ impl NavidogAi {
         if profile.id.trim().is_empty() {
             profile.id = Uuid::new_v4().to_string();
         }
+        profile.models = profile
+            .models
+            .into_iter()
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty())
+            .collect();
+        if profile.models.is_empty() {
+            return Err("At least one model must be configured for this provider.".into());
+        }
+
         let slot = ai_profile_secret_slot(&profile.id);
         let vault = credential_vault();
+        let store = AiStore::new(app_data_root());
+
+        // Write profile before deleting a cleared key (and roll back newly set keys if profile write fails)
+        // so a failed profile save never silently loses an existing API key.
         if clear_api_key {
-            vault.delete_named_secret(&slot).map_err(format_vault_err)?;
-        } else if let Some(key) = api_key.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            // Verify vault is unlocked before modifying profile on disk.
+            let prev_key = vault.get_named_secret(&slot).map_err(format_vault_err)?;
+            let updated = store
+                .upsert_profile(profile)
+                .map_err(|e| format!("{e:#}"))?;
+            if prev_key.is_some() {
+                vault.delete_named_secret(&slot).map_err(format_vault_err)?;
+            }
+            return to_json(&enrich_ai_profiles(updated));
+        }
+
+        let new_key = api_key.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        let prev_key = if new_key.is_some() {
+            vault.get_named_secret(&slot).map_err(format_vault_err)?
+        } else {
+            None
+        };
+        if let Some(ref key) = new_key {
             vault
-                .set_named_secret(&slot, &key)
+                .set_named_secret(&slot, key)
                 .map_err(format_vault_err)?;
         }
-        let store = AiStore::new(app_data_root());
-        let updated = store
-            .upsert_profile(profile)
-            .map_err(|e| format!("{e:#}"))?;
-        to_json(&enrich_ai_profiles(updated))
+        match store.upsert_profile(profile) {
+            Ok(updated) => to_json(&enrich_ai_profiles(updated)),
+            Err(err) => {
+                if new_key.is_some() {
+                    if let Some(old) = prev_key {
+                        let _ = vault.set_named_secret(&slot, &old);
+                    } else {
+                        let _ = vault.delete_named_secret(&slot);
+                    }
+                }
+                Err(format!("{err:#}"))
+            }
+        }
     }
 
     /// Deletes an AI provider profile and its stored API key.
     pub fn delete_profile(id: String) -> Result<String, String> {
         let store = AiStore::new(app_data_root());
         let slot = ai_profile_secret_slot(&id);
-        let _ = credential_vault().delete_named_secret(&slot);
+        // Fail before deleting the profile if the vault cannot remove the stored key (idempotent if absent).
+        credential_vault()
+            .delete_named_secret(&slot)
+            .map_err(format_vault_err)?;
         let updated = store.delete_profile(&id).map_err(|e| format!("{e:#}"))?;
         if let Ok(mut settings) = store.load_settings()
             && settings.active_profile_id.as_deref() == Some(id.as_str())
         {
             settings.active_profile_id = updated.first().map(|p| p.id.clone());
+            settings.active_model = updated.first().map(|p| p.primary_model().to_owned());
             let _ = store.save_settings(&settings);
         }
         to_json(&enrich_ai_profiles(updated))
@@ -1960,7 +2002,7 @@ impl NavidogAi {
         request_json: String,
         #[args(eventJson)] on_event: Callback<String>,
     ) -> Result<String, String> {
-        let req: AiTurnRequest = serde_json::from_str(&request_json)
+        let mut req: AiTurnRequest = serde_json::from_str(&request_json)
             .map_err(|e| format!("invalid AI turn request: {e}"))?;
         let root = app_data_root();
         let ai_store = AiStore::new(&root);
@@ -1978,15 +2020,28 @@ impl NavidogAi {
             .cloned()
             .ok_or_else(|| "NO_AI_PROFILE: Configure an AI provider profile in Settings first.".to_owned())?;
 
+        if req.model_override.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none() {
+            req.model_override = settings
+                .active_model
+                .clone()
+                .filter(|m| profile.models.iter().any(|pm| pm == m))
+                .or_else(|| Some(profile.primary_model().to_owned()));
+        }
+
         let api_key = resolve_profile_api_key(&profile, None)?;
 
+        // Fail closed when a scoped turn cannot load its connection policy or the connection is missing.
         let connection = if let Some(ref cid) = req.connection_id
             && !cid.is_empty()
         {
-            ConfigStore::new(&root)
+            let all_conns = ConfigStore::new(&root)
                 .load_connections()
-                .ok()
-                .and_then(|list| list.into_iter().find(|c| c.id == *cid))
+                .map_err(|e| format!("Failed to load connection policy for `{cid}`: {e:#}"))?;
+            let found = all_conns
+                .into_iter()
+                .find(|c| c.id == *cid)
+                .ok_or_else(|| format!("Connection `{cid}` not found; cannot verify AI access policy."))?;
+            Some(found)
         } else {
             None
         };
