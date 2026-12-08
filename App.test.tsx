@@ -1,5 +1,5 @@
 import { open, test } from "nsh/test";
-import { createSqlHighlighter } from "./src/lib/sqlHighlight";
+import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -152,7 +152,7 @@ test("closes restored disconnected tab from EmptyState action button", async () 
     width: 1280,
     height: 800,
     platform: "macos",
-    storage: { "navidog.workspace.v1": persistedWorkspace },
+    storage: { "navidog.workspace.v2": persistedWorkspace },
   });
 
   await app.waitFor("Connection not found");
@@ -191,7 +191,7 @@ test("restored disconnected tab stays interactive across startup window sizing",
     width: 1000,
     height: 700,
     platform: "macos",
-    storage: { "navidog.workspace.v1": persistedWorkspace },
+    storage: { "navidog.workspace.v2": persistedWorkspace },
   });
 
   await app.waitFor("id:disconnected-tab-close");
@@ -246,36 +246,81 @@ test("incremental SQL highlighter matches full lexing across edits and multiline
     JSON.stringify(hl(afterDelete)) === JSON.stringify(freshLex(afterDelete)),
     "deleted line before unchanged suffix must shift decoration coordinates",
   );
+
+  // tokenizeSqlSpans round-trips exact SQL text and classifies keywords/strings/numbers/comments.
+  const sampleSql = "SELECT COUNT(*) FROM \"users\" WHERE name = 'alice' AND age > 21 -- ok";
+  const spans = tokenizeSqlSpans(sampleSql);
+  assert(
+    spans.map((s) => s.text).join("") === sampleSql,
+    "tokenizeSqlSpans must preserve exact SQL text",
+  );
+  assert(
+    spans.some((s) => s.text === "SELECT" && s.token === "keyword"),
+    "expected SELECT keyword token",
+  );
+  assert(
+    spans.some((s) => s.text === "COUNT" && s.token === "built"),
+    "expected COUNT function token",
+  );
+  assert(
+    spans.some((s) => s.text === "'alice'" && s.token === "string"),
+    "expected string literal token",
+  );
+  assert(
+    spans.some((s) => s.text === "21" && s.token === "number"),
+    "expected number literal token",
+  );
+  assert(
+    spans.some((s) => s.text === "-- ok" && s.token === "comment"),
+    "expected comment token",
+  );
 });
 
-test("toggles right-pane AI Assistant, switches Inspector/AI tabs, and opens AI Settings", async () => {
+test("toggles right-dock AI Assistant, opens history/mention popovers, and manages multi-model profiles", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
   await app.waitFor("Welcome to Navidog");
 
-  // Open AI panel via titlebar toggle button
+  // Open AI panel via titlebar toggle button -> shows right dock with Info & AI tabs
   await app.press("id:titlebar-ai-toggle");
-  await app.waitFor("id:right-sidebar-panel");
   await app.waitFor("id:ai-assistant-panel");
   await app.waitFor("Navidog AI Assistant");
   await app.waitFor("id:ai-mode-ask");
   await app.waitFor("id:ai-mode-agent");
   await app.waitFor("id:ai-prompt-input");
 
-  // Open Settings from AI empty-state button or toolbar -> switch to AI Assistant tab
-  await app.press("label:Settings…");
+  // History popover opens reliably on single press
+  await app.press("id:ai-history-btn");
+  await app.waitFor("Conversation History");
+  await app.press("id:ai-history-btn");
+  await app.waitUntil(() => !app.texts().includes("Conversation History"));
+
+  // Mention popover opens reliably on single press and shows search input
+  await app.press("id:ai-mention-btn");
+  await app.waitFor("id:ai-mention-search-input");
+  await app.press("id:ai-mention-btn");
+  await app.waitUntil(() => app.layout("id:ai-mention-search-input") === null);
+
+  // Switch Ask/Agent mode cleanly
+  await app.press("id:ai-mode-ask");
+  await app.press("id:ai-mode-agent");
+
+  // Open Settings directly on the AI Assistant tab from the AI header gear button
+  await app.press("id:ai-settings-btn");
   await app.waitUntil(() => app.windowIds().includes("settings"));
   await app.waitFor("id:settings-dialog");
-  await app.press("AI Assistant");
   await app.waitFor("id:settings-ai-tab");
   await app.waitFor("AI PROVIDER PROFILES");
   await app.waitFor("ASSISTANT DEFAULTS & SAFETY LIMITS");
 
-  // Open the New AI Profile form
+  // Open the New AI Profile form and add a second model to the same provider profile
   await app.press("id:ai-add-profile-btn");
+  await app.waitFor("id:ai-profile-editor");
   await app.waitFor("New AI Profile");
-  await app.waitFor("Profile Name");
-  await app.waitFor("Provider");
-  await app.waitFor("Model");
+  await app.waitFor("Models (1)");
+  await app.type("id:ai-custom-model-input", "gpt-4.1-mini");
+  await app.press("id:ai-add-model-btn");
+  await app.waitFor("Models (2)");
+  await app.waitFor("gpt-4.1-mini");
 
   await app.window("settings").pressClose();
   await app.waitUntil(() => !app.windowIds().includes("settings"));

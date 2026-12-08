@@ -178,6 +178,7 @@ export function AiComposer(props: AiComposerProps) {
             onOpen={() => {
               mentionSearchRef?.focus();
             }}
+            placement="top"
             align="start"
             class="w-60 p-2"
             trigger={

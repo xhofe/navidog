@@ -109,7 +109,7 @@ export function createDefaultDockLayout(): DockAreaLayout {
         activeIndex: 0,
       },
       size: 320,
-      open: true,
+      open: false,
       collapsible: true,
     },
   };
