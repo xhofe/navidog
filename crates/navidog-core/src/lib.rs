@@ -1,6 +1,7 @@
 //! UI-free core domain models, JSON persistence, URI parser, single-key encrypted secret vault,
 //! and SQL execution history / snippet storage for Navidog.
 
+pub mod ai;
 pub mod config;
 pub mod credentials;
 pub mod crypto;
@@ -8,9 +9,14 @@ pub mod history;
 pub mod queries;
 pub mod uri;
 
+pub use ai::{
+    AI_GLOBAL_CONNECTION_ID, AiApprovalMode, AiChatMessage, AiChatRole, AiConversation,
+    AiConversationSummary, AiMode, AiProfile, AiProviderKind, AiSettingsConfig, AiStore,
+    AiToolCallRecord, AiUsage, MAX_CONVERSATION_BYTES, ai_profile_secret_slot,
+};
 pub use config::{
-    ConfigStore, ConnectionConfig, ConnectionGroup, Dialect, SshAuthMethod, SshConfig, SslConfig,
-    SslMode,
+    AiConnectionPolicy, ConfigStore, ConnectionConfig, ConnectionGroup, Dialect, SshAuthMethod,
+    SshConfig, SslConfig, SslMode,
 };
 pub use credentials::{CredentialKind, CredentialStore, KeyringStore, SecretVault, VaultStatus};
 pub use crypto::{CryptoError, CryptoMode, Key, Secret};
