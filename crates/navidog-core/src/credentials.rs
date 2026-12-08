@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,37 @@ struct VaultFile {
     entries: BTreeMap<String, Secret>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(FileStamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(FileStamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
 /// Single-key encrypted secret vault (`secrets.enc.json`, mode `0600`).
 ///
 /// - In `Machine` mode, loads a single 32-byte key from OS Keychain (`ci.nn.navidog/config-key`)
@@ -80,7 +112,7 @@ pub struct SecretVault {
     path: PathBuf,
     use_keychain: bool,
     cached_key: Arc<Mutex<Option<Key>>>,
-    cached_file: Arc<Mutex<Option<VaultFile>>>,
+    cached_file: Arc<Mutex<Option<(Option<FileStamp>, VaultFile)>>>,
 }
 
 /// Backwards-compatible alias for callers expecting `KeyringStore`.
@@ -112,27 +144,51 @@ impl SecretVault {
         }
     }
 
+    fn read_file_from_disk(&self) -> Result<VaultFile> {
+        if !self.path.exists() {
+            return Ok(VaultFile::default());
+        }
+        let raw = fs::read_to_string(&self.path)
+            .with_context(|| format!("failed to read {}", self.path.display()))?;
+        serde_json::from_str(&raw)
+            .with_context(|| format!("failed to parse {}", self.path.display()))
+    }
+
+    /// Reads the vault file using the in-memory cache when the on-disk file stamp is unchanged.
     fn load_file(&self) -> Result<VaultFile> {
-        if let Ok(guard) = self.cached_file.lock()
-            && let Some(cached) = guard.as_ref()
+        let mut guard = self
+            .cached_file
+            .lock()
+            .map_err(|_| anyhow!("vault file lock poisoned"))?;
+        let stamp = file_stamp(&self.path);
+        if let Some((cached_stamp, cached)) = guard.as_ref()
+            && *cached_stamp == stamp
         {
             return Ok(cached.clone());
         }
-        let loaded = if !self.path.exists() {
-            VaultFile::default()
-        } else {
-            let raw = fs::read_to_string(&self.path)
-                .with_context(|| format!("failed to read {}", self.path.display()))?;
-            serde_json::from_str(&raw)
-                .with_context(|| format!("failed to parse {}", self.path.display()))?
-        };
-        if let Ok(mut guard) = self.cached_file.lock() {
-            *guard = Some(loaded.clone());
-        }
+        let loaded = self.read_file_from_disk()?;
+        *guard = Some((stamp, loaded.clone()));
+        Ok(loaded)
+    }
+
+    /// Always reads the latest on-disk vault file before mutating so concurrent writers
+    /// or separate `SecretVault` instances never overwrite each other's secrets.
+    fn load_file_fresh(&self) -> Result<VaultFile> {
+        let mut guard = self
+            .cached_file
+            .lock()
+            .map_err(|_| anyhow!("vault file lock poisoned"))?;
+        let loaded = self.read_file_from_disk()?;
+        let stamp = file_stamp(&self.path);
+        *guard = Some((stamp, loaded.clone()));
         Ok(loaded)
     }
 
     fn save_file(&self, vault: &VaultFile) -> Result<()> {
+        let mut guard = self
+            .cached_file
+            .lock()
+            .map_err(|_| anyhow!("vault file lock poisoned"))?;
         fs::create_dir_all(&self.dir)?;
         let tmp = self.dir.join(".secrets.enc.json.tmp");
         let data = serde_json::to_string_pretty(vault)?;
@@ -143,9 +199,8 @@ impl SecretVault {
             let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
         }
         fs::rename(&tmp, &self.path)?;
-        if let Ok(mut guard) = self.cached_file.lock() {
-            *guard = Some(vault.clone());
-        }
+        let stamp = file_stamp(&self.path);
+        *guard = Some((stamp, vault.clone()));
         Ok(())
     }
 
@@ -231,7 +286,7 @@ impl SecretVault {
         if new_password.is_empty() {
             return Err(anyhow!("master password cannot be empty"));
         }
-        let mut file = self.load_file()?;
+        let mut file = self.load_file_fresh()?;
         let old_key = match &file.crypto {
             CryptoMode::Machine => {
                 if file.entries.is_empty() {
@@ -276,7 +331,7 @@ impl SecretVault {
 
     /// Switches back from Master Password mode to Machine Key mode, re-encrypting all secrets.
     pub fn clear_master_password(&self, current_password: Option<&str>) -> Result<VaultStatus> {
-        let mut file = self.load_file()?;
+        let mut file = self.load_file_fresh()?;
         if matches!(file.crypto, CryptoMode::Machine) {
             return self.status();
         }
@@ -322,7 +377,7 @@ impl CredentialStore for SecretVault {
     }
 
     fn set_secret(&self, connection_id: &str, kind: CredentialKind, secret: &str) -> Result<()> {
-        let mut file = self.load_file()?;
+        let mut file = self.load_file_fresh()?;
         let key = self.resolve_key(&file.crypto)?;
         let slot = kind.account_key(connection_id);
         file.entries.insert(slot.clone(), key.encrypt(&slot, secret));
@@ -330,7 +385,7 @@ impl CredentialStore for SecretVault {
     }
 
     fn delete_secret(&self, connection_id: &str, kind: CredentialKind) -> Result<()> {
-        let mut file = self.load_file()?;
+        let mut file = self.load_file_fresh()?;
         let slot = kind.account_key(connection_id);
         if file.entries.remove(&slot).is_some() {
             self.save_file(&file)?;
@@ -420,6 +475,39 @@ mod tests {
             restarted.get_secret("c1", CredentialKind::DbPassword).unwrap().as_deref(),
             Some("secret-1")
         );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn separate_vault_instances_observe_and_preserve_concurrent_updates() {
+        let (dir, vault_a) = temp_vault();
+        let vault_b = SecretVault::new_file_backed(&dir);
+
+        // Prime vault A's cache before vault B writes a secret.
+        assert_eq!(vault_a.status().unwrap().secret_count, 0);
+        vault_b.set_secret("b", CredentialKind::DbPassword, "pw-b").unwrap();
+
+        // Vault A must see B's secret and preserve it when saving its own secret.
+        assert_eq!(
+            vault_a.get_secret("b", CredentialKind::DbPassword).unwrap().as_deref(),
+            Some("pw-b")
+        );
+        vault_a.set_secret("a", CredentialKind::DbPassword, "pw-a").unwrap();
+        assert_eq!(
+            vault_b.get_secret("a", CredentialKind::DbPassword).unwrap().as_deref(),
+            Some("pw-a")
+        );
+        assert_eq!(
+            vault_b.get_secret("b", CredentialKind::DbPassword).unwrap().as_deref(),
+            Some("pw-b")
+        );
+
+        // Master password switch in B must be observed by A before clearing.
+        vault_b.set_master_password("pw-master", None).unwrap();
+        assert_eq!(vault_a.status().unwrap().mode, "master");
+        let cleared = vault_a.clear_master_password(Some("pw-master")).unwrap();
+        assert_eq!(cleared.mode, "machine");
 
         let _ = fs::remove_dir_all(dir);
     }

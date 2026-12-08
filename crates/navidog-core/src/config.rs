@@ -279,7 +279,14 @@ impl ConfigStore {
     }
 
     pub fn load_history(&self) -> Result<Vec<SqlHistoryEntry>> {
-        self.read_json("sql_history.json")
+        let mut items: Vec<SqlHistoryEntry> = self.read_json("sql_history.json")?;
+        for item in &mut items {
+            if item.sql.len() > crate::history::MAX_HISTORY_SQL_BYTES {
+                let sql = std::mem::take(&mut item.sql);
+                item.sql = crate::history::truncate_history_sql(sql);
+            }
+        }
+        Ok(items)
     }
 
     pub fn save_history(&self, items: &[SqlHistoryEntry]) -> Result<()> {
@@ -340,6 +347,15 @@ mod tests {
         let loaded = store.load_history().unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].sql, entry.sql);
+
+        // Legacy untruncated entries already on disk must also be bounded on load.
+        let mut legacy = entry;
+        legacy.sql = "SELECT 2; ".repeat(10_000);
+        store.save_history(&[legacy]).unwrap();
+        let bounded = store.load_history().unwrap();
+        assert_eq!(bounded.len(), 1);
+        assert!(bounded[0].sql.len() <= MAX_HISTORY_SQL_BYTES);
+        assert!(bounded[0].sql.ends_with("-- [truncated]"));
 
         let _ = fs::remove_dir_all(store.root());
     }

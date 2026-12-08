@@ -24,7 +24,7 @@ pub struct SqlHistoryEntry {
 pub const MAX_HISTORY_SQL_BYTES: usize = 64 * 1024;
 const HISTORY_TRUNCATION_SUFFIX: &str = "\n-- [truncated]";
 
-fn truncate_history_sql(sql: String) -> String {
+pub(crate) fn truncate_history_sql(sql: String) -> String {
     if sql.len() <= MAX_HISTORY_SQL_BYTES {
         return sql;
     }

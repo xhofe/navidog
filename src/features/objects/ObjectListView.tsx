@@ -1,4 +1,4 @@
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -17,6 +17,7 @@ import {
   Tabs,
 } from "../../components";
 import { showContextMenu } from "../../lib/contextMenu";
+import { createDebouncedSearch } from "../../lib/debounce";
 import { type ObjectKind, type ObjectSummary, nativeApi } from "../../lib/native";
 import {
   activeConnectionId,
@@ -42,25 +43,8 @@ export interface ObjectListViewProps {
 
 export function ObjectListView(props: ObjectListViewProps) {
   const localKind = signal<ObjectKind>(props.tab.objectKind ?? "table");
-  const filter = signal("");
-  const debouncedFilter = signal("");
-  let filterTimer: ReturnType<typeof setTimeout> | null = null;
-  const setFilterDebounced = (value: string) => {
-    filter.set(value);
-    if (filterTimer) clearTimeout(filterTimer);
-    if (value.trim() === "") {
-      filterTimer = null;
-      debouncedFilter.set("");
-      return;
-    }
-    filterTimer = setTimeout(() => {
-      filterTimer = null;
-      debouncedFilter.set(value);
-    }, 100);
-  };
-  cleanup(() => {
-    if (filterTimer) clearTimeout(filterTimer);
-  });
+  const { value: filter, debounced: debouncedFilter, set: setFilterDebounced } =
+    createDebouncedSearch(100);
   const selectedName = signal<string | null>(null);
   const busy = signal(false);
   const errorMsg = signal<string | null>(null);
@@ -274,7 +258,7 @@ export function ObjectListView(props: ObjectListViewProps) {
           <View class="w-56">
             <SearchInput
               value={filter()}
-              onChange={(v) => filter.set(v)}
+              onChange={setFilterDebounced}
               placeholder={t("common.search")}
             />
           </View>

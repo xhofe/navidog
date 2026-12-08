@@ -129,11 +129,25 @@ export function setCachedTableColumns(key: string, columns: string[]): void {
   }
 }
 
-function clearCompletionColumnsForPrefix(prefix: string): void {
+export function clearCompletionColumnsForPrefix(prefix: string): void {
   for (const key of completionColumnsCache.keys()) {
     if (key.startsWith(prefix)) completionColumnsCache.delete(key);
   }
 }
+
+/** Per-connection monotonic generation bumped whenever caches are dropped on disconnect/removal. */
+const connectionCacheGen = new Map<string, number>();
+function getConnCacheGen(connectionId: string): number {
+  return connectionCacheGen.get(connectionId) ?? 0;
+}
+function bumpConnCacheGen(connectionId: string): void {
+  connectionCacheGen.set(connectionId, getConnCacheGen(connectionId) + 1);
+}
+
+/** Per-scope monotonic generation so superseded `refreshAllObjects` batches cannot overwrite newer ones. */
+const scopeRefreshGen = new Map<string, number>();
+/** Per-object monotonic sequence so overlapping `inspectObject` calls cannot overwrite newer cache entries. */
+const inspectKeySeq = new Map<string, number>();
 
 /** Shared SQL execution history signal (avoids duplicating 100 entries per open Query tab). */
 export const sqlHistory = signal<SqlHistoryEntry[]>([]);
@@ -179,6 +193,7 @@ function omitKeysWithPrefix<T>(
 
 /** Releases all cached databases, schemas, objects, saved queries, and quick-open entries for a connection. */
 export function dropConnectionCaches(connectionId: string): void {
+  bumpConnCacheGen(connectionId);
   clearLoadedScopesForConnection(connectionId);
   const prefix = `${connectionId}::`;
   databasesByConn.update((m) => {
@@ -191,6 +206,7 @@ export function dropConnectionCaches(connectionId: string): void {
   objectsByScope.update((m) => omitKeysWithPrefix(m, prefix));
   savedQueriesByScope.update((m) => omitKeysWithPrefix(m, prefix));
   if (inspectorTarget()?.connectionId === connectionId) {
+    inspectRequestSeq++;
     inspectorTarget.set(null);
   }
   syncQuickOpenEntries();
@@ -660,6 +676,9 @@ export async function refreshAllObjects(
   const cfg = getConnectionById(connectionId);
   if (!cfg) return;
   const loadKey = `objs:${connectionId}:${database ?? ""}:${schema ?? ""}`;
+  const connGen = getConnCacheGen(connectionId);
+  const myRefreshGen = (scopeRefreshGen.get(loadKey) ?? 0) + 1;
+  scopeRefreshGen.set(loadKey, myRefreshGen);
   loadingScopes.update((m) => ({ ...m, [loadKey]: true }));
   const scopeInspPrefix = `${connectionId}::${database ?? ""}::${schema ?? ""}::`;
   for (const key of inspectedObjectCache.keys()) {
@@ -685,6 +704,10 @@ export async function refreshAllObjects(
         }
       }),
     );
+    // Discard stale results if the connection was dropped or a newer refresh superseded this batch.
+    if (connGen !== getConnCacheGen(connectionId) || scopeRefreshGen.get(loadKey) !== myRefreshGen) {
+      return;
+    }
     if (Object.keys(batchedUpdates).length > 0) {
       objectsByScope.update((m) => ({ ...m, ...batchedUpdates }));
     }
@@ -692,11 +715,13 @@ export async function refreshAllObjects(
     loadedObjectScopes.add(loadKey);
     syncQuickOpenEntries();
   } finally {
-    loadingScopes.update((m) => {
-      const next = { ...m };
-      delete next[loadKey];
-      return next;
-    });
+    if (scopeRefreshGen.get(loadKey) === myRefreshGen) {
+      loadingScopes.update((m) => {
+        const next = { ...m };
+        delete next[loadKey];
+        return next;
+      });
+    }
   }
 }
 
@@ -724,10 +749,14 @@ export async function inspectObject(
   if (!cfg) return;
   const cacheKey = `${connectionId}::${database ?? ""}::${schema ?? ""}::${kind}::${name}`;
   const cached = !forceRefresh ? getInspectedCache(cacheKey) : undefined;
+  const hasMetadata = kind !== "table" || cached?.metadata != null;
   const needDdlNow = inspectorActiveTab() === "ddl";
+  const connGen = getConnCacheGen(connectionId);
   const mySeq = ++inspectRequestSeq;
+  const myKeySeq = (inspectKeySeq.get(cacheKey) ?? 0) + 1;
+  inspectKeySeq.set(cacheKey, myKeySeq);
 
-  if (cached && (!needDdlNow || cached.ddlLoaded)) {
+  if (cached && hasMetadata && (!needDdlNow || cached.ddlLoaded)) {
     inspectorTarget.set({
       connectionId,
       dialect: cfg.dialect,
@@ -756,21 +785,37 @@ export async function inspectObject(
     metadata: cached?.metadata ?? null,
     ddl: cached?.ddl ?? null,
     ddlLoaded: cached?.ddlLoaded ?? false,
-    ddlLoading: needDdlNow,
-    loading: !cached,
+    ddlLoading: needDdlNow && !cached?.ddlLoaded,
+    loading: !hasMetadata,
   });
 
   try {
-    const metadataPromise = cached
-      ? Promise.resolve(cached.metadata)
-      : kind === "table"
-        ? nativeApi.describeTable(connectionId, name, database, schema)
-        : Promise.resolve(null);
-    const ddlPromise = needDdlNow
-      ? nativeApi.objectDdl(connectionId, kind, name, database, schema).catch(() => "")
-      : Promise.resolve(cached?.ddl ?? null);
-    const [metadata, ddl] = await Promise.all([metadataPromise, ddlPromise]);
-    const ddlLoaded = needDdlNow || Boolean(cached?.ddlLoaded);
+    const metadataPromise =
+      cached && hasMetadata
+        ? Promise.resolve(cached.metadata)
+        : kind === "table"
+          ? nativeApi.describeTable(connectionId, name, database, schema)
+          : Promise.resolve(null);
+    const fetchDdlNow = needDdlNow && !cached?.ddlLoaded;
+    const ddlPromise = fetchDdlNow
+      ? nativeApi.objectDdl(connectionId, kind, name, database, schema).then(
+          (value) => ({ ok: true as const, value }),
+          () => ({ ok: false as const, value: "" }),
+        )
+      : Promise.resolve({ ok: Boolean(cached?.ddlLoaded), value: cached?.ddl ?? null });
+    const [metadata, ddlRes] = await Promise.all([metadataPromise, ddlPromise]);
+    // Do not repopulate cache or inspector after disconnect/drop or a newer inspection for this key.
+    if (connGen !== getConnCacheGen(connectionId) || inspectKeySeq.get(cacheKey) !== myKeySeq) {
+      return;
+    }
+    // Preserve DDL if `ensureInspectorDdlLoaded` completed while `describeTable` was pending.
+    const latest = getInspectedCache(cacheKey);
+    const ddlLoaded = (fetchDdlNow && ddlRes.ok) || Boolean(latest?.ddlLoaded) || Boolean(cached?.ddlLoaded);
+    const ddl = fetchDdlNow
+      ? ddlRes.value
+      : latest?.ddlLoaded
+        ? latest.ddl
+        : (cached?.ddl ?? null);
     setInspectedCache(cacheKey, { metadata, ddl, ddlLoaded });
     if (metadata && kind === "table") {
       setCachedTableColumns(
@@ -794,7 +839,7 @@ export async function inspectObject(
       loading: false,
     });
   } catch {
-    if (mySeq !== inspectRequestSeq) return;
+    if (connGen !== getConnCacheGen(connectionId) || mySeq !== inspectRequestSeq) return;
     inspectorTarget.update((cur) =>
       cur ? { ...cur, loading: false, ddlLoading: false } : null,
     );
@@ -827,6 +872,7 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
     return;
   }
 
+  const connGen = getConnCacheGen(cur.connectionId);
   const mySeq = inspectRequestSeq;
   inspectorTarget.update((t) =>
     t && t.connectionId === cur.connectionId && t.name === cur.name
@@ -834,9 +880,14 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
       : t,
   );
   try {
-    const ddl = await nativeApi
-      .objectDdl(cur.connectionId, cur.kind, cur.name, cur.database, cur.schema)
-      .catch(() => "");
+    const ddl = await nativeApi.objectDdl(
+      cur.connectionId,
+      cur.kind,
+      cur.name,
+      cur.database,
+      cur.schema,
+    );
+    if (connGen !== getConnCacheGen(cur.connectionId)) return;
     const existing = getInspectedCache(cacheKey);
     setInspectedCache(cacheKey, {
       metadata: existing?.metadata ?? cur.metadata ?? null,
@@ -853,7 +904,7 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
         : t,
     );
   } catch {
-    if (mySeq !== inspectRequestSeq) return;
+    if (connGen !== getConnCacheGen(cur.connectionId) || mySeq !== inspectRequestSeq) return;
     inspectorTarget.update((t) => (t ? { ...t, ddlLoading: false } : null));
   }
 }

@@ -182,4 +182,27 @@ test("incremental SQL highlighter matches full lexing across edits and multiline
     JSON.stringify(incComment) === JSON.stringify(freshComment),
     "multiline block comment highlight must match full lexing",
   );
+
+  // Opening an unclosed block comment must propagate state into previously cached suffix lines.
+  const closedThenOpen = "/* start\nend */\nSELECT 1;";
+  hl(closedThenOpen);
+  const unclosedBlock = "/* start\nend\nSELECT 1;";
+  assert(
+    JSON.stringify(hl(unclosedBlock)) === JSON.stringify(buildSqlDecorations(unclosedBlock)),
+    "multiline state transition into suffix must match full lexing",
+  );
+
+  // Inserting and deleting lines before an unchanged suffix must shift decoration line coordinates.
+  const withInsertedLine = "SELECT 1;\nSELECT 2;\nWHERE active = 1;";
+  hl(withInsertedLine);
+  const afterInsert = "SELECT 1;\n-- added\nSELECT 2;\nWHERE active = 1;";
+  assert(
+    JSON.stringify(hl(afterInsert)) === JSON.stringify(buildSqlDecorations(afterInsert)),
+    "inserted line before unchanged suffix must shift decoration coordinates",
+  );
+  const afterDelete = "SELECT 1;\nWHERE active = 1;";
+  assert(
+    JSON.stringify(hl(afterDelete)) === JSON.stringify(buildSqlDecorations(afterDelete)),
+    "deleted line before unchanged suffix must shift decoration coordinates",
+  );
 });

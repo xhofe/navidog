@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import type { TreeEntry } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -15,6 +15,7 @@ import {
   RefreshButton,
   SearchInput,
 } from "../../components";
+import { createDebouncedSearch } from "../../lib/debounce";
 import {
   activeConnectionId,
   activeDatabase,
@@ -46,25 +47,8 @@ import { buildNavigatorTree } from "./navigatorTreeBuilder";
 import { iconForNode, type NodeMeta, type PendingConfirmAction } from "./navigatorTypes";
 
 export function NavigatorTree() {
-  const filter = signal("");
-  const debouncedFilter = signal("");
-  let filterTimer: ReturnType<typeof setTimeout> | null = null;
-  const setFilterDebounced = (value: string) => {
-    filter.set(value);
-    if (filterTimer) clearTimeout(filterTimer);
-    if (value.trim() === "") {
-      filterTimer = null;
-      debouncedFilter.set("");
-      return;
-    }
-    filterTimer = setTimeout(() => {
-      filterTimer = null;
-      debouncedFilter.set(value);
-    }, 100);
-  };
-  cleanup(() => {
-    if (filterTimer) clearTimeout(filterTimer);
-  });
+  const { value: filter, debounced: debouncedFilter, set: setFilterDebounced } =
+    createDebouncedSearch(100);
   const expanded = signal<string[]>([]);
   const selected = signal<string | null>(null);
   const groupModal = signal<{
@@ -131,17 +115,7 @@ export function NavigatorTree() {
       expanded.update((prev) => {
         let next = prev;
         if (disconnectedIds.length > 0) {
-          next = prev.filter(
-            (id) =>
-              !disconnectedIds.some(
-                (cid) =>
-                  id === `conn:${cid}` ||
-                  id.startsWith(`db:${cid}:`) ||
-                  id.startsWith(`sc:${cid}:`) ||
-                  id.startsWith(`cat:${cid}:`) ||
-                  id.startsWith(`qcat:${cid}:`),
-              ),
-          );
+          next = prev.filter((id) => !disconnectedIds.some((cid) => id === `conn:${cid}` || id.includes(`:${cid}:`)));
         }
         if (toAdd.length > 0) {
           next = Array.from(new Set([...next, ...toAdd]));

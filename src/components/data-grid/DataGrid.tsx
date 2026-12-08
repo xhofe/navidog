@@ -301,6 +301,7 @@ export function DataGrid(props: DataGridProps) {
       dirtyColumns: new Set<number>(snap.dirtyColumns),
       editable: Boolean(props.editable) && !snap.deleted,
       onEditCell: (colIdx, val) => {
+        if (!props.editable) return;
         const stats = nativeApi.setDatasetCell(dsId, rowIdx, colIdx, val);
         props.onDatasetMutated?.({
           rev: stats.rev,
@@ -309,6 +310,7 @@ export function DataGrid(props: DataGridProps) {
         });
       },
       onEditText: (colIdx, text) => {
+        if (!props.editable) return;
         const stats = nativeApi.setDatasetCellInput(dsId, rowIdx, colIdx, text);
         props.onDatasetMutated?.({
           rev: stats.rev,
@@ -324,7 +326,7 @@ export function DataGrid(props: DataGridProps) {
   const openRowDetailsForRow = (rowIdx: number) => {
     const detail = buildRowDetail(rowIdx);
     if (!detail) return;
-    lastRowDetailKey = `${props.datasetId ?? ""}:${props.datasetRev}:${rowIdx}`;
+    lastRowDetailKey = `${props.datasetId ?? ""}:${props.datasetRev}:${rowIdx}:${Boolean(props.editable)}`;
     rowDetailLinked.set(true);
     openRowDetail(detail);
   };
@@ -340,6 +342,7 @@ export function DataGrid(props: DataGridProps) {
   effect(() => {
     const dsId = props.datasetId;
     const rev = props.datasetRev;
+    const editable = Boolean(props.editable);
     if (!rowDetailLinked()) {
       lastRowDetailKey = null;
       return;
@@ -356,7 +359,7 @@ export function DataGrid(props: DataGridProps) {
       clearRowDetailForTab(scopeId);
       return;
     }
-    const key = `${dsId ?? ""}:${rev}:${rowIdx}`;
+    const key = `${dsId ?? ""}:${rev}:${rowIdx}:${editable}`;
     if (key === lastRowDetailKey) return;
     lastRowDetailKey = key;
     const next = buildRowDetail(rowIdx);

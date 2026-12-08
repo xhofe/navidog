@@ -270,7 +270,7 @@ impl Dt {
             props,
             cx,
             st: Rc::new(RefCell::new(State {
-                columns: Columns::default(),
+                columns: Columns::new(Vec::new()),
                 defs: Vec::new(),
                 selection: Selection::None,
                 active: None,

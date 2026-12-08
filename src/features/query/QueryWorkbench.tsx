@@ -29,6 +29,7 @@ import {
   activeConnectionId,
   activeDatabase,
   activeSchema,
+  clearCompletionColumnsForPrefix,
   completionTableKey,
   connectedStatus,
   connections,
@@ -286,10 +287,14 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     const runDialect = currentDialect();
     const runSchema = runDialect === "postgres" ? effectiveQuerySchema() : null;
 
+    const mayContainDdl = /\b(?:create|alter|drop|rename|truncate|comment|do|call)\b/i.test(text);
     const myToken = ++cancelToken;
     running.set(true);
     try {
       const exec = await nativeApi.executeSql(connId, text, runDb);
+      if (mayContainDdl) {
+        clearCompletionColumnsForPrefix(`${connId}::`);
+      }
       if (closed || myToken !== cancelToken) {
         disposeRawResultSets(exec.results);
         return;
@@ -341,6 +346,9 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
       }));
       refreshHistory();
     } catch (err) {
+      if (mayContainDdl) {
+        clearCompletionColumnsForPrefix(`${connId}::`);
+      }
       if (myToken !== cancelToken) return;
       const msg = err instanceof Error ? err.message : String(err);
       messages.update((list) => [...list, { id: nextMsgId++, kind: "error", text: msg }]);

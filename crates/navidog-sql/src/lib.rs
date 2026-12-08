@@ -337,6 +337,9 @@ pub fn contains_ddl_statement(dialect: Dialect, sql: &str) -> bool {
                     || word.eq_ignore_ascii_case("DROP")
                     || word.eq_ignore_ascii_case("RENAME")
                     || word.eq_ignore_ascii_case("TRUNCATE")
+                    || word.eq_ignore_ascii_case("COMMENT")
+                    || word.eq_ignore_ascii_case("DO")
+                    || word.eq_ignore_ascii_case("CALL")
                 {
                     return true;
                 }
@@ -402,10 +405,8 @@ pub fn format_sql(dialect: Dialect, sql: &str) -> String {
             let mut paren_depth: usize = 0;
             let mut prev_word_upper = String::new();
 
-            for &tok in all_spans
-                .iter()
-                .filter(|t| t.start >= start && t.end <= end)
-            {
+            let first = all_spans.partition_point(|t| t.start < start);
+            for &tok in all_spans[first..].iter().take_while(|t| t.start < end) {
                 let text = tok.text(sql);
                 match tok.kind {
                     TokenKind::Whitespace => {
@@ -417,7 +418,7 @@ pub fn format_sql(dialect: Dialect, sql: &str) -> String {
                         if !out.is_empty() && !out.ends_with(['\n', ' ']) {
                             out.push(' ');
                         }
-                        out.push_str(text);
+                        out.push_str(text.trim_end_matches('\r'));
                         if text.starts_with("--") || text.starts_with('#') {
                             out.push('\n');
                         }
@@ -957,5 +958,27 @@ mod tests {
             Dialect::Sqlite,
             "CREATE INDEX idx_u ON users(id);"
         ));
+        assert!(contains_ddl_statement(
+            Dialect::Postgres,
+            "COMMENT ON COLUMN users.email IS 'primary email';"
+        ));
+        assert!(contains_ddl_statement(
+            Dialect::Postgres,
+            "DO $$ BEGIN ALTER TABLE users ADD COLUMN x INT; END $$;"
+        ));
+        assert!(contains_ddl_statement(
+            Dialect::MySql,
+            "CALL migrate_users();"
+        ));
+    }
+
+    #[test]
+    fn formats_sql_preserving_trailing_line_comments_with_spaces_and_crlf() {
+        let with_spaces = format_sql(Dialect::Postgres, "SELECT 1 -- keep me   \n;");
+        assert!(with_spaces.contains("-- keep me"), "got: {with_spaces:?}");
+
+        let with_crlf = format_sql(Dialect::Postgres, "SELECT 1 -- crlf comment\r\n; SELECT 2");
+        assert!(with_crlf.contains("-- crlf comment"), "got: {with_crlf:?}");
+        assert!(with_crlf.contains("SELECT 2;"), "got: {with_crlf:?}");
     }
 }

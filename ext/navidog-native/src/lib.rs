@@ -73,6 +73,7 @@ impl TableMetaKey {
 struct TableMetaCache {
     entries: HashMap<TableMetaKey, TableMetadata>,
     lru: VecDeque<TableMetaKey>,
+    generations: HashMap<String, u64>,
 }
 
 impl TableMetaCache {
@@ -80,7 +81,12 @@ impl TableMetaCache {
         Self {
             entries: HashMap::new(),
             lru: VecDeque::new(),
+            generations: HashMap::new(),
         }
+    }
+
+    fn generation(&self, connection_id: &str) -> u64 {
+        self.generations.get(connection_id).copied().unwrap_or(0)
     }
 
     fn get(&mut self, key: &TableMetaKey) -> Option<TableMetadata> {
@@ -92,7 +98,10 @@ impl TableMetaCache {
         Some(val)
     }
 
-    fn put(&mut self, key: TableMetaKey, meta: TableMetadata) {
+    fn put(&mut self, key: TableMetaKey, meta: TableMetadata, expected_gen: u64) {
+        if self.generation(&key.connection_id) != expected_gen {
+            return;
+        }
         if let Some(pos) = self.lru.iter().position(|k| k == &key) {
             self.lru.remove(pos);
         }
@@ -108,6 +117,11 @@ impl TableMetaCache {
     }
 
     fn invalidate_connection(&mut self, connection_id: &str) {
+        let entry = self
+            .generations
+            .entry(connection_id.to_owned())
+            .or_insert(0);
+        *entry = entry.wrapping_add(1);
         self.entries.retain(|k, _| k.connection_id != connection_id);
         self.lru.retain(|k| k.connection_id != connection_id);
     }
@@ -116,6 +130,13 @@ impl TableMetaCache {
 fn table_meta_cache() -> &'static Mutex<TableMetaCache> {
     static CACHE: OnceLock<Mutex<TableMetaCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(TableMetaCache::new()))
+}
+
+fn meta_cache_generation(connection_id: &str) -> u64 {
+    table_meta_cache()
+        .lock()
+        .map(|c| c.generation(connection_id))
+        .unwrap_or(0)
 }
 
 fn get_cached_table_meta(
@@ -134,10 +155,11 @@ fn put_cached_table_meta(
     schema: Option<&str>,
     table: &str,
     meta: TableMetadata,
+    expected_gen: u64,
 ) {
     let key = TableMetaKey::new(connection_id, database, schema, table);
     if let Ok(mut cache) = table_meta_cache().lock() {
-        cache.put(key, meta);
+        cache.put(key, meta, expected_gen);
     }
 }
 
@@ -181,24 +203,40 @@ fn ensure_history_loaded(state: &mut HistoryState, root: &std::path::Path) -> Re
 /// Records an entry in memory immediately (so `list_history` sees it right away)
 /// and flushes compact JSON to disk on a blocking worker without delaying query responses.
 fn record_history_async(root: PathBuf, entry: SqlHistoryEntry) {
-    let snapshot = {
+    {
         let Ok(mut state) = history_state().lock() else {
             return;
         };
         if !state.loaded {
             let store = ConfigStore::new(&root);
-            state.entries = store.load_history().unwrap_or_default();
-            state.loaded = true;
+            match store.load_history() {
+                Ok(entries) => {
+                    state.entries = entries;
+                    state.loaded = true;
+                }
+                // Preserve an unreadable/corrupt history file on disk rather than overwriting it.
+                Err(_) => return,
+            }
         }
         state.entries.insert(0, entry);
         if state.entries.len() > MAX_HISTORY_ENTRIES {
             state.entries.truncate(MAX_HISTORY_ENTRIES);
         }
-        state.entries.clone()
-    };
+    }
 
     tokio::task::spawn_blocking(move || {
+        // Acquire write lock before state lock so disk persistence always serializes
+        // the latest in-memory history snapshot (never overwriting newer writes or clears).
         let _write_guard = history_write_lock().lock();
+        let snapshot = {
+            let Ok(state) = history_state().lock() else {
+                return;
+            };
+            if !state.loaded {
+                return;
+            }
+            state.entries.clone()
+        };
         let store = ConfigStore::new(&root);
         let _ = store.save_history(&snapshot);
     });
@@ -587,11 +625,11 @@ impl NavidogConfig {
     /// Clears all SQL execution history.
     pub fn clear_history() -> Result<(), String> {
         let root = app_data_root();
+        let _write_guard = history_write_lock().lock();
         if let Ok(mut state) = history_state().lock() {
             state.entries.clear();
             state.loaded = true;
         }
-        let _write_guard = history_write_lock().lock();
         let store = ConfigStore::new(root);
         store.clear_history().map_err(|e| e.to_string())
     }
@@ -817,6 +855,7 @@ impl NavidogDb {
                 .await
                 .unwrap_or_else(|_| cfg.dialect.display_name().to_owned());
 
+            invalidate_connection_meta_cache(&connection_id);
             {
                 let mut reg = session_registry()
                     .write()
@@ -912,6 +951,7 @@ impl NavidogDb {
     ) -> Result<String, String> {
         let session = get_session(&connection_id)?;
         run_bg(async move {
+            let meta_gen = meta_cache_generation(&connection_id);
             let meta = session
                 .describe_table(database.as_deref(), schema.as_deref(), &table)
                 .await
@@ -922,6 +962,7 @@ impl NavidogDb {
                 schema.as_deref(),
                 &table,
                 meta.clone(),
+                meta_gen,
             );
             to_json(&meta)
         })
@@ -965,6 +1006,7 @@ impl NavidogDb {
             ) {
                 Some(meta) => Some(meta),
                 None => {
+                    let meta_gen = meta_cache_generation(&connection_id);
                     let fetched = session
                         .describe_table(req.database.as_deref(), req.schema.as_deref(), &req.table)
                         .await
@@ -976,6 +1018,7 @@ impl NavidogDb {
                             req.schema.as_deref(),
                             &req.table,
                             meta.clone(),
+                            meta_gen,
                         );
                     }
                     fetched
@@ -1099,11 +1142,11 @@ impl NavidogDb {
         let sql_for_log = sql.clone();
         run_bg(async move {
             let res = session.execute_sql(database.as_deref(), &sql).await;
+            if navidog_sql::contains_ddl_statement(dialect, &sql_for_log) {
+                invalidate_connection_meta_cache(&conn_id_for_log);
+            }
             match res {
                 Ok(mut exec) => {
-                    if navidog_sql::contains_ddl_statement(dialect, &sql_for_log) {
-                        invalidate_connection_meta_cache(&conn_id_for_log);
-                    }
                     // Enrich single-table SELECT results with target table + primary key info for inline editing.
                     for r in &mut exec.results {
                         if r.columns.is_empty() {
@@ -1122,6 +1165,7 @@ impl NavidogDb {
                             ) {
                                 Some(m) => Some(m),
                                 None => {
+                                    let meta_gen = meta_cache_generation(&conn_id_for_log);
                                     let fetched = session
                                         .describe_table(
                                             db_for_log.as_deref(),
@@ -1137,6 +1181,7 @@ impl NavidogDb {
                                             schema.as_deref(),
                                             &table,
                                             m.clone(),
+                                            meta_gen,
                                         );
                                     }
                                     fetched
@@ -1275,7 +1320,13 @@ impl NavidogDb {
     /// Rolls back the active explicit transaction.
     pub async fn rollback_tx(connection_id: String) -> Result<(), String> {
         let session = get_session(&connection_id)?;
-        run_bg(async move { session.rollback_tx().await.map_err(|e| format!("{e:#}")) }).await
+        run_bg(async move {
+            let res = session.rollback_tx().await.map_err(|e| format!("{e:#}"));
+            // Rolling back a transaction may revert DDL whose schema was cached mid-transaction.
+            invalidate_connection_meta_cache(&connection_id);
+            res
+        })
+        .await
     }
 
     /// Runs a dialect-specific table maintenance action.
@@ -1710,11 +1761,12 @@ impl NavidogSchema {
                 return to_json(&plan);
             }
             let script = plan.statements.join("\n");
-            session
+            let res = session
                 .execute_sql(database.as_deref(), &script)
                 .await
-                .map_err(|e| format!("{e:#}"))?;
+                .map_err(|e| format!("{e:#}"));
             invalidate_connection_meta_cache(&connection_id);
+            res?;
             to_json(&plan)
         })
         .await

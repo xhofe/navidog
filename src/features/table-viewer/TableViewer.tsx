@@ -23,6 +23,7 @@ import { connectedStatus, connections } from "../../stores/connections";
 import { settings } from "../../stores/settings";
 import {
   activeTabId,
+  isWorkspaceTabVisible,
   openWorkspaceTab,
   statusInfo,
   updateWorkspaceTab,
@@ -115,6 +116,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   // Track latest dataset ID and closure state in plain variables so reload/unmount
   // always disposes prior or late-arriving native memory.
   let activeDatasetId: number | null = null;
+  let loadedDatabase: string | null = null;
   let lastPageMeta: PageResult | null = null;
   let loadSeq = 0;
   let closed = false;
@@ -137,6 +139,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     if (activeDatasetId !== null) {
       nativeApi.disposeDataset(activeDatasetId);
       activeDatasetId = null;
+      loadedDatabase = null;
     }
   };
 
@@ -145,6 +148,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     loadSeq++;
     const prevId = activeDatasetId;
     activeDatasetId = null;
+    loadedDatabase = null;
     lastPageMeta = null;
     needsLoad = true;
     pageData.set(null);
@@ -193,8 +197,9 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     loading.set(true);
     errorMsg.set(null);
     try {
+      const targetDb = props.tab.database ?? c.database ?? null;
       const res = await nativeApi.readPage(c.id, {
-        database: props.tab.database ?? c.database ?? null,
+        database: targetDb,
         schema: props.tab.schema ?? null,
         table: tableName(),
         page: Math.max(0, page() - 1),
@@ -210,6 +215,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
       }
       const prevId = activeDatasetId;
       activeDatasetId = res.datasetId;
+      loadedDatabase = targetDb;
       lastPageMeta = res;
       needsLoad = false;
       pageData.set(res);
@@ -222,7 +228,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
       touchLiveTableDataset({
         tabId: props.tab.id,
         canEvict: () =>
-          activeTabId() !== props.tab.id &&
+          !isWorkspaceTabVisible(props.tab.id) &&
           pendingChangeCount() === 0 &&
           !loading(),
         evict: evictBackgroundDataset,
@@ -237,11 +243,12 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     }
   };
 
-  // Trigger initial load and reload only while this tab is active; background tabs
-  // mark themselves stale on reconnect/param changes and load immediately upon activation.
+  // Trigger initial load and reload only while this tab is visible; hidden background tabs
+  // mark themselves stale on reconnect/param changes and load immediately upon becoming visible.
   effect(() => {
     const connected = isConnected();
-    const isActive = activeTabId() === props.tab.id;
+    const visible = isWorkspaceTabVisible(props.tab.id);
+    const resolvedDb = props.tab.database ?? conn()?.database ?? null;
     const p = page();
     const ps = pageSize();
     const s = sorts();
@@ -249,15 +256,22 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     const af = appliedFilters();
     const fc = filterCombinator();
     if (!connected) {
+      loadSeq++;
+      loading.set(false);
       needsLoad = true;
       return;
     }
-    const sig = `${p}:${ps}:${rw}:${fc}:${JSON.stringify(s)}:${JSON.stringify(af)}`;
+    const sig = `${resolvedDb ?? ""}:${p}:${ps}:${rw}:${fc}:${JSON.stringify(s)}:${JSON.stringify(af)}`;
+    const dbDivergedWithPending =
+      activeDatasetId !== null && pendingChangeCount() > 0 && loadedDatabase !== resolvedDb;
     if (sig !== lastQuerySig) {
       lastQuerySig = sig;
-      needsLoad = true;
+      if (!dbDivergedWithPending) {
+        needsLoad = true;
+      }
     }
-    if (!isActive) return;
+    if (!visible) return;
+    if (dbDivergedWithPending) return;
     if (needsLoad || activeDatasetId === null) {
       void loadPage();
     } else if (lastPageMeta) {
@@ -265,7 +279,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
       touchLiveTableDataset({
         tabId: props.tab.id,
         canEvict: () =>
-          activeTabId() !== props.tab.id &&
+          !isWorkspaceTabVisible(props.tab.id) &&
           pendingChangeCount() === 0 &&
           !loading(),
         evict: evictBackgroundDataset,
@@ -343,6 +357,13 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     const c = conn();
     const dsId = pageData()?.datasetId;
     if (!c || dsId == null || pendingChangeCount() === 0) return;
+    const currentDb = props.tab.database ?? c.database ?? null;
+    if (loadedDatabase !== currentDb) {
+      errorMsg.set(
+        `Connection default database changed (${loadedDatabase ?? "default"} -> ${currentDb ?? "default"}); discard or reconcile pending changes before applying.`,
+      );
+      return;
+    }
     applying.set(true);
     errorMsg.set(null);
     try {
@@ -350,7 +371,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         c.id,
         dsId,
         tableName(),
-        props.tab.database ?? c.database ?? null,
+        loadedDatabase,
         props.tab.schema ?? null,
       );
       if (closed) return;

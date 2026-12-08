@@ -1,5 +1,4 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 
@@ -103,10 +102,14 @@ impl PgClientPool {
         self.touch(&db);
 
         while self.entries.len() > self.max_clients {
-            let victim_idx = self
-                .lru
-                .iter()
-                .position(|k| k != &db && protected_db != Some(k.as_str()));
+            let victim_idx = self.lru.iter().position(|k| {
+                k != &db
+                    && protected_db != Some(k.as_str())
+                    && self
+                        .entries
+                        .get(k)
+                        .is_some_and(|e| Arc::strong_count(&e.client) == 1)
+            });
             let Some(idx) = victim_idx else {
                 break;
             };
@@ -240,8 +243,8 @@ impl Driver for PostgresDriver {
             default_database: default_database.clone(),
             clients: StdMutex::new(pool),
             connect_gate: Mutex::new(()),
-            tx_database: Mutex::new(default_database),
-            in_tx: AtomicBool::new(false),
+            last_database: Mutex::new(default_database),
+            active_tx_db: StdMutex::new(None),
             _tunnel: tunnel,
         }))
     }
@@ -256,8 +259,11 @@ pub struct PostgresSession {
     /// Serializes concurrent cache-miss connects so parallel requests for the same database
     /// reuse a single newly opened connection instead of racing.
     connect_gate: Mutex<()>,
-    tx_database: Mutex<String>,
-    in_tx: AtomicBool,
+    /// Most recently targeted database (used as default for `begin_tx`).
+    last_database: Mutex<String>,
+    /// Database currently holding an open explicit transaction; protected from LRU eviction
+    /// independently of `last_database` so queries on other databases cannot unprotect it.
+    active_tx_db: StdMutex<Option<String>>,
     _tunnel: Option<SshTunnel>,
 }
 
@@ -291,11 +297,11 @@ impl PostgresSession {
         }
 
         let entry = connect_pg_client(&self.spec, &db).await?;
-        let protected_db = if self.in_tx.load(Ordering::Acquire) {
-            Some(self.tx_database.lock().await.clone())
-        } else {
-            None
-        };
+        let protected_db = self
+            .active_tx_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let client = self
             .clients
             .lock()
@@ -380,11 +386,9 @@ fn split_pg_statements(sql: &str) -> Vec<String> {
         .collect()
 }
 
-/// Returns true when a PostgreSQL statement may return rows with typed columns worth preparing.
-/// Utility/DDL/transaction control statements cannot be prepared or never return data rows.
-fn should_prepare_pg_statement(sql: &str) -> bool {
+/// Strips leading whitespace and SQL comments (`--` / `/* */`) and returns the remaining slice.
+fn strip_leading_pg_comments(sql: &str) -> &str {
     let mut s = sql.trim_start();
-    // Skip leading line or block comments to reach the leading keyword.
     loop {
         if let Some(rest) = s.strip_prefix("--") {
             s = rest.split_once('\n').map(|(_, r)| r).unwrap_or("").trim_start();
@@ -394,6 +398,25 @@ fn should_prepare_pg_statement(sql: &str) -> bool {
             break;
         }
     }
+    s
+}
+
+/// Extracts the leading uppercase SQL keyword after skipping whitespace and comments.
+fn leading_pg_keyword(sql: &str) -> String {
+    strip_leading_pg_comments(sql)
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect::<String>()
+        .to_ascii_uppercase()
+}
+
+/// Returns true when a PostgreSQL statement may return rows with typed columns worth preparing.
+/// Utility/DDL/transaction control statements cannot be prepared or never return data rows.
+fn should_prepare_pg_statement(sql: &str) -> bool {
+    let s = strip_leading_pg_comments(sql);
+    if s.is_empty() {
+        return false;
+    }
     let first: String = s
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -401,7 +424,7 @@ fn should_prepare_pg_statement(sql: &str) -> bool {
         .to_ascii_uppercase();
     !matches!(
         first.as_str(),
-        "" | "CREATE"
+        "CREATE"
             | "ALTER"
             | "DROP"
             | "SET"
@@ -1033,13 +1056,26 @@ impl Session for PostgresSession {
         let total_start = Instant::now();
         let db_name = self.resolve_database(database).to_owned();
         let client = self.client_for(Some(&db_name)).await?;
-        *self.tx_database.lock().await = db_name;
+        *self.last_database.lock().await = db_name.clone();
 
         let statements = split_pg_statements(sql);
         let mut results = Vec::new();
 
         for stmt_sql in statements {
             let start = Instant::now();
+            let lead_kw = leading_pg_keyword(&stmt_sql);
+            let starts_tx = matches!(lead_kw.as_str(), "BEGIN" | "START");
+            let mut claimed_tx = false;
+            if starts_tx {
+                let mut guard = self
+                    .active_tx_db
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if guard.is_none() {
+                    *guard = Some(db_name.clone());
+                    claimed_tx = true;
+                }
+            }
             // Prepare only to enrich column type metadata when PostgreSQL supports it;
             // skip the round-trip for utility/DDL/tx statements that cannot be prepared or return no rows.
             let prepared_types: Option<Vec<String>> = if should_prepare_pg_statement(&stmt_sql) {
@@ -1058,7 +1094,33 @@ impl Session for PostgresSession {
                 None
             };
 
-            let msgs = client.simple_query(&stmt_sql).await?;
+            let msgs = match client.simple_query(&stmt_sql).await {
+                Ok(msgs) => msgs,
+                Err(err) => {
+                    if claimed_tx {
+                        let mut guard = self
+                            .active_tx_db
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if guard.as_deref() == Some(db_name.as_str()) {
+                            *guard = None;
+                        }
+                    }
+                    return Err(err.into());
+                }
+            };
+            if matches!(lead_kw.as_str(), "COMMIT" | "END")
+                || (lead_kw == "ROLLBACK"
+                    && !stmt_sql.to_ascii_uppercase().contains(" TO "))
+            {
+                let mut guard = self
+                    .active_tx_db
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if guard.as_deref() == Some(db_name.as_str()) {
+                    *guard = None;
+                }
+            }
             let mut cur_cols: Vec<ResultColumn> = Vec::new();
             let mut cur_rows: Vec<Vec<CellValue>> = Vec::new();
             let mut produced_any = false;
@@ -1164,26 +1226,80 @@ impl Session for PostgresSession {
     }
 
     async fn begin_tx(&self) -> Result<()> {
-        let db = self.tx_database.lock().await.clone();
-        let client = self.client_for(Some(&db)).await?;
-        client.batch_execute("BEGIN;").await?;
-        self.in_tx.store(true, Ordering::Release);
-        Ok(())
+        let db = self.last_database.lock().await.clone();
+        // Protect the transaction database before connecting or issuing BEGIN so no concurrent
+        // pool insertion can evict this client during transaction startup.
+        let prev_tx_db = {
+            let mut guard = self
+                .active_tx_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.replace(db.clone())
+        };
+        let res: Result<()> = async {
+            let client = self.client_for(Some(&db)).await?;
+            client.batch_execute("BEGIN;").await?;
+            Ok(())
+        }
+        .await;
+        if res.is_err() {
+            let mut guard = self
+                .active_tx_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if guard.as_deref() == Some(db.as_str()) {
+                *guard = prev_tx_db;
+            }
+        }
+        res
     }
 
     async fn commit_tx(&self) -> Result<()> {
-        let db = self.tx_database.lock().await.clone();
+        let db = {
+            let active = self
+                .active_tx_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            match active {
+                Some(d) => d,
+                None => self.last_database.lock().await.clone(),
+            }
+        };
         let client = self.client_for(Some(&db)).await?;
         client.batch_execute("COMMIT;").await?;
-        self.in_tx.store(false, Ordering::Release);
+        let mut guard = self
+            .active_tx_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.as_deref() == Some(db.as_str()) {
+            *guard = None;
+        }
         Ok(())
     }
 
     async fn rollback_tx(&self) -> Result<()> {
-        let db = self.tx_database.lock().await.clone();
+        let db = {
+            let active = self
+                .active_tx_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            match active {
+                Some(d) => d,
+                None => self.last_database.lock().await.clone(),
+            }
+        };
         let client = self.client_for(Some(&db)).await?;
-        client.batch_execute("ROLLBACK;").await?;
-        self.in_tx.store(false, Ordering::Release);
+        let res = client.batch_execute("ROLLBACK;").await;
+        let mut guard = self
+            .active_tx_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.as_deref() == Some(db.as_str()) {
+            *guard = None;
+        }
+        res?;
         Ok(())
     }
 
@@ -1517,8 +1633,10 @@ mod tests {
     #[test]
     fn skips_speculative_prepare_for_ddl_and_tx_statements() {
         assert!(should_prepare_pg_statement("SELECT * FROM users"));
+        assert!(should_prepare_pg_statement("(SELECT 1) UNION (SELECT 2)"));
         assert!(should_prepare_pg_statement("-- lead comment\nWITH cte AS (SELECT 1) SELECT * FROM cte"));
         assert!(should_prepare_pg_statement("/* block */ INSERT INTO t VALUES (1) RETURNING id"));
+        assert!(!should_prepare_pg_statement("   -- only a comment\n"));
         assert!(!should_prepare_pg_statement("CREATE TABLE t (id INT)"));
         assert!(!should_prepare_pg_statement("-- tx\nBEGIN"));
         assert!(!should_prepare_pg_statement("SET search_path TO public"));
