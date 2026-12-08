@@ -1,4 +1,5 @@
 import {
+  NavidogAi,
   NavidogConfig,
   NavidogDataset,
   NavidogDb,
@@ -7,6 +8,7 @@ import {
 } from "navidog-native";
 
 export type Dialect = "mysql" | "mariadb" | "postgres" | "sqlite";
+export type AiConnectionPolicy = "full" | "metadata-only" | "disabled";
 export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
 export type SshAuthMethod = "password" | "privateKey";
 export type ObjectKind = "table" | "view" | "function" | "procedure" | "trigger" | "event";
@@ -56,6 +58,8 @@ export interface ConnectionConfig {
   ssl: SslConfig;
   ssh: SshConfig;
   notes?: string | null;
+  aiPolicy?: AiConnectionPolicy;
+  aiRules?: string | null;
 }
 
 export interface ConnectionGroup {
@@ -382,6 +386,157 @@ export interface SavedQueryFile {
   modifiedAtMs?: number | null;
   path: string;
 }
+
+export type SqlRiskLevel = "read-only" | "dml-write" | "ddl" | "destructive";
+
+export interface SqlRiskClassification {
+  level: SqlRiskLevel;
+  statementCount: number;
+  reason: string;
+}
+
+export type AiProviderKind =
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "deepseek"
+  | "openrouter"
+  | "ollama"
+  | "openai-compatible";
+
+export type AiMode = "ask" | "agent";
+export type AiApprovalMode = "approve-all" | "read-auto" | "auto-approve" | "full-access";
+
+export interface AiProfile {
+  id: string;
+  name: string;
+  provider: AiProviderKind;
+  baseUrl?: string | null;
+  model: string;
+  hasApiKey: boolean;
+}
+
+export interface AiSettingsConfig {
+  activeProfileId?: string | null;
+  defaultMode: AiMode;
+  approvalMode: AiApprovalMode;
+  maxSchemaTables: number;
+  maxAgentSteps: number;
+}
+
+export interface AiToolCallRecord {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  output?: string | null;
+  error?: string | null;
+  riskLevel?: SqlRiskLevel | string | null;
+  approved?: boolean | null;
+}
+
+export interface AiUsage {
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  totalTokens?: number | null;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  reasoning?: string | null;
+  toolCalls: AiToolCallRecord[];
+  mentions: string[];
+  usage?: AiUsage | null;
+  createdAt: string;
+}
+
+export interface AiConversation {
+  id: string;
+  title: string;
+  connectionId: string;
+  database?: string | null;
+  schema?: string | null;
+  mode: AiMode;
+  createdAt: string;
+  updatedAt: string;
+  messages: AiChatMessage[];
+}
+
+export interface AiConversationSummary {
+  id: string;
+  title: string;
+  connectionId: string;
+  database?: string | null;
+  schema?: string | null;
+  mode: AiMode;
+  messageCount: number;
+  updatedAt: string;
+}
+
+export interface AiMentionInput {
+  kind: "table" | "view" | "query";
+  label: string;
+  schema?: string | null;
+  sql?: string | null;
+}
+
+export interface AiTurnRequest {
+  conversationId?: string | null;
+  profileId?: string | null;
+  modelOverride?: string | null;
+  mode: AiMode;
+  approvalMode: AiApprovalMode;
+  prompt: string;
+  mentions: AiMentionInput[];
+  connectionId?: string | null;
+  database?: string | null;
+  schema?: string | null;
+  activeSql?: string | null;
+  lastError?: string | null;
+  continueTurn?: boolean;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+}
+
+export type AiStreamEvent =
+  | { type: "conversationStarted"; conversationId: string; title: string }
+  | { type: "textDelta"; delta: string }
+  | { type: "reasoningDelta"; delta: string }
+  | {
+      type: "toolStart";
+      callId: string;
+      name: string;
+      arguments: Record<string, unknown>;
+      riskLevel?: SqlRiskLevel | null;
+    }
+  | {
+      type: "approvalRequired";
+      approvalId: string;
+      callId: string;
+      toolName: string;
+      sql: string;
+      riskLevel: SqlRiskLevel;
+      riskReason: string;
+      connectionId: string;
+      database?: string | null;
+    }
+  | {
+      type: "toolResult";
+      callId: string;
+      name: string;
+      output?: string | null;
+      error?: string | null;
+      approved?: boolean | null;
+    }
+  | { type: "stepLimitReached"; conversationId: string; stepsUsed: number }
+  | { type: "usage"; usage: AiUsage }
+  | { type: "done"; conversationId: string; cancelled: boolean }
+  | { type: "error"; code: string; message: string };
 
 export function parseCellFromInput(input: string, existing?: CellValue): CellValue {
   if (existing?.type === "int" || existing?.type === "uint") {
@@ -891,6 +1046,83 @@ export const nativeApi = {
     return JSON.parse(
       NavidogSql.complete(dialect, sql, offset, JSON.stringify({ tables })),
     ) as CompletionItem[];
+  },
+  classifySqlRisk(dialect: Dialect, sql: string): SqlRiskClassification {
+    return JSON.parse(NavidogSql.classifyRisk(dialect, sql)) as SqlRiskClassification;
+  },
+
+  // --- AI Assistant ---
+  listAiProfiles(): AiProfile[] {
+    return JSON.parse(NavidogAi.listProfiles()) as AiProfile[];
+  },
+  saveAiProfile(
+    profile: AiProfile,
+    apiKey?: string | null,
+    clearApiKey = false,
+  ): AiProfile[] {
+    return JSON.parse(
+      NavidogAi.saveProfile(JSON.stringify(profile), apiKey ?? null, clearApiKey),
+    ) as AiProfile[];
+  },
+  deleteAiProfile(id: string): AiProfile[] {
+    return JSON.parse(NavidogAi.deleteProfile(id)) as AiProfile[];
+  },
+  getAiSettings(): AiSettingsConfig {
+    return JSON.parse(NavidogAi.getSettings()) as AiSettingsConfig;
+  },
+  saveAiSettings(settings: AiSettingsConfig): void {
+    NavidogAi.saveSettings(JSON.stringify(settings));
+  },
+  async testAiProfile(
+    profile: AiProfile,
+    apiKeyOverride?: string | null,
+  ): Promise<AiTestResult> {
+    const raw = await NavidogAi.testProfile(
+      JSON.stringify(profile),
+      apiKeyOverride ?? null,
+    );
+    return JSON.parse(raw) as AiTestResult;
+  },
+  async fetchAiModels(
+    profile: AiProfile,
+    apiKeyOverride?: string | null,
+  ): Promise<string[]> {
+    const raw = await NavidogAi.fetchModels(
+      JSON.stringify(profile),
+      apiKeyOverride ?? null,
+    );
+    return JSON.parse(raw) as string[];
+  },
+  listAiConversations(connectionId: string): AiConversationSummary[] {
+    return JSON.parse(NavidogAi.listConversations(connectionId)) as AiConversationSummary[];
+  },
+  loadAiConversation(id: string): AiConversation | null {
+    return JSON.parse(NavidogAi.loadConversation(id)) as AiConversation | null;
+  },
+  deleteAiConversation(id: string): void {
+    NavidogAi.deleteConversation(id);
+  },
+  clearAiConversations(connectionId: string): void {
+    NavidogAi.clearConversations(connectionId);
+  },
+  async runAiTurn(
+    runId: string,
+    request: AiTurnRequest,
+    onEvent: (event: AiStreamEvent) => void,
+  ): Promise<void> {
+    await NavidogAi.runTurn(runId, JSON.stringify(request), (eventJson: string) => {
+      try {
+        onEvent(JSON.parse(eventJson) as AiStreamEvent);
+      } catch {
+        // Ignore malformed event payloads.
+      }
+    });
+  },
+  cancelAiTurn(runId: string): void {
+    NavidogAi.cancelTurn(runId);
+  },
+  resolveAiApproval(approvalId: string, approved: boolean): void {
+    NavidogAi.resolveApproval(approvalId, approved);
   },
 
   diffTable(before: TableMetadata | null, after: TableDraft): SchemaDiffPlan {

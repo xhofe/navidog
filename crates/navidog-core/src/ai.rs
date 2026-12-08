@@ -16,14 +16,20 @@ pub const MAX_CONVERSATION_BYTES: usize = 512 * 1024;
 
 /// Supported LLM provider presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum AiProviderKind {
+    #[serde(rename = "openai")]
     OpenAi,
+    #[serde(rename = "anthropic")]
     Anthropic,
+    #[serde(rename = "gemini")]
     Gemini,
+    #[serde(rename = "deepseek")]
     DeepSeek,
+    #[serde(rename = "openrouter")]
     OpenRouter,
+    #[serde(rename = "ollama")]
     Ollama,
+    #[serde(rename = "openai-compatible")]
     OpenAiCompatible,
 }
 
