@@ -1860,18 +1860,22 @@ impl NavidogAi {
         let vault = credential_vault();
         let store = AiStore::new(app_data_root());
 
-        // Write profile before deleting a cleared key (and roll back newly set keys if profile write fails)
-        // so a failed profile save never silently loses an existing API key.
+        // Delete cleared key before updating endpoint settings (and restore on profile-write failure)
+        // so a failed vault deletion can never leave an old API key attached to a newly saved base_url.
         if clear_api_key {
-            // Verify vault is unlocked before modifying profile on disk.
             let prev_key = vault.get_named_secret(&slot).map_err(format_vault_err)?;
-            let updated = store
-                .upsert_profile(profile)
-                .map_err(|e| format!("{e:#}"))?;
             if prev_key.is_some() {
                 vault.delete_named_secret(&slot).map_err(format_vault_err)?;
             }
-            return to_json(&enrich_ai_profiles(updated));
+            match store.upsert_profile(profile) {
+                Ok(updated) => return to_json(&enrich_ai_profiles(updated)),
+                Err(err) => {
+                    if let Some(old) = prev_key {
+                        let _ = vault.set_named_secret(&slot, &old);
+                    }
+                    return Err(format!("{err:#}"));
+                }
+            }
         }
 
         let new_key = api_key.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());

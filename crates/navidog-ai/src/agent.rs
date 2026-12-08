@@ -433,10 +433,6 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                 }
             };
 
-            if cancelled {
-                break;
-            }
-
             (ctx.emit)(AiStreamEvent::ToolResult {
                 call_id: tc.call_id.clone(),
                 name: tc.fn_name.clone(),
@@ -445,24 +441,28 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                 approved: approved_flag,
             });
 
+            assistant_record.steps.push(AiReasoningStep::ToolCall {
+                call: AiToolCallRecord {
+                    id: tc.call_id.clone(),
+                    name: tc.fn_name.clone(),
+                    arguments: tc.fn_arguments.clone(),
+                    output: output.clone(),
+                    error: error.clone(),
+                    risk_level: risk_level.map(|r| r.as_str().to_owned()),
+                    approved: approved_flag,
+                },
+            });
+
+            if cancelled {
+                break;
+            }
+
             let tool_payload = match (&output, &error) {
                 (Some(out), _) => out.clone(),
                 (None, Some(err)) => format!("ERROR: {err}"),
                 (None, None) => "OK".to_owned(),
             };
             chat_messages.push(ChatMessage::from(ToolResponse::from_tool_call(&tc, tool_payload)));
-
-            assistant_record.steps.push(AiReasoningStep::ToolCall {
-                call: AiToolCallRecord {
-                    id: tc.call_id,
-                    name: tc.fn_name,
-                    arguments: tc.fn_arguments,
-                    output,
-                    error,
-                    risk_level: risk_level.map(|r| r.as_str().to_owned()),
-                    approved: approved_flag,
-                },
-            });
         }
 
         if cancelled || hit_step_limit {
@@ -470,13 +470,23 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         }
     }
 
-    save_partial_assistant(
+    if let Err(err) = save_partial_assistant(
         ctx.store,
         &mut conv,
         &mut assistant_record,
         &accumulated_text,
         &total_usage,
-    )?;
+    ) {
+        (ctx.emit)(AiStreamEvent::Error {
+            code: "save_error".into(),
+            message: format!("Failed to save conversation: {err}"),
+        });
+        (ctx.emit)(AiStreamEvent::Done {
+            conversation_id: conv.id,
+            cancelled,
+        });
+        return Ok(());
+    }
 
     if hit_step_limit {
         (ctx.emit)(AiStreamEvent::StepLimitReached {

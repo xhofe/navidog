@@ -234,4 +234,25 @@ mod tests {
         let cut = truncate_utf8_bytes(&multi_byte, 100);
         assert!(cut.contains("output truncated"));
     }
+
+    #[test]
+    fn explain_query_blocks_multi_statement_and_allows_single_statement_under_metadata_only() {
+        let multi = evaluate_tool_gate(
+            AiConnectionPolicy::MetadataOnly,
+            AiApprovalMode::ReadAuto,
+            Dialect::Postgres,
+            "explain_query",
+            &serde_json::json!({ "sql": "SELECT 1; SELECT * FROM users" }),
+        );
+        assert!(matches!(multi, GateDecision::Block(_)));
+
+        let single = evaluate_tool_gate(
+            AiConnectionPolicy::MetadataOnly,
+            AiApprovalMode::ReadAuto,
+            Dialect::Postgres,
+            "explain_query",
+            &serde_json::json!({ "sql": "SELECT * FROM users WHERE id = 1" }),
+        );
+        assert!(matches!(single, GateDecision::AutoAllow));
+    }
 }

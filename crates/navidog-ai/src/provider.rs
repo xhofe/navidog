@@ -171,8 +171,21 @@ pub fn curated_models(provider: AiProviderKind) -> Vec<String> {
 
 /// Dynamically fetches available model names from the provider API, falling back to curated presets.
 pub async fn fetch_models(profile: &AiProfile, api_key: Option<String>) -> Result<Vec<String>> {
+    // Reject cross-origin redirects so provider API keys (including `x-goog-api-key`) stay on the configured origin.
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("too many redirects");
+        }
+        if let Some(prev) = attempt.previous().first() {
+            if prev.origin() != attempt.url().origin() {
+                return attempt.error("cross-origin redirect rejected");
+            }
+        }
+        attempt.follow()
+    });
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
+        .redirect(redirect_policy)
         .build()?;
     let key = api_key.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty());
 
