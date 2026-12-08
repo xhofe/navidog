@@ -1,12 +1,14 @@
 import { Clipboard, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, TextView, type TextViewCodeBlock } from "nsh/base";
+import { Button as BaseButton, TextView, type EditorToken, type TextViewCodeBlock } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Badge, Button, ErrorBanner, Icon, IconButton, Spinner } from "../../components";
 import { type AiChatMessage, type AiToolCallRecord } from "../../lib/native";
+import { tokenizeSqlSpans } from "../../lib/sqlHighlight";
 import {
   activeAiConversation,
   aiError,
   aiPendingApproval,
+  aiReasoningActive,
   aiStepLimit,
   aiStreamReasoning,
   aiStreamText,
@@ -36,6 +38,25 @@ function isSqlLanguage(lang?: string): boolean {
   );
 }
 
+function sqlTokenClass(token?: EditorToken): string {
+  switch (token) {
+    case "keyword":
+      return "font-semibold text-primary";
+    case "built":
+      return "text-chart-4";
+    case "string":
+      return "text-success";
+    case "number":
+      return "text-warning";
+    case "comment":
+      return "italic text-muted-foreground";
+    case "attr":
+      return "text-info";
+    default:
+      return "text-foreground";
+  }
+}
+
 function CodeBlockCard(props: { block: TextViewCodeBlock }) {
   const copied = signal(false);
   const sqlBlock = () => isSqlLanguage(props.block.language);
@@ -48,14 +69,14 @@ function CodeBlockCard(props: { block: TextViewCodeBlock }) {
 
   return (
     <View
-      class="my-1.5 overflow-hidden rounded-lg border border-border/80 bg-background"
+      class="my-1.5 w-full min-w-0 overflow-hidden rounded-lg border border-border/80 bg-background"
       style={{ borderCurve: "continuous" }}
     >
       <View class="flex-row items-center justify-between gap-2 border-b border-hairline bg-surface-subtle px-2.5 py-1">
         <Text class="font-mono text-[10.5px] uppercase text-muted-foreground">
           {props.block.language || "code"}
         </Text>
-        <View class="flex-row items-center gap-1">
+        <View class="shrink-0 flex-row items-center gap-1">
           <Button
             size="xs"
             variant="ghost"
@@ -81,11 +102,42 @@ function CodeBlockCard(props: { block: TextViewCodeBlock }) {
           </If>
         </View>
       </View>
-      <Scroll horizontal class="p-2.5">
-        <Text class="font-mono text-[11.5px] leading-relaxed text-foreground">
-          {props.block.code}
-        </Text>
-      </Scroll>
+
+      <If
+        when={sqlBlock()}
+        else={
+          <TextView
+            document={{
+              blocks: [
+                {
+                  type: "codeBlock",
+                  language: props.block.language,
+                  code: props.block.code,
+                },
+              ],
+            }}
+            selectable
+            codeBlockLanguageLabel={false}
+            classes={{
+              root: "m-0 p-0",
+              codeBlock: "m-0 rounded-none border-0 bg-transparent p-0",
+              codeBlockCode: "font-mono text-[11.5px] leading-relaxed p-2.5",
+            }}
+          />
+        }
+      >
+        <Scroll horizontal class="min-w-0 p-2.5">
+          <Text class="select-text font-mono text-[11.5px] leading-relaxed text-foreground">
+            {tokenizeSqlSpans(props.block.code).map((span) =>
+              span.token ? (
+                <Text class={sqlTokenClass(span.token)}>{span.text}</Text>
+              ) : (
+                span.text
+              ),
+            )}
+          </Text>
+        </Scroll>
+      </If>
     </View>
   );
 }
@@ -94,7 +146,7 @@ function ReasoningBlock(props: { text: string; streaming?: boolean }) {
   const open = signal(false);
   return (
     <View
-      class="rounded-md border border-hairline bg-surface-subtle/70"
+      class="w-full min-w-0 overflow-hidden rounded-md border border-hairline bg-surface-subtle/70"
       style={{ borderCurve: "continuous" }}
     >
       <BaseButton
@@ -114,10 +166,12 @@ function ReasoningBlock(props: { text: string; streaming?: boolean }) {
         </If>
       </BaseButton>
       <If when={open()}>
-        <View class="border-t border-hairline px-2.5 py-1.5">
-          <Text class="text-[11px] leading-relaxed text-muted-foreground">
-            {props.text}
-          </Text>
+        <View class="min-w-0 overflow-hidden border-t border-hairline px-2.5 py-1.5">
+          <Scroll class="max-h-48">
+            <Text class="select-text text-[11px] leading-relaxed text-muted-foreground">
+              {props.text}
+            </Text>
+          </Scroll>
         </View>
       </If>
     </View>
@@ -136,14 +190,14 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
 
   return (
     <View
-      class="rounded-md border border-hairline bg-card/70"
+      class="w-full min-w-0 overflow-hidden rounded-md border border-hairline bg-card/70"
       style={{ borderCurve: "continuous" }}
     >
       <BaseButton
         onPress={() => expanded.update((v) => !v)}
-        class="flex-row items-center justify-between gap-2 px-2 py-1"
+        class="min-w-0 flex-row items-center justify-between gap-2 px-2 py-1"
       >
-        <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <View class="min-w-0 flex-1 flex-row items-center gap-1.5 overflow-hidden">
           <If
             when={isRunning()}
             else={
@@ -156,11 +210,13 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
           >
             <Spinner size={11} tone="primary" />
           </If>
-          <Text class="font-mono text-[11px] font-medium text-foreground">
+          <Text class="shrink-0 font-mono text-[11px] font-medium text-foreground">
             {props.call.name}
           </Text>
           <If when={Boolean(sqlArg())}>
-            <Text class="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
+            <Text
+              class="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground"
+            >
               {sqlArg()!.replace(/\s+/g, " ").slice(0, 60)}
             </Text>
           </If>
@@ -173,25 +229,27 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
       </BaseButton>
 
       <If when={expanded()}>
-        <View class="gap-1.5 border-t border-hairline p-2">
+        <View class="min-w-0 gap-1.5 overflow-hidden border-t border-hairline p-2">
           <If when={Object.keys(props.call.arguments ?? {}).length > 0}>
-            <Text class="font-mono text-[10.5px] text-muted-foreground">
-              {JSON.stringify(props.call.arguments, null, 2)}
-            </Text>
+            <Scroll class="max-h-28 min-w-0 overflow-hidden rounded bg-surface-subtle/80 p-1.5">
+              <Text class="select-text font-mono text-[10.5px] text-muted-foreground">
+                {JSON.stringify(props.call.arguments, null, 2)}
+              </Text>
+            </Scroll>
           </If>
           <If when={Boolean(props.call.error)}>
-            <Text class="font-mono text-[11px] text-destructive">
-              {props.call.error}
-            </Text>
+            <Scroll class="max-h-28 min-w-0 overflow-hidden rounded bg-destructive/8 p-1.5">
+              <Text class="select-text font-mono text-[11px] text-destructive">
+                {props.call.error}
+              </Text>
+            </Scroll>
           </If>
           <If when={Boolean(props.call.output)}>
-            <View class="max-h-40 rounded bg-background/80 p-1.5">
-              <Scroll>
-                <Text class="font-mono text-[10.5px] text-foreground">
-                  {props.call.output!.slice(0, 2400)}
-                </Text>
-              </Scroll>
-            </View>
+            <Scroll class="max-h-40 min-w-0 overflow-hidden rounded bg-background/80 p-1.5">
+              <Text class="select-text font-mono text-[10.5px] text-foreground">
+                {props.call.output!.slice(0, 2400)}
+              </Text>
+            </Scroll>
           </If>
         </View>
       </If>
@@ -203,10 +261,10 @@ function MessageBubble(props: { message: AiChatMessage }) {
   const isUser = () => props.message.role === "user";
 
   return (
-    <View class={`gap-1.5 ${isUser() ? "items-end" : "items-start"}`}>
+    <View class={`min-w-0 gap-1.5 ${isUser() ? "items-end" : "items-start"}`}>
       <If when={isUser()}>
         <View
-          class="max-w-[92%] gap-1 rounded-xl bg-primary/14 px-3 py-2"
+          class="max-w-[92%] min-w-0 gap-1 overflow-hidden rounded-xl bg-primary/14 px-3 py-2"
           style={{ borderCurve: "continuous" }}
         >
           <If when={props.message.mentions.length > 0}>
@@ -216,19 +274,19 @@ function MessageBubble(props: { message: AiChatMessage }) {
               ))}
             </View>
           </If>
-          <Text class="text-xs leading-relaxed text-foreground">
+          <Text class="select-text text-xs leading-relaxed text-foreground">
             {props.message.content}
           </Text>
         </View>
       </If>
 
       <If when={!isUser()}>
-        <View class="w-full gap-1.5">
+        <View class="w-full min-w-0 gap-1.5 overflow-hidden">
           <If when={Boolean(props.message.reasoning)}>
             <ReasoningBlock text={props.message.reasoning!} />
           </If>
           <If when={props.message.toolCalls.length > 0}>
-            <View class="gap-1">
+            <View class="min-w-0 gap-1">
               {props.message.toolCalls.map((tc) => (
                 <ToolCallRow call={tc} />
               ))}
@@ -239,7 +297,7 @@ function MessageBubble(props: { message: AiChatMessage }) {
               markdown={props.message.content}
               selectable
               classes={{
-                root: "text-xs leading-relaxed text-foreground",
+                root: "min-w-0 text-xs leading-relaxed text-foreground",
                 paragraph: "text-xs leading-relaxed text-foreground my-1",
                 code: "font-mono text-[11px] bg-muted/80 px-1 py-0.5 rounded",
               }}
@@ -268,8 +326,8 @@ export function AiMessageList(props: AiMessageListProps) {
   ];
 
   return (
-    <Scroll class="flex-1 px-3 py-2.5">
-      <View class="gap-3">
+    <Scroll class="min-w-0 flex-1 px-3 py-2.5">
+      <View class="min-w-0 gap-3">
         <If when={messages().length === 0 && !aiStreaming()}>
           <View class="items-center gap-3 py-6">
             <View
@@ -323,12 +381,12 @@ export function AiMessageList(props: AiMessageListProps) {
 
         {/* Live streaming turn */}
         <If when={aiStreaming()}>
-          <View class="w-full gap-1.5">
+          <View class="w-full min-w-0 gap-1.5 overflow-hidden">
             <If when={aiStreamReasoning().length > 0}>
-              <ReasoningBlock text={aiStreamReasoning()} streaming />
+              <ReasoningBlock text={aiStreamReasoning()} streaming={aiReasoningActive()} />
             </If>
             <If when={aiStreamTools().length > 0}>
-              <View class="gap-1">
+              <View class="min-w-0 gap-1">
                 {aiStreamTools().map((tc) => (
                   <ToolCallRow call={tc} />
                 ))}
@@ -361,7 +419,7 @@ export function AiMessageList(props: AiMessageListProps) {
                 options={{ streaming: true }}
                 selectable
                 classes={{
-                  root: "text-xs leading-relaxed text-foreground",
+                  root: "min-w-0 text-xs leading-relaxed text-foreground",
                   paragraph: "text-xs leading-relaxed text-foreground my-1",
                   code: "font-mono text-[11px] bg-muted/80 px-1 py-0.5 rounded",
                 }}

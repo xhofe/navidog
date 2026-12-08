@@ -3,23 +3,18 @@ import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Badge, Button, Icon, IconButton, Popover } from "../../components";
 import {
-  AI_GLOBAL_CONNECTION_ID,
   activeAiConversation,
   aiConversations,
   clearAiConversationsForCurrentScope,
   deleteAiConversationItem,
+  getEffectiveAiScope,
   hydrateAiState,
   refreshAiConversations,
   selectAiConversation,
   sendAiPrompt,
   startNewAiChat,
 } from "../../stores/ai";
-import {
-  activeConnectionId,
-  activeDatabase,
-  activeSchema,
-  getConnectionById,
-} from "../../stores/connections";
+import { getConnectionById } from "../../stores/connections";
 import {
   openEditConnectionDialog,
   openSettings,
@@ -34,41 +29,50 @@ export function AiAssistantPanel() {
   const historyOpen = signal(false);
   let lastScopedConnId = "";
 
-  // Reload per-connection conversation list whenever the active connection changes (guarded against loops).
+  // Reload per-connection conversation list whenever the effective scope connection changes.
   effect(() => {
-    const scope = activeConnectionId() || AI_GLOBAL_CONNECTION_ID;
+    const scope = getEffectiveAiScope().connectionId;
     if (scope === lastScopedConnId) return;
     lastScopedConnId = scope;
     refreshAiConversations(scope);
   });
 
+  const scope = () => getEffectiveAiScope();
   const conn = () => {
-    const cid = activeConnectionId();
+    const cid = scope().realConnectionId;
     return cid ? getConnectionById(cid) : undefined;
   };
   const aiPolicy = () => conn()?.aiPolicy ?? "full";
   const isDisabledForConn = () => Boolean(conn() && aiPolicy() === "disabled");
 
   return (
-    <View testID="ai-assistant-panel" class="flex-1 bg-transparent">
+    <View testID="ai-assistant-panel" class="min-w-0 flex-1 bg-transparent">
       {/* Compact AI header bar */}
-      <View class="flex-row items-center justify-between gap-1 border-b border-hairline px-2.5 py-1.5">
-        <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+      <View class="min-w-0 flex-row items-center justify-between gap-1.5 overflow-hidden border-b border-hairline px-2.5 py-1.5">
+        <View class="min-w-0 flex-1 overflow-hidden">
           <Popover
             open={historyOpen()}
-            onOpenChange={(o) => historyOpen.set(o)}
+            onOpenChange={(o) => {
+              historyOpen.set(o);
+              if (o) refreshAiConversations(getEffectiveAiScope().connectionId);
+            }}
             align="start"
             class="w-64 p-2"
             trigger={
-              <Button
+              <BaseButton
                 testID="ai-history-btn"
-                size="xs"
-                variant="ghost"
-                icon="clock"
-                label={activeAiConversation()?.title ?? t("ai.new_chat")}
-                onPress={() => historyOpen.update((v) => !v)}
-                class="max-w-[160px]"
-              />
+                accessibilityLabel={t("ai.history_title")}
+                class="max-w-full min-w-0 flex-row items-center gap-1.5 overflow-hidden rounded-[6px] px-1.5 py-1 hover:bg-accent active:bg-accent"
+                style={{ borderCurve: "continuous" }}
+              >
+                <Icon name="clock" size={12} tone="muted-foreground" />
+                <Text
+                  class="min-w-0 flex-1 truncate text-left text-[11.5px] font-medium text-foreground"
+                >
+                  {activeAiConversation()?.title ?? t("ai.new_chat")}
+                </Text>
+                <Icon name="chevron-down" size={10} tone="muted-foreground" />
+              </BaseButton>
             }
           >
             <View class="gap-1.5">
@@ -111,12 +115,12 @@ export function AiAssistantPanel() {
                               selectAiConversation(item.id);
                               historyOpen.set(false);
                             }}
-                            class="min-w-0 flex-1"
+                            class="min-w-0 flex-1 overflow-hidden"
                           >
                             <Text class="truncate text-xs text-foreground">
                               {item.title}
                             </Text>
-                            <Text class="text-[10px] text-muted-foreground">
+                            <Text class="truncate text-[10px] text-muted-foreground">
                               {item.database ?? t("ai.scope_general")} · {item.messageCount}
                             </Text>
                           </BaseButton>
@@ -136,7 +140,7 @@ export function AiAssistantPanel() {
           </Popover>
         </View>
 
-        <View class="flex-row items-center gap-0.5">
+        <View class="shrink-0 flex-row items-center gap-0.5">
           <IconButton
             testID="ai-new-chat-btn"
             icon="plus"
@@ -157,17 +161,17 @@ export function AiAssistantPanel() {
       </View>
 
       {/* Active scope / connection policy strip */}
-      <View class="flex-row items-center justify-between gap-2 border-b border-hairline bg-surface-subtle/60 px-2.5 py-1">
-        <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+      <View class="min-w-0 flex-row items-center justify-between gap-2 overflow-hidden border-b border-hairline bg-surface-subtle/60 px-2.5 py-1">
+        <View class="min-w-0 flex-1 flex-row items-center gap-1.5 overflow-hidden">
           <Icon
             name={conn() ? "database" : "globe"}
             size={11}
             tone={conn() ? "primary" : "muted-foreground"}
           />
-          <Text class="truncate text-[11px] text-muted-foreground">
+          <Text class="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
             {conn()
-              ? `${conn()!.name}${activeDatabase() ? ` / ${activeDatabase()}` : ""}${
-                  activeSchema() && activeSchema() !== activeDatabase() ? `.${activeSchema()}` : ""
+              ? `${conn()!.name}${scope().database ? ` / ${scope().database}` : ""}${
+                  scope().schema && scope().schema !== scope().database ? `.${scope().schema}` : ""
                 }`
               : t("ai.scope_general_hint")}
           </Text>
