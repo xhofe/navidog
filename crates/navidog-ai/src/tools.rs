@@ -51,6 +51,11 @@ pub fn evaluate_tool_gate(
                 return GateDecision::Block("explain_query requires a non-empty `sql` string".into());
             }
             let risk = classify_sql_risk(dialect, sql);
+            if risk.statement_count != 1 {
+                return GateDecision::Block(
+                    "explain_query only accepts a single SQL statement.".into(),
+                );
+            }
             if risk.level != SqlRiskLevel::ReadOnly {
                 if policy == AiConnectionPolicy::MetadataOnly {
                     return GateDecision::Block(
@@ -267,6 +272,10 @@ pub async fn execute_tool(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!("missing required argument `sql`"))?;
+            let risk = classify_sql_risk(dialect, sql);
+            if risk.statement_count != 1 {
+                return Err(anyhow!("explain_query only accepts a single SQL statement"));
+            }
             let rs = tokio::time::timeout(
                 Duration::from_secs(TOOL_QUERY_TIMEOUT_SECS),
                 session.explain_sql(db, sql),
