@@ -670,6 +670,46 @@ export function openSettings(tab: SettingsTabId = "general"): void {
   settingsOpen.set(true);
 }
 
+/**
+ * Restores left (Connections) and right (Inspector + AI) docks to their default positions
+ * while preserving all open center document tabs and the active tab selection.
+ */
+export function resetDockLayout(): void {
+  animatePanelLayout();
+  const openTabIds = Object.keys(tabsById());
+  const centerPanels = [OBJECTS_HOME_TAB_ID, ...openTabIds];
+  const curActive = activeTabId();
+  const activeIdx = curActive ? Math.max(0, centerPanels.indexOf(curActive)) : 0;
+
+  dockLayout.set({
+    left: {
+      layout: { type: "tabs", id: 10, panels: [NAVIGATOR_PANEL_ID], activeIndex: 0 },
+      size: 244,
+      open: true,
+      collapsible: true,
+    },
+    center: {
+      type: "split",
+      id: 1,
+      axis: "horizontal",
+      children: [{ type: "tabs", id: 2, panels: centerPanels, activeIndex: activeIdx }],
+    },
+    right: {
+      layout: {
+        type: "tabs",
+        id: 20,
+        panels: [INSPECTOR_PANEL_ID, AI_PANEL_ID],
+        activeIndex: 0,
+      },
+      size: 320,
+      open: true,
+      collapsible: true,
+    },
+    bottom: null,
+  });
+  scheduleWorkspacePersist();
+}
+
 /** Non-reactive bridge registry for active QueryWorkbench tabs (avoids reactive effect cycles). */
 export interface ActiveQueryBridge {
   tabId: string;

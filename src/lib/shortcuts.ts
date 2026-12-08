@@ -11,6 +11,7 @@ import {
   openSettings,
   openWorkspaceTab,
   quickOpenOpen,
+  resetDockLayout,
   tabsById,
   toggleAiPanel,
   toggleInspector,
@@ -198,6 +199,10 @@ export function bindDesktopMenu(): void {
             label: t("command.cmd_toggle_ai"),
             shortcut: SHORTCUTS.toggleAi,
             onSelect: () => toggleAiPanel(),
+          },
+          {
+            label: t("menu.reset_dock_layout"),
+            onSelect: () => resetDockLayout(),
           },
           { type: "separator" },
           {

@@ -285,8 +285,8 @@ export function AiComposer(props: AiComposerProps) {
       </View>
 
       {/* Controls row 2: Model selector + Send / Stop */}
-      <View class="flex-row items-center justify-between gap-1.5">
-        <View class="min-w-0 flex-1">
+      <View class="min-w-0 flex-row items-center justify-between gap-1.5 overflow-hidden">
+        <View class="min-w-0 flex-1 overflow-hidden">
           <If
             when={aiProfiles().length > 0}
             else={
@@ -308,33 +308,36 @@ export function AiComposer(props: AiComposerProps) {
                 if (v) setActiveAiModelSelection(v);
               }}
               options={modelOptions()}
+              class="w-full min-w-0"
             />
           </If>
         </View>
 
-        <If
-          when={aiStreaming()}
-          else={
+        <View class="shrink-0">
+          <If
+            when={aiStreaming()}
+            else={
+              <Button
+                testID="ai-send-btn"
+                size="xs"
+                variant="primary"
+                icon="arrow-up"
+                label={t("ai.send")}
+                disabled={!canSend()}
+                onPress={() => void sendAiPrompt()}
+              />
+            }
+          >
             <Button
-              testID="ai-send-btn"
+              testID="ai-stop-btn"
               size="xs"
-              variant="primary"
-              icon="arrow-up"
-              label={t("ai.send")}
-              disabled={!canSend()}
-              onPress={() => void sendAiPrompt()}
+              variant="danger"
+              icon="square"
+              label={t("ai.stop")}
+              onPress={stopAiTurn}
             />
-          }
-        >
-          <Button
-            testID="ai-stop-btn"
-            size="xs"
-            variant="danger"
-            icon="square"
-            label={t("ai.stop")}
-            onPress={stopAiTurn}
-          />
-        </If>
+          </If>
+        </View>
       </View>
     </View>
   );

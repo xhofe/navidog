@@ -10,6 +10,7 @@ import {
   openNewConnectionDialog,
   openSettings,
   quickOpenOpen,
+  resetDockLayout,
   toggleAiPanel,
   toggleInspector,
   toggleSidebar,
@@ -66,6 +67,12 @@ export function CommandPalettes() {
       group: t("command.group_navigation"),
       shortcut: SHORTCUTS.toggleAi,
       keywords: ["ai", "assistant", "chat", "sql", "agent", "llm"],
+    },
+    {
+      id: "reset-dock-layout",
+      label: t("command.cmd_reset_dock_layout"),
+      group: t("command.group_navigation"),
+      keywords: ["dock", "layout", "reset", "panels", "sidebar", "restore"],
     },
     {
       id: "open-ai-settings",
@@ -134,6 +141,9 @@ export function CommandPalettes() {
         break;
       case "toggle-ai":
         toggleAiPanel();
+        break;
+      case "reset-dock-layout":
+        resetDockLayout();
         break;
       case "open-ai-settings":
         openSettings("ai");
