@@ -506,8 +506,9 @@ ai:
   retry: 重试
   continue: 继续执行
   generating: 正在思考…
-  thinking_streaming: 正在推理…
+  thinking_streaming: 正在思考…
   thinking_label: 思考过程
+  thinking_with_tools: "思考过程 · %{count} 次工具调用"
   step_limit_reached: "Agent 已达到 %{steps} 步工具调用上限，已暂停。"
   no_profile_error: 尚未配置 AI 模型提供商，请前往「设置 → AI 助手」添加。
   scope_general: 通用模式

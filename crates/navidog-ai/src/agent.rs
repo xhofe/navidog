@@ -8,7 +8,7 @@ use futures::StreamExt;
 use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ToolCall, ToolResponse};
 use navidog_core::{
     AI_GLOBAL_CONNECTION_ID, AiChatMessage, AiChatRole, AiConnectionPolicy, AiConversation, AiMode,
-    AiProfile, AiStore, AiToolCallRecord, AiUsage, ConnectionConfig, Dialect,
+    AiProfile, AiReasoningStep, AiStore, AiToolCallRecord, AiUsage, ConnectionConfig, Dialect,
 };
 use navidog_db::Session;
 use navidog_sql::classify_sql_risk;
@@ -167,7 +167,6 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
 
     let mut assistant_record = AiChatMessage::assistant("");
     let mut accumulated_text = String::new();
-    let mut accumulated_reasoning = String::new();
     let mut total_usage = AiUsage::default();
     let mut steps_used = 0usize;
     let max_steps = ctx.max_agent_steps.max(1);
@@ -214,7 +213,6 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                     &mut conv,
                     &mut assistant_record,
                     &accumulated_text,
-                    &accumulated_reasoning,
                     &total_usage,
                 );
                 return Ok(());
@@ -244,7 +242,7 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                 }
                 Ok(ChatStreamEvent::ReasoningChunk(chunk)) => {
                     if !chunk.content.is_empty() {
-                        accumulated_reasoning.push_str(&chunk.content);
+                        append_reasoning_step(&mut assistant_record.steps, &chunk.content);
                         (ctx.emit)(AiStreamEvent::ReasoningDelta {
                             delta: chunk.content,
                         });
@@ -270,7 +268,6 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                         &mut conv,
                         &mut assistant_record,
                         &accumulated_text,
-                        &accumulated_reasoning,
                         &total_usage,
                     );
                     return Ok(());
@@ -455,14 +452,16 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
             };
             chat_messages.push(ChatMessage::from(ToolResponse::from_tool_call(&tc, tool_payload)));
 
-            assistant_record.tool_calls.push(AiToolCallRecord {
-                id: tc.call_id,
-                name: tc.fn_name,
-                arguments: tc.fn_arguments,
-                output,
-                error,
-                risk_level: risk_level.map(|r| r.as_str().to_owned()),
-                approved: approved_flag,
+            assistant_record.steps.push(AiReasoningStep::ToolCall {
+                call: AiToolCallRecord {
+                    id: tc.call_id,
+                    name: tc.fn_name,
+                    arguments: tc.fn_arguments,
+                    output,
+                    error,
+                    risk_level: risk_level.map(|r| r.as_str().to_owned()),
+                    approved: approved_flag,
+                },
             });
         }
 
@@ -476,7 +475,6 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         &mut conv,
         &mut assistant_record,
         &accumulated_text,
-        &accumulated_reasoning,
         &total_usage,
     )?;
 
@@ -494,23 +492,27 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
     Ok(())
 }
 
+fn append_reasoning_step(steps: &mut Vec<AiReasoningStep>, delta: &str) {
+    if let Some(AiReasoningStep::Reasoning { text }) = steps.last_mut() {
+        text.push_str(delta);
+    } else {
+        steps.push(AiReasoningStep::Reasoning {
+            text: delta.to_owned(),
+        });
+    }
+}
+
 fn save_partial_assistant(
     store: &AiStore,
     conv: &mut AiConversation,
     record: &mut AiChatMessage,
     text: &str,
-    reasoning: &str,
     usage: &AiUsage,
 ) -> Result<()> {
-    if text.is_empty() && reasoning.is_empty() && record.tool_calls.is_empty() {
+    if text.is_empty() && record.steps.is_empty() {
         return Ok(());
     }
     record.content = text.to_owned();
-    record.reasoning = if reasoning.is_empty() {
-        None
-    } else {
-        Some(reasoning.to_owned())
-    };
     if usage.total_tokens.is_some() || usage.prompt_tokens.is_some() {
         record.usage = Some(usage.clone());
     }
@@ -530,9 +532,17 @@ fn build_history_messages(messages: &[AiChatMessage]) -> Vec<ChatMessage> {
             AiChatRole::User => out.push(ChatMessage::user(msg.content.clone())),
             AiChatRole::Assistant => {
                 let mut combined = String::new();
-                if !msg.tool_calls.is_empty() {
+                let tool_calls: Vec<&AiToolCallRecord> = msg
+                    .steps
+                    .iter()
+                    .filter_map(|s| match s {
+                        AiReasoningStep::ToolCall { call } => Some(call),
+                        AiReasoningStep::Reasoning { .. } => None,
+                    })
+                    .collect();
+                if !tool_calls.is_empty() {
                     combined.push_str("[Completed tool calls from previous step — do not repeat unnecessarily]\n");
-                    for tc in &msg.tool_calls {
+                    for tc in tool_calls {
                         let args_str = serde_json::to_string(&tc.arguments).unwrap_or_default();
                         let res_str = match (&tc.output, &tc.error) {
                             (Some(o), _) => o.chars().take(1200).collect::<String>(),

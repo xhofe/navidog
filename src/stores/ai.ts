@@ -9,10 +9,10 @@ import {
   type AiMentionInput,
   type AiMode,
   type AiProfile,
+  type AiReasoningStep,
   type AiSettingsConfig,
   type AiStreamEvent,
   type AiTestResult,
-  type AiToolCallRecord,
   type AiTurnRequest,
   type SqlRiskLevel,
 } from "../lib/native";
@@ -75,9 +75,8 @@ export const aiConversationScopeConnId = signal<string>(AI_GLOBAL_CONNECTION_ID)
 
 export const aiStreaming = signal(false);
 export const aiStreamText = signal("");
-export const aiStreamReasoning = signal("");
-export const aiReasoningActive = signal(false);
-export const aiStreamTools = signal<AiToolCallRecord[]>([]);
+export const aiStreamSteps = signal<AiReasoningStep[]>([]);
+export const aiThinkingActive = signal(false);
 export const aiPendingApproval = signal<PendingAiApproval | null>(null);
 export const aiStepLimit = signal<{ conversationId: string; stepsUsed: number } | null>(null);
 export const aiError = signal<string | null>(null);
@@ -93,6 +92,16 @@ let pendingTextBuf = "";
 let pendingReasoningBuf = "";
 let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
+function appendStreamReasoningChunk(chunk: string): void {
+  aiStreamSteps.update((list) => {
+    const last = list[list.length - 1];
+    if (last && last.type === "reasoning") {
+      return [...list.slice(0, -1), { type: "reasoning", text: last.text + chunk }];
+    }
+    return [...list, { type: "reasoning", text: chunk }];
+  });
+}
+
 function flushStreamBuffers(): void {
   if (streamFlushTimer) {
     clearTimeout(streamFlushTimer);
@@ -106,7 +115,7 @@ function flushStreamBuffers(): void {
   if (pendingReasoningBuf) {
     const chunk = pendingReasoningBuf;
     pendingReasoningBuf = "";
-    aiStreamReasoning.update((cur) => cur + chunk);
+    appendStreamReasoningChunk(chunk);
   }
 }
 
@@ -333,9 +342,8 @@ export function selectAiConversation(id: string): void {
       aiMode.set(loaded.mode);
     }
     aiStreamText.set("");
-    aiStreamReasoning.set("");
-    aiReasoningActive.set(false);
-    aiStreamTools.set([]);
+    aiStreamSteps.set([]);
+    aiThinkingActive.set(false);
     aiError.set(null);
     aiStepLimit.set(null);
   } catch (err) {
@@ -347,9 +355,8 @@ export function startNewAiChat(): void {
   if (aiStreaming()) stopAiTurn();
   activeAiConversation.set(null);
   aiStreamText.set("");
-  aiStreamReasoning.set("");
-  aiReasoningActive.set(false);
-  aiStreamTools.set([]);
+  aiStreamSteps.set([]);
+  aiThinkingActive.set(false);
   aiPendingApproval.set(null);
   aiStepLimit.set(null);
   aiError.set(null);
@@ -374,9 +381,8 @@ export function clearAiConversationsForCurrentScope(): void {
     nativeApi.clearAiConversations(scope);
     activeAiConversation.set(null);
     aiStreamText.set("");
-    aiStreamReasoning.set("");
-    aiReasoningActive.set(false);
-    aiStreamTools.set([]);
+    aiStreamSteps.set([]);
+    aiThinkingActive.set(false);
     refreshAiConversations(scope);
   } catch (err) {
     aiError.set(err instanceof Error ? err.message : String(err));
@@ -456,9 +462,8 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   pendingTextBuf = "";
   pendingReasoningBuf = "";
   aiStreamText.set("");
-  aiStreamReasoning.set("");
-  aiReasoningActive.set(false);
-  aiStreamTools.set([]);
+  aiStreamSteps.set([]);
+  aiThinkingActive.set(false);
 
   // Optimistically show user message in active conversation immediately.
   if (!effectiveReq.continueTurn) {
@@ -466,7 +471,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       id: `local-${Date.now()}`,
       role: "user",
       content: effectiveReq.prompt,
-      toolCalls: [],
+      steps: [],
       mentions: effectiveReq.mentions.map((m) => m.label),
       createdAt: new Date().toISOString(),
     };
@@ -506,30 +511,32 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
         );
         break;
       case "textDelta":
-        if (aiReasoningActive()) aiReasoningActive.set(false);
+        if (aiThinkingActive()) aiThinkingActive.set(false);
         pendingTextBuf += ev.delta;
         scheduleStreamFlush();
         break;
       case "reasoningDelta":
-        if (!aiReasoningActive()) aiReasoningActive.set(true);
+        if (!aiThinkingActive()) aiThinkingActive.set(true);
         pendingReasoningBuf += ev.delta;
         scheduleStreamFlush();
         break;
       case "toolStart":
-        if (aiReasoningActive()) aiReasoningActive.set(false);
+        if (!aiThinkingActive()) aiThinkingActive.set(true);
         flushStreamBuffers();
-        aiStreamTools.update((list) => [
+        aiStreamSteps.update((list) => [
           ...list,
           {
-            id: ev.callId,
-            name: ev.name,
-            arguments: ev.arguments,
-            riskLevel: ev.riskLevel ?? null,
+            type: "toolCall",
+            call: {
+              id: ev.callId,
+              name: ev.name,
+              arguments: ev.arguments,
+              riskLevel: ev.riskLevel ?? null,
+            },
           },
         ]);
         break;
       case "approvalRequired":
-        if (aiReasoningActive()) aiReasoningActive.set(false);
         flushStreamBuffers();
         aiPendingApproval.set({
           approvalId: ev.approvalId,
@@ -544,33 +551,36 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
         break;
       case "toolResult":
         aiPendingApproval.update((cur) => (cur?.callId === ev.callId ? null : cur));
-        aiStreamTools.update((list) =>
-          list.map((tc) =>
-            tc.id === ev.callId
+        aiStreamSteps.update((list) =>
+          list.map((step) =>
+            step.type === "toolCall" && step.call.id === ev.callId
               ? {
-                  ...tc,
-                  output: ev.output ?? null,
-                  error: ev.error ?? null,
-                  approved: ev.approved ?? null,
+                  type: "toolCall",
+                  call: {
+                    ...step.call,
+                    output: ev.output ?? null,
+                    error: ev.error ?? null,
+                    approved: ev.approved ?? null,
+                  },
                 }
-              : tc,
+              : step,
           ),
         );
         break;
       case "stepLimitReached":
-        aiReasoningActive.set(false);
+        aiThinkingActive.set(false);
         aiStepLimit.set({
           conversationId: ev.conversationId,
           stepsUsed: ev.stepsUsed,
         });
         break;
       case "error":
-        aiReasoningActive.set(false);
+        aiThinkingActive.set(false);
         flushStreamBuffers();
         aiError.set(ev.message);
         break;
       case "done":
-        aiReasoningActive.set(false);
+        aiThinkingActive.set(false);
         finalConvId = ev.conversationId;
         flushStreamBuffers();
         break;
@@ -598,7 +608,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       currentRunId = null;
     }
     aiStreaming.set(false);
-    aiReasoningActive.set(false);
+    aiThinkingActive.set(false);
     aiPendingApproval.set(null);
 
     let reloadedSaved = false;
@@ -615,10 +625,9 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       refreshAiConversations(effectiveReq.connectionId || AI_GLOBAL_CONNECTION_ID);
     }
 
-    if (reloadedSaved || (!aiStreamText() && !aiStreamReasoning() && aiStreamTools().length === 0)) {
+    if (reloadedSaved || (!aiStreamText() && aiStreamSteps().length === 0)) {
       aiStreamText.set("");
-      aiStreamReasoning.set("");
-      aiStreamTools.set([]);
+      aiStreamSteps.set([]);
     }
   }
 }

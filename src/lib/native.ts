@@ -441,12 +441,15 @@ export interface AiUsage {
   totalTokens?: number | null;
 }
 
+export type AiReasoningStep =
+  | { type: "reasoning"; text: string }
+  | { type: "toolCall"; call: AiToolCallRecord };
+
 export interface AiChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  reasoning?: string | null;
-  toolCalls: AiToolCallRecord[];
+  steps: AiReasoningStep[];
   mentions: string[];
   usage?: AiUsage | null;
   createdAt: string;

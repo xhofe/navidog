@@ -1,19 +1,22 @@
-import { Clipboard, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, TextView, type EditorToken, type TextViewCodeBlock } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Badge, Button, ErrorBanner, Icon, IconButton, Spinner } from "../../components";
-import { type AiChatMessage, type AiToolCallRecord } from "../../lib/native";
+import {
+  type AiChatMessage,
+  type AiReasoningStep,
+  type AiToolCallRecord,
+} from "../../lib/native";
 import { tokenizeSqlSpans } from "../../lib/sqlHighlight";
 import {
   activeAiConversation,
   aiError,
   aiPendingApproval,
-  aiReasoningActive,
   aiStepLimit,
-  aiStreamReasoning,
+  aiStreamSteps,
   aiStreamText,
-  aiStreamTools,
   aiStreaming,
+  aiThinkingActive,
   applyAiSqlToQuery,
   continueAiAfterStepLimit,
   getActiveAiProfile,
@@ -142,10 +145,34 @@ function CodeBlockCard(props: { block: TextViewCodeBlock }) {
   );
 }
 
-function ReasoningBlock(props: { text: string; streaming?: boolean }) {
-  const open = signal(false);
+/**
+ * Collapsible timeline combining reasoning segments and tool calls in chronological order.
+ * Auto-expands when thinking begins (`active: false -> true`) and auto-collapses once thinking finishes (`true -> false`).
+ */
+function ThinkingProcessBlock(props: { steps: AiReasoningStep[]; active?: boolean }) {
+  const open = signal(Boolean(props.active));
+  let prevActive = Boolean(props.active);
+
+  effect(() => {
+    const cur = Boolean(props.active);
+    if (cur !== prevActive) {
+      prevActive = cur;
+      open.set(cur);
+    }
+  });
+
+  const toolCount = () => props.steps.filter((s) => s.type === "toolCall").length;
+  const headerLabel = () => {
+    if (props.active) return t("ai.thinking_streaming");
+    const count = toolCount();
+    return count > 0
+      ? t("ai.thinking_with_tools", { count })
+      : t("ai.thinking_label");
+  };
+
   return (
     <View
+      testID="ai-thinking-block"
       class="w-full min-w-0 overflow-hidden rounded-md border border-hairline bg-surface-subtle/70"
       style={{ borderCurve: "continuous" }}
     >
@@ -158,20 +185,24 @@ function ReasoningBlock(props: { text: string; streaming?: boolean }) {
           size={11}
           tone="muted-foreground"
         />
-        <Text class="text-[11px] font-medium text-muted-foreground">
-          {props.streaming ? t("ai.thinking_streaming") : t("ai.thinking_label")}
+        <Text class="min-w-0 flex-1 truncate text-left text-[11px] font-medium text-muted-foreground">
+          {headerLabel()}
         </Text>
-        <If when={Boolean(props.streaming)}>
+        <If when={Boolean(props.active)}>
           <Spinner size={10} tone="muted-foreground" />
         </If>
       </BaseButton>
       <If when={open()}>
-        <View class="min-w-0 overflow-hidden border-t border-hairline px-2.5 py-1.5">
-          <Scroll class="max-h-48">
-            <Text class="select-text text-[11px] leading-relaxed text-muted-foreground">
-              {props.text}
-            </Text>
-          </Scroll>
+        <View class="min-w-0 gap-1.5 overflow-hidden border-t border-hairline p-2">
+          {props.steps.map((step) =>
+            step.type === "reasoning" ? (
+              <Text class="select-text text-[11px] leading-relaxed text-muted-foreground">
+                {step.text}
+              </Text>
+            ) : (
+              <ToolCallRow call={step.call} />
+            ),
+          )}
         </View>
       </If>
     </View>
@@ -282,15 +313,8 @@ function MessageBubble(props: { message: AiChatMessage }) {
 
       <If when={!isUser()}>
         <View class="w-full min-w-0 gap-1.5 overflow-hidden">
-          <If when={Boolean(props.message.reasoning)}>
-            <ReasoningBlock text={props.message.reasoning!} />
-          </If>
-          <If when={props.message.toolCalls.length > 0}>
-            <View class="min-w-0 gap-1">
-              {props.message.toolCalls.map((tc) => (
-                <ToolCallRow call={tc} />
-              ))}
-            </View>
+          <If when={props.message.steps.length > 0}>
+            <ThinkingProcessBlock steps={props.message.steps} />
           </If>
           <If when={props.message.content.trim().length > 0}>
             <TextView
@@ -382,15 +406,8 @@ export function AiMessageList(props: AiMessageListProps) {
         {/* Live streaming turn */}
         <If when={aiStreaming()}>
           <View class="w-full min-w-0 gap-1.5 overflow-hidden">
-            <If when={aiStreamReasoning().length > 0}>
-              <ReasoningBlock text={aiStreamReasoning()} streaming={aiReasoningActive()} />
-            </If>
-            <If when={aiStreamTools().length > 0}>
-              <View class="min-w-0 gap-1">
-                {aiStreamTools().map((tc) => (
-                  <ToolCallRow call={tc} />
-                ))}
-              </View>
+            <If when={aiStreamSteps().length > 0}>
+              <ThinkingProcessBlock steps={aiStreamSteps()} active={aiThinkingActive()} />
             </If>
             <If when={aiPendingApproval()}>
               {(pending) => (
