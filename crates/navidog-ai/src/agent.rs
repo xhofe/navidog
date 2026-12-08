@@ -1,0 +1,526 @@
+//! Streaming multi-turn Agent execution loop built on `genai`.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use chrono::Utc;
+use futures::StreamExt;
+use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ToolCall, ToolResponse};
+use navidog_core::{
+    AI_GLOBAL_CONNECTION_ID, AiChatMessage, AiChatRole, AiConnectionPolicy, AiConversation, AiMode,
+    AiProfile, AiStore, AiToolCallRecord, AiUsage, ConnectionConfig, Dialect,
+};
+use navidog_db::Session;
+use navidog_sql::classify_sql_risk;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::context::{PromptContextInput, build_system_prompt};
+use crate::events::{AiStreamEvent, AiTurnRequest};
+use crate::provider::build_client;
+use crate::tools::{GateDecision, agent_tool_definitions, evaluate_tool_gate, execute_tool};
+
+/// Callback sink that emits incremental JSON-serializable events to the native bridge.
+pub type EventSink = Arc<dyn Fn(AiStreamEvent) + Send + Sync>;
+
+/// Registers an approval prompt and returns a receiver that resolves to `true` (approved) or `false` (rejected).
+pub type ApprovalRegistrar =
+    Arc<dyn Fn(String) -> oneshot::Receiver<bool> + Send + Sync>;
+
+/// Dependencies passed into `run_ai_turn`.
+pub struct AiTurnContext<'a> {
+    pub store: &'a AiStore,
+    pub profile: &'a AiProfile,
+    pub api_key: Option<String>,
+    pub connection: Option<&'a ConnectionConfig>,
+    pub session: Option<&'a dyn Session>,
+    pub server_version: Option<String>,
+    pub max_schema_tables: usize,
+    pub max_agent_steps: usize,
+    pub emit: EventSink,
+    pub register_approval: ApprovalRegistrar,
+    pub cancel: CancellationToken,
+}
+
+/// Runs a single streaming user turn (and multi-step Agent tool loop if enabled),
+/// persisting the updated conversation atomically in `AiStore`.
+pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<()> {
+    // 1. Enforce connection-level Disabled policy immediately before touching any LLM.
+    if let Some(conn) = ctx.connection
+        && conn.ai_policy == AiConnectionPolicy::Disabled
+    {
+        (ctx.emit)(AiStreamEvent::Error {
+            code: "ai_disabled".into(),
+            message: format!(
+                "AI assistant is disabled for connection '{}' (change AI Access Policy in connection settings).",
+                conn.name
+            ),
+        });
+        return Ok(());
+    }
+
+    // 2. Load existing conversation or create a new one bound to `(connection_id, database, schema)`.
+    let conn_id = req
+        .connection_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(AI_GLOBAL_CONNECTION_ID)
+        .to_owned();
+
+    let mut conv = if let Some(ref id) = req.conversation_id {
+        match ctx.store.load_conversation(id)? {
+            Some(existing) => existing,
+            None => AiConversation::new(
+                conn_id.clone(),
+                req.database.clone(),
+                req.schema.clone(),
+                req.mode,
+                derive_title(&req.prompt),
+            ),
+        }
+    } else {
+        AiConversation::new(
+            conn_id.clone(),
+            req.database.clone(),
+            req.schema.clone(),
+            req.mode,
+            derive_title(&req.prompt),
+        )
+    };
+    conv.mode = req.mode;
+
+    if !req.continue_turn {
+        let mention_labels: Vec<String> = req.mentions.iter().map(|m| m.label.clone()).collect();
+        conv.messages
+            .push(AiChatMessage::user(req.prompt.clone(), mention_labels));
+        conv.updated_at = Utc::now().to_rfc3339();
+        if conv.title.is_empty() {
+            conv.title = derive_title(&req.prompt);
+        }
+        ctx.store.save_conversation(&conv)?;
+    }
+
+    (ctx.emit)(AiStreamEvent::ConversationStarted {
+        conversation_id: conv.id.clone(),
+        title: conv.title.clone(),
+    });
+
+    // 3. Build genai client & system prompt.
+    let (client, model_iden) = match build_client(
+        ctx.profile,
+        ctx.api_key,
+        req.model_override.as_deref(),
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            (ctx.emit)(AiStreamEvent::Error {
+                code: "config_error".into(),
+                message: err.to_string(),
+            });
+            return Ok(());
+        }
+    };
+
+    let system_prompt = build_system_prompt(
+        &PromptContextInput {
+            mode: req.mode,
+            connection: ctx.connection,
+            database: conv.database.as_deref(),
+            schema: conv.schema.as_deref(),
+            server_version: ctx.server_version.as_deref(),
+            active_sql: req.active_sql.as_deref(),
+            last_error: req.last_error.as_deref(),
+            prompt: &req.prompt,
+            mentions: &req.mentions,
+            max_schema_tables: ctx.max_schema_tables,
+        },
+        ctx.session,
+    )
+    .await;
+
+    // 4. Convert persisted history to `genai::chat::ChatMessage` list.
+    let mut chat_messages = build_history_messages(&conv.messages);
+    if req.continue_turn {
+        chat_messages.push(ChatMessage::user(
+            "Continue from where you stopped and finish answering the user's request.",
+        ));
+    }
+
+    let policy = ctx
+        .connection
+        .map(|c| c.ai_policy)
+        .unwrap_or(AiConnectionPolicy::Disabled);
+    let tools = if req.mode == AiMode::Agent && ctx.session.is_some() {
+        agent_tool_definitions(policy)
+    } else {
+        Vec::new()
+    };
+
+    let mut assistant_record = AiChatMessage::assistant("");
+    let mut accumulated_text = String::new();
+    let mut accumulated_reasoning = String::new();
+    let mut total_usage = AiUsage::default();
+    let mut steps_used = 0usize;
+    let max_steps = ctx.max_agent_steps.max(1);
+    let mut cancelled = false;
+    let mut hit_step_limit = false;
+
+    let chat_options = ChatOptions::default()
+        .with_capture_content(true)
+        .with_capture_reasoning_content(true)
+        .with_capture_tool_calls(true)
+        .with_capture_usage(true)
+        .with_normalize_reasoning_content(true);
+
+    // 5. Multi-step streaming loop (1 step for Ask or direct answer, up to `max_steps` for Agent tool use).
+    loop {
+        if ctx.cancel.is_cancelled() {
+            cancelled = true;
+            break;
+        }
+
+        let mut chat_req = ChatRequest::from_messages(chat_messages.clone())
+            .with_system(system_prompt.clone());
+        if !tools.is_empty() {
+            chat_req = chat_req.with_tools(tools.clone());
+        }
+
+        let stream_resp = tokio::select! {
+            _ = ctx.cancel.cancelled() => {
+                cancelled = true;
+                break;
+            }
+            res = client.exec_chat_stream(model_iden.clone(), chat_req, Some(&chat_options)) => res,
+        };
+
+        let mut stream = match stream_resp {
+            Ok(resp) => resp.stream,
+            Err(err) => {
+                (ctx.emit)(AiStreamEvent::Error {
+                    code: "llm_error".into(),
+                    message: err.to_string(),
+                });
+                save_partial_assistant(
+                    ctx.store,
+                    &mut conv,
+                    &mut assistant_record,
+                    &accumulated_text,
+                    &accumulated_reasoning,
+                    &total_usage,
+                );
+                return Ok(());
+            }
+        };
+
+        let mut stream_end = None;
+        loop {
+            let next_item = tokio::select! {
+                _ = ctx.cancel.cancelled() => {
+                    cancelled = true;
+                    break;
+                }
+                item = stream.next() => item,
+            };
+            let Some(item) = next_item else {
+                break;
+            };
+            match item {
+                Ok(ChatStreamEvent::Chunk(chunk)) => {
+                    if !chunk.content.is_empty() {
+                        accumulated_text.push_str(&chunk.content);
+                        (ctx.emit)(AiStreamEvent::TextDelta {
+                            delta: chunk.content,
+                        });
+                    }
+                }
+                Ok(ChatStreamEvent::ReasoningChunk(chunk)) => {
+                    if !chunk.content.is_empty() {
+                        accumulated_reasoning.push_str(&chunk.content);
+                        (ctx.emit)(AiStreamEvent::ReasoningDelta {
+                            delta: chunk.content,
+                        });
+                    }
+                }
+                Ok(ChatStreamEvent::End(end)) => {
+                    if let Some(ref usage) = end.captured_usage {
+                        merge_usage(&mut total_usage, usage);
+                        (ctx.emit)(AiStreamEvent::Usage {
+                            usage: total_usage.clone(),
+                        });
+                    }
+                    stream_end = Some(end);
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    (ctx.emit)(AiStreamEvent::Error {
+                        code: "stream_error".into(),
+                        message: err.to_string(),
+                    });
+                    save_partial_assistant(
+                        ctx.store,
+                        &mut conv,
+                        &mut assistant_record,
+                        &accumulated_text,
+                        &accumulated_reasoning,
+                        &total_usage,
+                    );
+                    return Ok(());
+                }
+            }
+        }
+
+        if cancelled {
+            break;
+        }
+
+        let Some(end) = stream_end else {
+            break;
+        };
+
+        let tool_calls: Vec<ToolCall> = end
+            .captured_tool_calls()
+            .map(|calls| calls.into_iter().cloned().collect())
+            .unwrap_or_default();
+
+        if tool_calls.is_empty() || req.mode != AiMode::Agent || ctx.session.is_none() {
+            break;
+        }
+
+        // Preserve provider-specific continuation blocks (including Anthropic signed thinking / Gemini thoughts).
+        if let Some(assistant_msg) = end.into_assistant_message_for_tool_use() {
+            chat_messages.push(assistant_msg);
+        } else {
+            chat_messages.push(ChatMessage::from(tool_calls.clone()));
+        }
+
+        let dialect = ctx.connection.map(|c| c.dialect).unwrap_or(Dialect::Sqlite);
+        let sess = ctx.session.unwrap();
+
+        for tc in tool_calls {
+            if ctx.cancel.is_cancelled() {
+                cancelled = true;
+                break;
+            }
+            if steps_used >= max_steps {
+                hit_step_limit = true;
+                break;
+            }
+            steps_used += 1;
+
+            let risk_level = if tc.fn_name == "execute_query" || tc.fn_name == "explain_query" {
+                tc.fn_arguments["sql"]
+                    .as_str()
+                    .map(|sql| classify_sql_risk(dialect, sql).level)
+            } else {
+                None
+            };
+
+            (ctx.emit)(AiStreamEvent::ToolStart {
+                call_id: tc.call_id.clone(),
+                name: tc.fn_name.clone(),
+                arguments: tc.fn_arguments.clone(),
+                risk_level,
+            });
+
+            let gate = evaluate_tool_gate(
+                policy,
+                req.approval_mode,
+                dialect,
+                &tc.fn_name,
+                &tc.fn_arguments,
+            );
+
+            let (output, error, approved_flag) = match gate {
+                GateDecision::Block(reason) => (None, Some(reason), Some(false)),
+                GateDecision::AutoAllow => {
+                    match execute_tool(
+                        sess,
+                        conv.database.as_deref(),
+                        conv.schema.as_deref(),
+                        &tc.fn_name,
+                        &tc.fn_arguments,
+                    )
+                    .await
+                    {
+                        Ok(out) => (Some(out), None, Some(true)),
+                        Err(err) => (None, Some(err.to_string()), Some(true)),
+                    }
+                }
+                GateDecision::RequireApproval { sql, risk } => {
+                    let approval_id = Uuid::new_v4().to_string();
+                    let rx = (ctx.register_approval)(approval_id.clone());
+                    (ctx.emit)(AiStreamEvent::ApprovalRequired {
+                        approval_id: approval_id.clone(),
+                        call_id: tc.call_id.clone(),
+                        tool_name: tc.fn_name.clone(),
+                        sql: sql.clone(),
+                        risk_level: risk.level,
+                        risk_reason: risk.reason,
+                        connection_id: conv.connection_id.clone(),
+                        database: conv.database.clone(),
+                    });
+
+                    let approved = tokio::select! {
+                        _ = ctx.cancel.cancelled() => {
+                            cancelled = true;
+                            false
+                        }
+                        decision = rx => decision.unwrap_or(false),
+                    };
+
+                    if cancelled {
+                        break;
+                    }
+
+                    if approved {
+                        // Execute the exact approved SQL string once.
+                        let mut exact_args = tc.fn_arguments.clone();
+                        if let Some(map) = exact_args.as_object_mut() {
+                            map.insert("sql".into(), serde_json::Value::String(sql));
+                        }
+                        match execute_tool(
+                            sess,
+                            conv.database.as_deref(),
+                            conv.schema.as_deref(),
+                            &tc.fn_name,
+                            &exact_args,
+                        )
+                        .await
+                        {
+                            Ok(out) => (Some(out), None, Some(true)),
+                            Err(err) => (None, Some(err.to_string()), Some(true)),
+                        }
+                    } else {
+                        (
+                            None,
+                            Some("User rejected SQL execution. Do not retry the same statement without asking.".into()),
+                            Some(false),
+                        )
+                    }
+                }
+            };
+
+            if cancelled {
+                break;
+            }
+
+            (ctx.emit)(AiStreamEvent::ToolResult {
+                call_id: tc.call_id.clone(),
+                name: tc.fn_name.clone(),
+                output: output.clone(),
+                error: error.clone(),
+                approved: approved_flag,
+            });
+
+            let tool_payload = match (&output, &error) {
+                (Some(out), _) => out.clone(),
+                (None, Some(err)) => format!("ERROR: {err}"),
+                (None, None) => "OK".to_owned(),
+            };
+            chat_messages.push(ChatMessage::from(ToolResponse::from_tool_call(&tc, tool_payload)));
+
+            assistant_record.tool_calls.push(AiToolCallRecord {
+                id: tc.call_id,
+                name: tc.fn_name,
+                arguments: tc.fn_arguments,
+                output,
+                error,
+                risk_level: risk_level.map(|r| r.as_str().to_owned()),
+                approved: approved_flag,
+            });
+        }
+
+        if cancelled || hit_step_limit {
+            break;
+        }
+    }
+
+    save_partial_assistant(
+        ctx.store,
+        &mut conv,
+        &mut assistant_record,
+        &accumulated_text,
+        &accumulated_reasoning,
+        &total_usage,
+    );
+
+    if hit_step_limit {
+        (ctx.emit)(AiStreamEvent::StepLimitReached {
+            conversation_id: conv.id.clone(),
+            steps_used,
+        });
+    }
+
+    (ctx.emit)(AiStreamEvent::Done {
+        conversation_id: conv.id,
+        cancelled,
+    });
+    Ok(())
+}
+
+fn save_partial_assistant(
+    store: &AiStore,
+    conv: &mut AiConversation,
+    record: &mut AiChatMessage,
+    text: &str,
+    reasoning: &str,
+    usage: &AiUsage,
+) {
+    if text.is_empty() && reasoning.is_empty() && record.tool_calls.is_empty() {
+        return;
+    }
+    record.content = text.to_owned();
+    record.reasoning = if reasoning.is_empty() {
+        None
+    } else {
+        Some(reasoning.to_owned())
+    };
+    if usage.total_tokens.is_some() || usage.prompt_tokens.is_some() {
+        record.usage = Some(usage.clone());
+    }
+    record.created_at = Utc::now().to_rfc3339();
+    conv.messages.push(record.clone());
+    conv.updated_at = Utc::now().to_rfc3339();
+    let _ = store.save_conversation(conv);
+}
+
+fn build_history_messages(messages: &[AiChatMessage]) -> Vec<ChatMessage> {
+    // Keep up to the latest 30 messages to keep token usage predictable across long sessions.
+    let start = messages.len().saturating_sub(30);
+    let mut out = Vec::new();
+    for msg in &messages[start..] {
+        match msg.role {
+            AiChatRole::User => out.push(ChatMessage::user(msg.content.clone())),
+            AiChatRole::Assistant => {
+                if !msg.content.trim().is_empty() {
+                    out.push(ChatMessage::assistant(msg.content.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn derive_title(prompt: &str) -> String {
+    let first_line = prompt.lines().next().unwrap_or("").trim();
+    let clean: String = first_line.chars().take(48).collect();
+    if clean.is_empty() {
+        "New Chat".to_owned()
+    } else if first_line.chars().count() > 48 {
+        format!("{clean}…")
+    } else {
+        clean
+    }
+}
+
+fn merge_usage(acc: &mut AiUsage, u: &genai::chat::Usage) {
+    let add = |cur: &mut Option<u32>, inc: Option<i32>| {
+        if let Some(v) = inc.filter(|&n| n > 0) {
+            *cur = Some(cur.unwrap_or(0).saturating_add(v as u32));
+        }
+    };
+    add(&mut acc.prompt_tokens, u.prompt_tokens);
+    add(&mut acc.completion_tokens, u.completion_tokens);
+    add(&mut acc.total_tokens, u.total_tokens);
+}
