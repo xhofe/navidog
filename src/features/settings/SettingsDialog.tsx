@@ -22,7 +22,11 @@ import {
   updateSettings,
   type LanguageMode,
 } from "../../stores/settings";
-import { settingsInitialTab, settingsOpen } from "../../stores/workspace";
+import {
+  settingsInitialTab,
+  settingsOpen,
+  settingsRequestNonce,
+} from "../../stores/workspace";
 import { getAppVersionLabel } from "../../stores/updater";
 import { refreshVaultStatus } from "../../stores/connections";
 import { AiSettingsTab } from "./AiSettingsTab";
@@ -57,6 +61,7 @@ export function SettingsDialog() {
   const tab = signal<SettingsTab>("general");
 
   effect(() => {
+    void settingsRequestNonce();
     if (settingsOpen()) {
       tab.set(settingsInitialTab());
       refreshVaultStatus();

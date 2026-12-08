@@ -483,8 +483,6 @@ ai:
   new_chat: 新建对话
   history_title: 对话历史
   history_empty: 当前作用域下暂无历史对话。
-  expand_width: 加宽 AI 面板
-  collapse_width: 恢复 AI 面板宽度
   open_settings: AI 设置
   configure_provider: 配置 AI 模型
   empty_title: Navidog AI 助手
@@ -555,11 +553,13 @@ ai:
   settings_key_optional_ollama: 本地 Ollama 可留空
   settings_vault_hint: 使用主密钥或机器密钥加密保存于 secrets.enc.json。
   settings_clear_key: 清除已保存密钥
-  settings_model: 模型名称
+  settings_models: 模型列表
+  settings_add_model: 添加
+  settings_add_model_placeholder: "输入模型 ID（如 %{example}）…"
+  settings_filter_models: 筛选拉取的模型…
   settings_fetch_models: 拉取模型
-  settings_pick_model: 选择已拉取的模型…
   settings_test: 测试连接
-  settings_name_model_required: 配置名称和模型名称不能为空。
+  settings_name_model_required: 配置名称和至少一个模型名称不能为空。
   settings_defaults_title: 默认行为与安全上限
   settings_default_mode: 默认对话模式
   settings_approval_desc: 控制 Agent 模式下哪些风险等级的 SQL 无需人工确认即可自动执行。

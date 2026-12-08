@@ -32,6 +32,21 @@ import {
 
 export const AI_GLOBAL_CONNECTION_ID = "__global__";
 
+export interface AiScope {
+  connectionId: string;
+  realConnectionId: string | null;
+  database: string | null;
+  schema: string | null;
+}
+
+export interface AiModelChoice {
+  value: string;
+  profileId: string;
+  profileName: string;
+  model: string;
+  label: string;
+}
+
 export interface PendingAiApproval {
   approvalId: string;
   callId: string;
@@ -46,6 +61,7 @@ export interface PendingAiApproval {
 export const aiProfiles = signal<AiProfile[]>([]);
 export const aiSettings = signal<AiSettingsConfig>({
   activeProfileId: null,
+  activeModel: null,
   defaultMode: "agent",
   approvalMode: "read-auto",
   maxSchemaTables: 25,
@@ -60,6 +76,7 @@ export const aiConversationScopeConnId = signal<string>(AI_GLOBAL_CONNECTION_ID)
 export const aiStreaming = signal(false);
 export const aiStreamText = signal("");
 export const aiStreamReasoning = signal("");
+export const aiReasoningActive = signal(false);
 export const aiStreamTools = signal<AiToolCallRecord[]>([]);
 export const aiPendingApproval = signal<PendingAiApproval | null>(null);
 export const aiStepLimit = signal<{ conversationId: string; stepsUsed: number } | null>(null);
@@ -103,8 +120,22 @@ function isVaultLockedError(err: unknown): boolean {
   return msg.includes("VAULT_LOCKED") || msg.toLowerCase().includes("vault is locked");
 }
 
-function effectiveScopeConnectionId(): string {
-  return activeConnectionId() || AI_GLOBAL_CONNECTION_ID;
+/**
+ * Single source of truth for the active AI database scope across the AI panel,
+ * composer mentions, history filtering, and turn execution.
+ */
+export function getEffectiveAiScope(): AiScope {
+  const bridge = getActiveQueryBridge();
+  const bridgeScope = bridge?.getConnectionScope();
+  const realConnId = bridgeScope?.connectionId || activeConnectionId() || null;
+  const database = bridgeScope?.database || activeDatabase() || null;
+  const schema = bridgeScope?.schema || activeSchema() || null;
+  return {
+    connectionId: realConnId || AI_GLOBAL_CONNECTION_ID,
+    realConnectionId: realConnId,
+    database,
+    schema,
+  };
 }
 
 export function getActiveAiProfile(): AiProfile | null {
@@ -114,11 +145,47 @@ export function getActiveAiProfile(): AiProfile | null {
   return list.find((p) => p.id === activeId) ?? list[0] ?? null;
 }
 
+export function getActiveAiModel(): string {
+  const profile = getActiveAiProfile();
+  if (!profile) return "";
+  const preferred = aiSettings().activeModel?.trim();
+  if (preferred && profile.models.includes(preferred)) {
+    return preferred;
+  }
+  return profile.models[0] ?? "";
+}
+
+export function getActiveAiModelKey(): string {
+  const profile = getActiveAiProfile();
+  const model = getActiveAiModel();
+  return profile && model ? `${profile.id}::${model}` : "";
+}
+
+export function getAiModelChoices(): AiModelChoice[] {
+  const profiles = aiProfiles();
+  const multiProfile = profiles.length > 1;
+  const choices: AiModelChoice[] = [];
+  for (const profile of profiles) {
+    for (const model of profile.models) {
+      const clean = model.trim();
+      if (!clean) continue;
+      choices.push({
+        value: `${profile.id}::${clean}`,
+        profileId: profile.id,
+        profileName: profile.name,
+        model: clean,
+        label: multiProfile ? `${profile.name} / ${clean}` : clean,
+      });
+    }
+  }
+  return choices;
+}
+
 export function hydrateAiState(): void {
   if (aiHydrated) return;
   aiHydrated = true;
   refreshAiConfig();
-  refreshAiConversations(effectiveScopeConnectionId());
+  refreshAiConversations(getEffectiveAiScope().connectionId);
 }
 
 export function refreshAiConfig(): void {
@@ -146,8 +213,21 @@ export function updateAiSettings(patch: Partial<AiSettingsConfig>): void {
   }
 }
 
-export function setActiveAiProfile(profileId: string): void {
-  updateAiSettings({ activeProfileId: profileId });
+export function setActiveAiProfile(profileId: string, model?: string | null): void {
+  const profile = aiProfiles().find((p) => p.id === profileId);
+  const nextModel =
+    model && profile?.models.includes(model)
+      ? model
+      : profile?.models[0] ?? null;
+  updateAiSettings({ activeProfileId: profileId, activeModel: nextModel });
+}
+
+export function setActiveAiModelSelection(choiceKey: string): void {
+  const sep = choiceKey.indexOf("::");
+  if (sep <= 0) return;
+  const profileId = choiceKey.slice(0, sep);
+  const model = choiceKey.slice(sep + 2);
+  setActiveAiProfile(profileId, model);
 }
 
 export function setAiMode(mode: AiMode): void {
@@ -168,9 +248,20 @@ export function saveAiProfileItem(
   try {
     const updated = nativeApi.saveAiProfile(profile, apiKey, clearApiKey);
     aiProfiles.set(updated);
-    if (!aiSettings().activeProfileId && updated.length > 0) {
-      const saved = updated.find((p) => p.name === profile.name) ?? updated[updated.length - 1];
-      updateAiSettings({ activeProfileId: saved.id });
+    const cfg = aiSettings();
+    const saved =
+      updated.find((p) => p.id === profile.id) ??
+      updated.find((p) => p.name === profile.name) ??
+      updated[updated.length - 1];
+    if (!cfg.activeProfileId && saved) {
+      updateAiSettings({
+        activeProfileId: saved.id,
+        activeModel: saved.models[0] ?? null,
+      });
+    } else if (saved && cfg.activeProfileId === saved.id) {
+      if (!cfg.activeModel || !saved.models.includes(cfg.activeModel)) {
+        updateAiSettings({ activeModel: saved.models[0] ?? null });
+      }
     }
     return { ok: true };
   } catch (err) {
@@ -215,7 +306,7 @@ export async function fetchAiModelsForProfile(
 }
 
 export function refreshAiConversations(connectionId?: string): void {
-  const scope = connectionId || effectiveScopeConnectionId();
+  const scope = connectionId || getEffectiveAiScope().connectionId;
   aiConversationScopeConnId.set(scope);
   try {
     const list = nativeApi.listAiConversations(scope);
@@ -241,6 +332,10 @@ export function selectAiConversation(id: string): void {
     if (loaded) {
       aiMode.set(loaded.mode);
     }
+    aiStreamText.set("");
+    aiStreamReasoning.set("");
+    aiReasoningActive.set(false);
+    aiStreamTools.set([]);
     aiError.set(null);
     aiStepLimit.set(null);
   } catch (err) {
@@ -253,6 +348,7 @@ export function startNewAiChat(): void {
   activeAiConversation.set(null);
   aiStreamText.set("");
   aiStreamReasoning.set("");
+  aiReasoningActive.set(false);
   aiStreamTools.set([]);
   aiPendingApproval.set(null);
   aiStepLimit.set(null);
@@ -272,10 +368,15 @@ export function deleteAiConversationItem(id: string): void {
 }
 
 export function clearAiConversationsForCurrentScope(): void {
+  if (aiStreaming()) stopAiTurn();
   const scope = aiConversationScopeConnId();
   try {
     nativeApi.clearAiConversations(scope);
     activeAiConversation.set(null);
+    aiStreamText.set("");
+    aiStreamReasoning.set("");
+    aiReasoningActive.set(false);
+    aiStreamTools.set([]);
     refreshAiConversations(scope);
   } catch (err) {
     aiError.set(err instanceof Error ? err.message : String(err));
@@ -342,7 +443,13 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
     return;
   }
 
-  lastRequestPayload = req;
+  const effectiveReq: AiTurnRequest = {
+    ...req,
+    profileId: req.profileId ?? profile.id,
+    modelOverride: req.modelOverride ?? (getActiveAiModel() || null),
+  };
+
+  lastRequestPayload = effectiveReq;
   aiError.set(null);
   aiStepLimit.set(null);
   aiPendingApproval.set(null);
@@ -350,32 +457,33 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   pendingReasoningBuf = "";
   aiStreamText.set("");
   aiStreamReasoning.set("");
+  aiReasoningActive.set(false);
   aiStreamTools.set([]);
 
   // Optimistically show user message in active conversation immediately.
-  if (!req.continueTurn) {
+  if (!effectiveReq.continueTurn) {
     const optimisticUser: AiChatMessage = {
       id: `local-${Date.now()}`,
       role: "user",
-      content: req.prompt,
+      content: effectiveReq.prompt,
       toolCalls: [],
-      mentions: req.mentions.map((m) => m.label),
+      mentions: effectiveReq.mentions.map((m) => m.label),
       createdAt: new Date().toISOString(),
     };
     const existing = activeAiConversation();
-    if (existing) {
+    if (effectiveReq.conversationId && existing && existing.id === effectiveReq.conversationId) {
       activeAiConversation.set({
         ...existing,
         messages: [...existing.messages, optimisticUser],
       });
     } else {
       activeAiConversation.set({
-        id: req.conversationId ?? `pending-${Date.now()}`,
-        title: req.prompt.slice(0, 48) || t("ai.new_chat"),
-        connectionId: req.connectionId || AI_GLOBAL_CONNECTION_ID,
-        database: req.database ?? null,
-        schema: req.schema ?? null,
-        mode: req.mode,
+        id: effectiveReq.conversationId ?? `pending-${Date.now()}`,
+        title: effectiveReq.prompt.slice(0, 48) || t("ai.new_chat"),
+        connectionId: effectiveReq.connectionId || AI_GLOBAL_CONNECTION_ID,
+        database: effectiveReq.database ?? null,
+        schema: effectiveReq.schema ?? null,
+        mode: effectiveReq.mode,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         messages: [optimisticUser],
@@ -387,7 +495,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   currentRunId = runId;
   aiStreaming.set(true);
 
-  let finalConvId = req.conversationId ?? null;
+  let finalConvId = effectiveReq.conversationId ?? null;
 
   const handleEvent = (ev: AiStreamEvent) => {
     switch (ev.type) {
@@ -398,14 +506,17 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
         );
         break;
       case "textDelta":
+        if (aiReasoningActive()) aiReasoningActive.set(false);
         pendingTextBuf += ev.delta;
         scheduleStreamFlush();
         break;
       case "reasoningDelta":
+        if (!aiReasoningActive()) aiReasoningActive.set(true);
         pendingReasoningBuf += ev.delta;
         scheduleStreamFlush();
         break;
       case "toolStart":
+        if (aiReasoningActive()) aiReasoningActive.set(false);
         flushStreamBuffers();
         aiStreamTools.update((list) => [
           ...list,
@@ -418,6 +529,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
         ]);
         break;
       case "approvalRequired":
+        if (aiReasoningActive()) aiReasoningActive.set(false);
         flushStreamBuffers();
         aiPendingApproval.set({
           approvalId: ev.approvalId,
@@ -446,16 +558,19 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
         );
         break;
       case "stepLimitReached":
+        aiReasoningActive.set(false);
         aiStepLimit.set({
           conversationId: ev.conversationId,
           stepsUsed: ev.stepsUsed,
         });
         break;
       case "error":
+        aiReasoningActive.set(false);
         flushStreamBuffers();
         aiError.set(ev.message);
         break;
       case "done":
+        aiReasoningActive.set(false);
         finalConvId = ev.conversationId;
         flushStreamBuffers();
         break;
@@ -465,13 +580,13 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   };
 
   try {
-    await nativeApi.runAiTurn(runId, req, handleEvent);
+    await nativeApi.runAiTurn(runId, effectiveReq, handleEvent);
   } catch (err) {
     flushStreamBuffers();
     if (isVaultLockedError(err)) {
       masterUnlockPrompt.set({
         onUnlocked: () => {
-          void executeTurnRequest(req);
+          void executeTurnRequest(effectiveReq);
         },
       });
     } else {
@@ -483,20 +598,28 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       currentRunId = null;
     }
     aiStreaming.set(false);
+    aiReasoningActive.set(false);
     aiPendingApproval.set(null);
 
+    let reloadedSaved = false;
     if (finalConvId && !finalConvId.startsWith("pending-")) {
       try {
         const saved = nativeApi.loadAiConversation(finalConvId);
-        if (saved) activeAiConversation.set(saved);
+        if (saved) {
+          activeAiConversation.set(saved);
+          reloadedSaved = true;
+        }
       } catch {
-        // Keep optimistic state if load fails.
+        // Keep streamed buffers visible if loading the saved conversation failed.
       }
-      refreshAiConversations(req.connectionId || AI_GLOBAL_CONNECTION_ID);
+      refreshAiConversations(effectiveReq.connectionId || AI_GLOBAL_CONNECTION_ID);
     }
-    aiStreamText.set("");
-    aiStreamReasoning.set("");
-    aiStreamTools.set([]);
+
+    if (reloadedSaved || (!aiStreamText() && !aiStreamReasoning() && aiStreamTools().length === 0)) {
+      aiStreamText.set("");
+      aiStreamReasoning.set("");
+      aiStreamTools.set([]);
+    }
   }
 }
 
@@ -508,22 +631,28 @@ export async function sendAiPrompt(explicitPrompt?: string): Promise<void> {
   const existing = activeAiConversation();
   const bridge = getActiveQueryBridge();
   const bridgeScope = bridge?.getConnectionScope();
+  const effectiveScope = getEffectiveAiScope();
 
-  // Keep existing conversation's bound scope; for new conversations bind to active query or sidebar connection.
+  // Keep existing conversation's bound scope; for new conversations bind to unified effective scope.
   const connId = existing
     ? existing.connectionId === AI_GLOBAL_CONNECTION_ID
       ? null
       : existing.connectionId
-    : bridgeScope?.connectionId || activeConnectionId() || null;
-  const database = existing
-    ? existing.database ?? null
-    : bridgeScope?.database || activeDatabase() || null;
-  const schema = existing
-    ? existing.schema ?? null
-    : bridgeScope?.schema || activeSchema() || null;
+    : effectiveScope.realConnectionId;
+  const database = existing ? existing.database ?? null : effectiveScope.database;
+  const schema = existing ? existing.schema ?? null : effectiveScope.schema;
+
+  // Only forward editor SQL/error when the active query tab belongs to the same connection and AI is not disabled.
+  const targetConn = connId ? getConnectionById(connId) : undefined;
+  const bridgeMatchesTarget =
+    Boolean(bridge) &&
+    (bridgeScope?.connectionId || null) === connId &&
+    targetConn?.aiPolicy !== "disabled";
 
   const mentions = aiMentions().map((m) =>
-    m.kind === "query" && !m.sql && bridge ? { ...m, sql: bridge.getSql() } : m,
+    m.kind === "query" && !m.sql && bridge && bridgeMatchesTarget
+      ? { ...m, sql: bridge.getSql() }
+      : m,
   );
 
   if (explicitPrompt === undefined) {
@@ -534,6 +663,7 @@ export async function sendAiPrompt(explicitPrompt?: string): Promise<void> {
   await executeTurnRequest({
     conversationId: existing && !existing.id.startsWith("pending-") ? existing.id : null,
     profileId: getActiveAiProfile()?.id ?? null,
+    modelOverride: getActiveAiModel() || null,
     mode: aiMode(),
     approvalMode: aiApprovalMode(),
     prompt: text,
@@ -541,8 +671,8 @@ export async function sendAiPrompt(explicitPrompt?: string): Promise<void> {
     connectionId: connId,
     database,
     schema,
-    activeSql: bridge ? bridge.getSql() : null,
-    lastError: bridge ? bridge.getLastError() : null,
+    activeSql: bridgeMatchesTarget && bridge ? bridge.getSql() : null,
+    lastError: bridgeMatchesTarget && bridge ? bridge.getLastError() : null,
     continueTurn: false,
   });
 }
@@ -554,6 +684,7 @@ export async function continueAiAfterStepLimit(): Promise<void> {
   await executeTurnRequest({
     conversationId: existing.id,
     profileId: getActiveAiProfile()?.id ?? null,
+    modelOverride: getActiveAiModel() || null,
     mode: aiMode(),
     approvalMode: aiApprovalMode(),
     prompt: "",
@@ -588,6 +719,13 @@ export function triggerEditorAiAction(
   openAiPanel();
   if (aiStreaming()) return;
 
+  const connId = payload.connectionId || activeConnectionId() || null;
+  const targetConn = connId ? getConnectionById(connId) : undefined;
+  if (targetConn?.aiPolicy === "disabled") {
+    aiError.set(t("ai.connection_disabled_title"));
+    return;
+  }
+
   const sql = payload.sql.trim();
   let prompt = "";
   if (kind === "explain") {
@@ -600,22 +738,27 @@ export function triggerEditorAiAction(
       : t("ai.action_prompt_fix");
   }
 
-  const connId = payload.connectionId || activeConnectionId() || null;
+  const targetConnKey = connId || AI_GLOBAL_CONNECTION_ID;
+  const targetDb = payload.database ?? activeDatabase() ?? null;
+  const targetSchema = payload.schema ?? activeSchema() ?? null;
   const existing = activeAiConversation();
   const sameScope =
-    existing &&
-    (existing.connectionId === (connId || AI_GLOBAL_CONNECTION_ID));
+    Boolean(existing) &&
+    existing!.connectionId === targetConnKey &&
+    (existing!.database ?? null) === targetDb &&
+    (existing!.schema ?? null) === targetSchema;
 
   void executeTurnRequest({
-    conversationId: sameScope && !existing.id.startsWith("pending-") ? existing.id : null,
+    conversationId: sameScope && !existing!.id.startsWith("pending-") ? existing!.id : null,
     profileId: getActiveAiProfile()?.id ?? null,
+    modelOverride: getActiveAiModel() || null,
     mode: aiMode(),
     approvalMode: aiApprovalMode(),
     prompt,
     mentions: [],
     connectionId: connId,
-    database: payload.database ?? activeDatabase() ?? null,
-    schema: payload.schema ?? activeSchema() ?? null,
+    database: targetDb,
+    schema: targetSchema,
     activeSql: sql || null,
     lastError: payload.error ?? null,
     continueTurn: false,
@@ -632,17 +775,18 @@ export function applyAiSqlToQuery(sql: string): void {
     return;
   }
   const conv = activeAiConversation();
+  const scope = getEffectiveAiScope();
   const connId =
     conv && conv.connectionId !== AI_GLOBAL_CONNECTION_ID
       ? conv.connectionId
-      : activeConnectionId() || "";
+      : scope.realConnectionId || "";
   openWorkspaceTab({
     id: `query:ai:${Date.now()}`,
     kind: "query",
     title: t("query.untitled"),
     connectionId: connId,
-    database: conv?.database ?? activeDatabase() ?? undefined,
-    schema: conv?.schema ?? activeSchema() ?? undefined,
+    database: conv?.database ?? scope.database ?? undefined,
+    schema: conv?.schema ?? scope.schema ?? undefined,
     initialSql: trimmed,
   });
 }
@@ -652,10 +796,11 @@ export function runAiSqlInNewTab(sql: string): void {
   const trimmed = sql.trim();
   if (!trimmed) return;
   const conv = activeAiConversation();
+  const scope = getEffectiveAiScope();
   const connId =
     conv && conv.connectionId !== AI_GLOBAL_CONNECTION_ID
       ? conv.connectionId
-      : activeConnectionId() || "";
+      : scope.realConnectionId || "";
   const conn = getConnectionById(connId);
   let isReadOnly = false;
   if (conn) {
@@ -671,8 +816,8 @@ export function runAiSqlInNewTab(sql: string): void {
     kind: "query",
     title: t("query.untitled"),
     connectionId: connId,
-    database: conv?.database ?? activeDatabase() ?? undefined,
-    schema: conv?.schema ?? activeSchema() ?? undefined,
+    database: conv?.database ?? scope.database ?? undefined,
+    schema: conv?.schema ?? scope.schema ?? undefined,
     initialSql: trimmed,
     autoRunReadOnly: isReadOnly,
   });

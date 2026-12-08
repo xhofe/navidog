@@ -412,12 +412,13 @@ export interface AiProfile {
   name: string;
   provider: AiProviderKind;
   baseUrl?: string | null;
-  model: string;
+  models: string[];
   hasApiKey: boolean;
 }
 
 export interface AiSettingsConfig {
   activeProfileId?: string | null;
+  activeModel?: string | null;
   defaultMode: AiMode;
   approvalMode: AiApprovalMode;
   maxSchemaTables: number;
