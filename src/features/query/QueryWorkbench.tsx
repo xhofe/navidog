@@ -337,13 +337,25 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     return full.trim();
   };
 
-  const runSql = async (runAll: boolean, explicitSql?: string) => {
+  const runSql = async (
+    runAll: boolean,
+    autoRunTarget?: { sql: string; connectionId: string; database: string | null },
+  ) => {
+    if (autoRunTarget && selectedConnId() !== autoRunTarget.connectionId) return;
     const connId = await ensureActiveConnection();
     if (!connId || closed) return;
-    const text = explicitSql !== undefined ? explicitSql.trim() : await resolveStatementToRun(runAll);
+    if (autoRunTarget) {
+      const currentDb = selectedDatabase() || currentConn()?.database || null;
+      if (connId !== autoRunTarget.connectionId || currentDb !== autoRunTarget.database) {
+        return;
+      }
+    }
+    const text = autoRunTarget ? autoRunTarget.sql : await resolveStatementToRun(runAll);
     if (!text || closed) return;
 
-    const runDb = selectedDatabase() || currentConn()?.database || null;
+    const runDb = autoRunTarget
+      ? autoRunTarget.database
+      : selectedDatabase() || currentConn()?.database || null;
     const runDialect = currentDialect();
     const runSchema = runDialect === "postgres" ? effectiveQuerySchema() : null;
 
@@ -405,7 +417,18 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     } catch (err) {
       if (myToken !== cancelToken) return;
       const msg = err instanceof Error ? err.message : String(err);
-      messages.update((list) => [...list, { id: nextMsgId++, kind: "error", text: msg }]);
+      messages.update((list) => [
+        ...list,
+        {
+          id: nextMsgId++,
+          kind: "error",
+          text: msg,
+          failedSql: text,
+          failedConnId: connId,
+          failedDb: runDb,
+          failedSchema: runSchema,
+        },
+      ]);
       bottomTab.set("messages");
       refreshHistory();
     } finally {
@@ -586,8 +609,11 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     scheduleDraftSqlPersist();
   };
 
-  const askAiForEditor = async (kind: "explain" | "optimize" | "fix", explicitError?: string | null) => {
-    let targetSql = sql();
+  const askAiForEditor = async (
+    kind: "explain" | "optimize" | "fix",
+    errorSnapshot?: MessageLine,
+  ) => {
+    let targetSql = errorSnapshot?.failedSql ?? sql();
     if (editorRef && kind !== "fix") {
       try {
         const sel = (await editorRef.selectedText()).trim();
@@ -597,15 +623,24 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
       }
     }
     const latestErr =
-      explicitError ??
+      errorSnapshot?.text ??
       [...messages()].reverse().find((m) => m.kind === "error")?.text ??
       null;
     triggerEditorAiAction(kind, {
       sql: targetSql,
       error: latestErr,
-      connectionId: selectedConnId() || null,
-      database: selectedDatabase() || null,
-      schema: effectiveQuerySchema(),
+      connectionId:
+        errorSnapshot?.failedConnId !== undefined
+          ? errorSnapshot.failedConnId
+          : selectedConnId() || null,
+      database:
+        errorSnapshot?.failedDb !== undefined
+          ? errorSnapshot.failedDb
+          : selectedDatabase() || null,
+      schema:
+        errorSnapshot?.failedSchema !== undefined
+          ? errorSnapshot.failedSchema
+          : effectiveQuerySchema(),
     });
   };
 
@@ -629,12 +664,20 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
 
   // Auto-run once if opened via AI code block "Run in New Tab" and verified read-only.
   const capturedAutoRunSql = props.tab.initialSql?.trim() ?? "";
-  if (props.tab.autoRunReadOnly && capturedAutoRunSql.length > 0) {
+  const capturedAutoRunConnId = selectedConnId();
+  const capturedAutoRunDb = selectedDatabase() || currentConn()?.database || null;
+  if (props.tab.autoRunReadOnly && capturedAutoRunSql.length > 0 && capturedAutoRunConnId) {
     updateWorkspaceTab(props.tab.id, { autoRunReadOnly: false });
     try {
       if (nativeApi.classifySqlRisk(currentDialect(), capturedAutoRunSql).level === "read-only") {
         setTimeout(() => {
-          if (!closed) void runSql(false, capturedAutoRunSql);
+          if (!closed) {
+            void runSql(false, {
+              sql: capturedAutoRunSql,
+              connectionId: capturedAutoRunConnId,
+              database: capturedAutoRunDb,
+            });
+          }
         }, 40);
       }
     } catch {
@@ -1057,7 +1100,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
             onSnippetTagsChange={(v) => snippetTags.set(v)}
             canSaveSnippet={Boolean(snippetTitle().trim() && sql().trim())}
             onSaveSnippet={saveCurrentSnippet}
-            onFixErrorWithAi={(errText) => void askAiForEditor("fix", errText)}
+            onFixErrorWithAi={(errMsg) => void askAiForEditor("fix", errMsg)}
           />
         </ResizablePanel>
       </ResizablePanelGroup>

@@ -25,6 +25,10 @@ export interface QueryMessage {
   id: number;
   kind: "info" | "success" | "error";
   text: string;
+  failedSql?: string;
+  failedConnId?: string | null;
+  failedDb?: string | null;
+  failedSchema?: string | null;
 }
 
 /** Query result set bound to the connection/database context that produced it. */
@@ -61,7 +65,7 @@ export interface QueryBottomPaneProps {
   onSnippetTagsChange: (v: string) => void;
   canSaveSnippet: boolean;
   onSaveSnippet: () => void;
-  onFixErrorWithAi?: (errorText: string) => void;
+  onFixErrorWithAi?: (message: QueryMessage) => void;
 }
 
 /** Bottom results/messages/explain/history/snippets pane and save-snippet modal for QueryWorkbench. */
@@ -154,7 +158,7 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
                           variant="outline"
                           icon="sparkles"
                           label={t("ai.fix_with_ai")}
-                          onPress={() => props.onFixErrorWithAi?.(m().text)}
+                          onPress={() => props.onFixErrorWithAi?.(m())}
                         />
                       </If>
                       <CopyErrorButton text={m().text} />
