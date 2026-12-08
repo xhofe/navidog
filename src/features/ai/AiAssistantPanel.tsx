@@ -21,10 +21,8 @@ import {
   getConnectionById,
 } from "../../stores/connections";
 import {
-  aiPanelSize,
   openEditConnectionDialog,
   openSettings,
-  toggleAiPanelExpanded,
 } from "../../stores/workspace";
 import { AiComposer } from "./AiComposer";
 import { AiMessageList } from "./AiMessageList";
@@ -146,14 +144,6 @@ export function AiAssistantPanel() {
             tooltip={t("ai.new_chat")}
             accessibilityLabel={t("ai.new_chat")}
             onPress={startNewAiChat}
-          />
-          <IconButton
-            testID="ai-expand-btn"
-            icon={aiPanelSize() >= 480 ? "chevron-right" : "chevron-left"}
-            size="xs"
-            tooltip={aiPanelSize() >= 480 ? t("ai.collapse_width") : t("ai.expand_width")}
-            accessibilityLabel={t("ai.expand_width")}
-            onPress={toggleAiPanelExpanded}
           />
           <IconButton
             testID="ai-settings-btn"

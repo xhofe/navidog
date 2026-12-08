@@ -3,7 +3,11 @@ import { DockArea as BaseDockArea, type DockAreaProps as BaseDockAreaProps } fro
 
 export interface DockWorkspaceProps extends BaseDockAreaProps {}
 
-/** Styled macOS center document workspace wrapping `nsh/base` DockArea. */
+/**
+ * Unified desktop DockArea hosting vibrant left/right utility docks and opaque center tabs.
+ * Tab bar height and chrome are rendered per-tab so single-panel side docks collapse their
+ * tab bar to 0px while multi-panel docks and center groups show draggable tabs.
+ */
 export function DockWorkspace(props: DockWorkspaceProps) {
   const [own, rest] = split(props, [
     "class",
@@ -19,19 +23,15 @@ export function DockWorkspace(props: DockWorkspaceProps) {
   return (
     <BaseDockArea
       {...rest}
-      // Keep the desktop center DockArea out of mobile compact mode (<600pt):
+      // Keep the desktop DockArea out of mobile compact mode (<600pt):
       // switching between compact_view and regular_view during startup/resize
       // reparents renderPanel holders and drops press events on macOS.
       compact={own.compact ?? false}
-      class={`flex-1 bg-background ${own.class ?? ""}`}
-      groupClass={`flex-1 bg-background ${own.groupClass ?? ""}`}
-      tabBarClass={`h-[34px] flex-row items-center border-b border-hairline bg-surface-subtle/80 px-2 gap-1 ${
-        own.tabBarClass ?? ""
-      }`}
-      tabClass={`group h-[26px] flex-row items-center rounded-[6px] px-2 transition-all duration-120 hover:bg-accent/70 selected:bg-card selected:border selected:border-border/80 selected:shadow-xs ${
-        own.tabClass ?? ""
-      }`}
-      contentClass={`flex-1 bg-background ${own.contentClass ?? ""}`}
+      class={`flex-1 bg-transparent ${own.class ?? ""}`}
+      groupClass={`flex-1 bg-transparent ${own.groupClass ?? ""}`}
+      tabBarClass={`flex-row items-center bg-transparent ${own.tabBarClass ?? ""}`}
+      tabClass={`group ${own.tabClass ?? ""}`}
+      contentClass={`flex-1 bg-transparent ${own.contentClass ?? ""}`}
       dropIndicatorClass={`rounded-[8px] border-2 border-primary bg-primary/10 ${
         own.dropIndicatorClass ?? ""
       }`}
