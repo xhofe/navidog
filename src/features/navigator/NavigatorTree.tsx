@@ -46,6 +46,34 @@ import { showNavigatorContextMenu } from "./navigatorContextMenu";
 import { buildNavigatorTree } from "./navigatorTreeBuilder";
 import { iconForNode, type NodeMeta, type PendingConfirmAction } from "./navigatorTypes";
 
+function connectionIsLive(meta: NodeMeta | undefined): boolean {
+  const id = meta?.connectionId;
+  if (meta?.type !== "connection" || !id) return false;
+  return Boolean(connectedStatus()[id]);
+}
+
+/** Icon tint that subscribes to session state, so a later connect still turns blue. */
+function ConnectionGlyph(props: { meta: NodeMeta | undefined }) {
+  const live = () => connectionIsLive(props.meta);
+  return (
+    <Icon
+      name={iconForNode(props.meta)}
+      size={13}
+      tone={live() ? "primary" : "muted-foreground"}
+    />
+  );
+}
+
+/** Green session dot. Hidden while that node is loading. */
+function ConnectionLiveDot(props: { meta: NodeMeta | undefined; busy: () => boolean }) {
+  const show = () => !props.busy() && connectionIsLive(props.meta);
+  return (
+    <If when={show()}>
+      <View class="size-1.5 rounded-full bg-success" />
+    </If>
+  );
+}
+
 export function NavigatorTree() {
   const { value: filter, debounced: debouncedFilter, set: setFilterDebounced } =
     createDebouncedSearch(100);
@@ -282,20 +310,14 @@ export function NavigatorTree() {
                     style={{ backgroundColor: meta?.color ?? undefined }}
                   />
                 </If>
-                <Icon
-                  name={iconForNode(meta)}
-                  size={13}
-                  tone={meta?.connected ? "primary" : "muted-foreground"}
-                />
+                <ConnectionGlyph meta={meta} />
                 <Text class="flex-1 truncate text-[12.5px] text-sidebar-foreground">
                   {entry.label}
                 </Text>
                 <If when={nodeBusy()}>
                   <LoadingIndicator />
                 </If>
-                <If when={!nodeBusy() && meta?.type === "connection" && Boolean(meta.connected)}>
-                  <View class="size-1.5 rounded-full bg-success" />
-                </If>
+                <ConnectionLiveDot meta={meta} busy={nodeBusy} />
                 <If when={(meta?.type === "category" || meta?.type === "queries-category") && (meta.count ?? 0) > 0}>
                   <Badge label={String(meta?.count ?? 0)} tone="neutral" />
                 </If>
@@ -317,6 +339,7 @@ export function NavigatorTree() {
       {/* Navicat-style bottom search & refresh bar (exact h-10 alignment with TableBottomBar) */}
       <View class="h-10 flex-row items-center gap-1 border-t border-hairline bg-transparent px-2">
         <SearchInput
+          glass
           value={filter()}
           onChange={setFilterDebounced}
           placeholder={t("navigator.search_placeholder")}

@@ -39,11 +39,6 @@ export function TitleBar() {
 
   return (
     <View
-      macos={
-        isMac
-          ? { backdrop: { material: "titlebar", blending: "withinWindow", state: "followsWindowActiveState" } }
-          : undefined
-      }
       class={`shrink-0 border-b border-hairline ${isMac ? "bg-transparent" : "bg-surface-subtle"}`}
     >
       <WindowTitleBar class="min-h-12 flex-row items-center justify-between">

@@ -1,11 +1,27 @@
-import { mount, platform } from "nsh";
-import { Window } from "nsh/desktop";
+import { cleanup, mount, platform, signal } from "nsh";
+import { Application, Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { AppShell } from "./src/features/shell/AppShell";
 
 function Root() {
+  const mainOpen = signal(true);
+  if (desktopAvailable) {
+    // macOS keeps the Dock icon after the last window closes and asks the app to show itself again.
+    const stop = Application.on("reopen", () => {
+      mainOpen.set(true);
+      const win = Window.get("main");
+      win?.show();
+      win?.focus();
+    });
+    cleanup(stop);
+  }
+
   return (
     <Window
       id="main"
+      open={mainOpen()}
+      onOpenChange={({ open }) => {
+        if (!open) mainOpen.set(false);
+      }}
       title="Navidog"
       defaultSize={{ width: 1280, height: 800 }}
       titleBar={{
