@@ -19,8 +19,8 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-nsh-core = "0.8.1"
-nsh-base = "0.8.1"
+nsh-core = "0.9.0"
+nsh-base = "0.9.0"
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

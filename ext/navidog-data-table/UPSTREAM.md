@@ -2,12 +2,12 @@
 
 - **Upstream repository**: `https://github.com/longbridge/nsh`
 - **Upstream path**: `crates/nsh-base/src/data_table/` (+ `crates/nsh-base/src/window.rs`)
-- **Upstream version**: `nsh-base v0.8.1`
-- **Upstream commit SHA**: `98b97b1cca7ee1a316e22747458d11c112b44c47`
+- **Upstream version**: `nsh-base v0.9.0`
+- **Upstream commit SHA**: `82eb033376f57ece6285371e779718a2fc0be2a5`
 
 ## Architecture & Merge Policy
 
-All copied upstream files live untouched in `src/data_table/` and `src/window.rs` with the smallest possible import adjustments (`nsh_base::` instead of `crate::`) and minimal extension hooks. All Navidog database spreadsheet extensions live in isolated sibling modules so future upstream pulls from `longbridge/nsh` remain trivial:
+All copied upstream files live in `src/data_table/` and `src/window.rs` with the smallest possible import adjustments (`nsh_base::` instead of `crate::`) and minimal extension hooks. All Navidog database spreadsheet extensions live in isolated sibling modules so future upstream pulls from `longbridge/nsh` remain trivial:
 
 1. `src/editing.rs` — Inline cell editing state machine (Enter / double-click / direct typing, Tab / Shift+Tab / Enter commit-and-advance, Escape cancel, NULL / empty string shortcuts).
 2. `src/multi_selection.rs` — Non-contiguous Cmd/Ctrl multi-selection (disjoint rows, columns, cells) + header/row-number drag range helpers layered cleanly alongside upstream `cellRangeSelectable`.
@@ -17,13 +17,15 @@ All copied upstream files live untouched in `src/data_table/` and `src/window.rs
 ## Local Deltas in Copied Upstream Files
 
 - `src/data_table/columns.rs`: replaced `crate::sort::sort_by_key` with standard `slice::sort_by_key`.
-- `src/data_table/controller.rs`: switched `crate::terminal` -> `nsh_base::terminal`; bound in-process `navidog_db::GridDataset` (`dataset_id`/`dataset_rev`) with O(1) cell text and staged visual flags, O(1) `FxHashMap` `cell_classes` index, and native Rust inline cell editing (`start_edit`/`commit_edit`/`cancel_edit`/`set_cell_null`).
+- `src/data_table/controller.rs`: synced with `nsh-base v0.9.0` (`cell_cursor` hover cursor propagation, WAI-ARIA `tab_edges` + `Tab`/`Shift+Tab` traversal, `Shift+Arrow`/`PageUp`/`PageDown`/`Home`/`End` range extension, `Enter`/`Space` column sorting, `Escape` hit-view blur, scaled-axis `auto_scroll_offset`, `set_clipboard_text`, and `row_hash`). Navidog deltas: `crate::terminal` -> `nsh_base::terminal`; bound in-process `navidog_db::GridDataset` (`dataset_id`/`dataset_rev`) with O(1) cell text and staged visual flags; O(1) `FxHashMap` `cell_classes` index; native Rust inline cell editing (`start_edit`/`commit_edit`/`cancel_edit`/`set_cell_null` + inline-editing key interception); and RFC 4180 CSV clipboard copy with headers (`format_selection_csv`) instead of TSV.
+- `src/data_table/data.rs`: synced with `nsh-base v0.9.0` (`Cell` bit-level numeric equality and `DataTableRows::row_hash` covering every field).
+- `src/data_table/selection.rs`: synced with `nsh-base v0.9.0` (`Nav::extend` for Shift range selection and `Nav::tab` for spreadsheet Tab/Shift+Tab boundary traversal).
 - `src/data_table/parts.rs`: switched `crate::text_view::PartStyle` -> `nsh_base::text_view::PartStyle` and added `row_deleted`, `row_inserted`, `cell_null`, `cell_dirty`, `cell_editor`, and `cell_editor_input` styling parts.
-- `src/data_table/view.rs`: switched `crate::` references to `nsh_base::`, added double-click on column resize handles (`handle(...)`) to invoke `dt.fit_column(&key)`, added pure-Rust dataset row/cell state styling + `tabular_nums`, and rendered the native Rust `input()` inline cell editor in `cell_editor_overlay` above `hit_layer`.
+- `src/data_table/view.rs`: synced with `nsh-base v0.9.0` (hit-layer `.cursor(cell_cursor)` and `Renderer::render_into` row revision hash). Navidog deltas: `crate::` -> `nsh_base::`, double-click on column resize handles (`handle(...)`) to invoke `dt.fit_column(&key)`, pure-Rust dataset row/cell state styling + `tabular_nums`, and native Rust `input()` inline cell editor in `cell_editor_overlay` above `hit_layer` (a bound `GridDataset` uses the dataset revision for `row_hash`).
 - `src/data_table/mod.rs`: renamed exported component to `NavidogDataTable` (avoiding name collision with `nsh/base`'s `DataTable`), added `data_index`/`tabular_nums` column fields, `dataset_id`/`dataset_rev`/`editable` props, `CellEditCommit`/`EditingChange` events, and `start_edit`/`cancel_edit`/`set_cell_null` ref methods.
 
 ## Upgrading from Future `longbridge/nsh` Releases
 
-1. Diff upstream `crates/nsh-base/src/data_table` between `98b97b1cca7ee1a316e22747458d11c112b44c47` and target SHA.
-2. Apply upstream patch cleanly to `src/data_table/` and `src/window.rs`.
-3. Re-verify the 5 small deltas above and run `cargo test -p navidog-data-table`.
+1. Diff upstream `crates/nsh-base/src/data_table` (and `crates/nsh-base/src/window.rs`) between `82eb033376f57ece6285371e779718a2fc0be2a5` and the target SHA.
+2. Apply the upstream patch cleanly to `src/data_table/` and `src/window.rs`.
+3. Re-verify the local deltas above and run `cargo test -p navidog-data-table`.
