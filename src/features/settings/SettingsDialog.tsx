@@ -91,11 +91,6 @@ export function SettingsDialog() {
       >
         {/* Left translucent macOS System Settings sidebar */}
         <View
-          macos={
-            isMac && desktopAvailable
-              ? { backdrop: { material: "sidebar", blending: "behindWindow", state: "followsWindowActiveState" } }
-              : undefined
-          }
           class={`w-48 shrink-0 border-r border-hairline ${
             isMac && desktopAvailable ? "bg-transparent" : "bg-sidebar"
           }`}
@@ -140,10 +135,12 @@ export function SettingsDialog() {
         </View>
 
         {/* Right pane: draggable titlebar + grouped settings cards */}
-        <View class="min-w-0 flex-1 bg-background">
+        <View class="min-w-0 flex-1">
           <View
             desktop={{ windowDrag: true }}
-            class="h-11 shrink-0 flex-row items-center justify-between border-b border-hairline px-5"
+            class={`h-11 shrink-0 flex-row items-center justify-between border-b border-hairline px-5 ${
+              isMac && desktopAvailable ? "bg-transparent" : "bg-background"
+            }`}
           >
             <Text class="text-[14px] font-semibold text-foreground">{activeLabel()}</Text>
             {!desktopAvailable && (
@@ -156,7 +153,7 @@ export function SettingsDialog() {
             )}
           </View>
 
-          <Scroll class="flex-1" contentClass="gap-5 p-5">
+          <Scroll class="flex-1 bg-background" contentClass="gap-5 p-5">
             {tab() === "general" && (
               <View class="gap-5">
                 <SettingsGroup title={t("settings.appearance")}>

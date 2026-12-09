@@ -8,6 +8,8 @@ Navidog pairs Navicat's proven database workbench mental model (navigation tree,
    - Setting `backdrop="sidebar"` on `<Window>` has zero visible effect if child roots paint opaque `bg-background` or `bg-sidebar`.
    - Window roots, sidebars, inspectors, settings navigation rails, and popovers use `bg-transparent` combined with native AppKit `macos={{ backdrop: { material, blending, state } }}` (`material: "sidebar"` with `blending: "behindWindow"` for sidebars/inspectors; `material: "titlebar"` with `blending: "withinWindow"` for unified toolbars; `material: "popover"` for command palettes and dialogs).
    - Opaque `bg-background` belongs strictly on the center document canvas (data grids, SQL editors, object tables) so foreground data retains crisp contrast while surrounding chrome inherits desktop tinting.
+   - The window `backdrop` owns the rounded top and bottom corners. Do not stack a second vibrancy view across that corner band (title bar, status bar, settings title strip); opaque document fills start below the title bar so they do not square the corner off.
+   - Controls drawn on vibrancy (`Button`, `IconButton`, `TextInput`, `SearchInput`, `Select`, `Tabs`) take `glass` and use a `bg-foreground/8`–`/16` wash instead of opaque `bg-card` / `bg-background`. Selected states on those surfaces use `bg-primary/30` so they stay readable on the wash.
 2. **macOS 26 Tahoe Liquid Glass Toolbar Clusters.**
    - Use a unified `48px` `<WindowTitleBar>` (`controlsOffset: { x: 16, y: 17 }`, which automatically reserves the traffic-light inset—never add manual duplicate left spacers).
    - Group related toolbar actions into continuous-squircle pill capsules (`borderRadius: 16`, `borderCurve: "continuous"`, `glassEffect: "regular"` on macOS, graceful translucent fallback elsewhere).
@@ -38,6 +40,7 @@ Navidog pairs Navicat's proven database workbench mental model (navigation tree,
 - **Interactive**: `primary`, `primary-foreground`, `secondary`, `secondary-foreground`, `accent`, `accent-foreground`, `ring`, `input`
 - **Borders**: `border`, `sidebar-border`, `hairline`
 - **Status & Database semantics**: `destructive`, `success`, `warning`, `info`, `dirty`, `inserted`, `deleted`, `pk-badge`, `fk-badge`, `selection`, `selection-border`
+- **SQL syntax**: `syntax-keyword`, `syntax-string`, `syntax-number`, `syntax-comment`, `syntax-function`, `syntax-ident`
 - **Radius**: `--radius: 6px` (compact macOS control radius; containers use `8px–12px`, toolbar clusters use `16px` / `rounded-full`).
 
 ## Motion Tokens

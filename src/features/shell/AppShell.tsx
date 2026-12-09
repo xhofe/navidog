@@ -1,4 +1,4 @@
-import { cleanup, platform, Text, View, type JSX } from "nsh";
+import { cleanup, effect, platform, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -211,6 +211,36 @@ function ObjectsHomePanel() {
 
 /** Compact bottom status bar with live connection dot, global loading indicator, and row/latency metrics. */
 function StatusBar() {
+  effect(() => {
+    const id = activeConnectionId();
+    const status = id ? connectedStatus()[id] : undefined;
+    const cfg = id ? connections().find((c) => c.id === id) : undefined;
+    const connected = Boolean(status);
+    const connectionLabel = cfg
+      ? status
+        ? `${cfg.name} · ${status.version}`
+        : cfg.name
+      : undefined;
+    statusInfo.update((prev) => {
+      const sameConnection =
+        prev.connected === connected && prev.connectionLabel === connectionLabel;
+      if (connected && sameConnection) return prev;
+      if (
+        !connected &&
+        sameConnection &&
+        prev.rowCount === undefined &&
+        prev.elapsedMs === undefined &&
+        prev.pendingChanges === undefined &&
+        prev.message === undefined
+      ) {
+        return prev;
+      }
+      if (!connected) return { connected: false, connectionLabel };
+      if (!sameConnection) return { connected: true, connectionLabel };
+      return { ...prev, connected: true, connectionLabel };
+    });
+  });
+
   const globalBusyLabel = (): string | null => {
     if (Object.keys(connectingIds()).length > 0) return t("app.connecting");
     if (Object.keys(loadingScopes()).length > 0) return t("app.loading");
@@ -219,9 +249,8 @@ function StatusBar() {
 
   return (
     <View
-      macos={{ backdrop: { material: "underWindowBackground", blending: "withinWindow", state: "followsWindowActiveState" } }}
       class={`h-6 flex-row items-center justify-between border-t border-hairline px-3 ${
-        platform.os === "macos" ? "bg-surface-subtle/60" : "bg-surface-subtle"
+        platform.os === "macos" ? "bg-transparent" : "bg-surface-subtle"
       }`}
     >
       <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden pr-2">
@@ -397,8 +426,12 @@ export function AppShell(props: AppShellSlots) {
               : "bg-sidebar"
             : "bg-surface-subtle/80";
           const pillCls = dockTab.active
-            ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/80 bg-card px-2 shadow-xs"
-            : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-accent/70";
+            ? inSideDock
+              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-primary/25 bg-primary/30 px-2"
+              : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/80 bg-card px-2 shadow-xs"
+            : inSideDock
+              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-foreground/10"
+              : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-accent/70";
 
           if (dockTab.panel === NAVIGATOR_PANEL_ID) {
             return (
