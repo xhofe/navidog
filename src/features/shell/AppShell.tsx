@@ -216,28 +216,20 @@ function StatusBar() {
     const status = id ? connectedStatus()[id] : undefined;
     const cfg = id ? connections().find((c) => c.id === id) : undefined;
     const connected = Boolean(status);
+    const connectionId = id ?? undefined;
     const connectionLabel = cfg
       ? status
         ? `${cfg.name} · ${status.version}`
         : cfg.name
       : undefined;
     statusInfo.update((prev) => {
-      const sameConnection =
-        prev.connected === connected && prev.connectionLabel === connectionLabel;
-      if (connected && sameConnection) return prev;
-      if (
-        !connected &&
-        sameConnection &&
-        prev.rowCount === undefined &&
-        prev.elapsedMs === undefined &&
-        prev.pendingChanges === undefined &&
-        prev.message === undefined
-      ) {
-        return prev;
+      const sameSession = prev.connectionId === connectionId && prev.connected === connected;
+      if (sameSession && prev.connectionLabel === connectionLabel) return prev;
+      if (sameSession) return { ...prev, connectionLabel };
+      if (!connected) {
+        return { connectionId, connected: false, connectionLabel };
       }
-      if (!connected) return { connected: false, connectionLabel };
-      if (!sameConnection) return { connected: true, connectionLabel };
-      return { ...prev, connected: true, connectionLabel };
+      return { connectionId, connected: true, connectionLabel };
     });
   });
 
@@ -427,7 +419,7 @@ export function AppShell(props: AppShellSlots) {
             : "bg-surface-subtle/80";
           const pillCls = dockTab.active
             ? inSideDock
-              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-primary/25 bg-primary/30 px-2"
+              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/60 bg-foreground/12 px-2"
               : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/80 bg-card px-2 shadow-xs"
             : inSideDock
               ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-foreground/10"

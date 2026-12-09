@@ -1,4 +1,4 @@
-import { effect, signal, Storage } from "nsh";
+import { cleanup, effect, signal, Storage } from "nsh";
 import { setLocale } from "nsh/i18n";
 import {
   applyAppearanceAndAccent,
@@ -70,5 +70,10 @@ export function bindSettingsEffects(): void {
     const s = settings();
     applyAppearanceAndAccent(s.appearance, s.accent);
     setLocale(s.language === "system" ? null : s.language);
+  });
+  // The effect is owned by the caller. A Dock reopen mounts a new shell after
+  // the previous one disposed this effect, so the next caller must bind again.
+  cleanup(() => {
+    effectsBound = false;
   });
 }
