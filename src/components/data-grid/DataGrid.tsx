@@ -78,6 +78,30 @@ export interface DataGridProps {
   class?: string;
 }
 
+/**
+ * Moves a visible column inside the full model order the way the native
+ * table does: pull it out, then insert it at the target column (before it
+ * when moving left, after it when moving right). Hidden columns stay put.
+ */
+function moveVisibleColumn(
+  order: string[],
+  hidden: ReadonlySet<string>,
+  from: number,
+  to: number,
+): string[] {
+  const visible = order.filter((name) => !hidden.has(name));
+  if (from < 0 || to < 0 || from >= visible.length || to >= visible.length || from === to) {
+    return order;
+  }
+  const moved = visible[from]!;
+  const target = visible[to]!;
+  const next = order.filter((name) => name !== moved);
+  const targetAt = next.indexOf(target);
+  if (targetAt < 0) return order;
+  next.splice(to < from ? targetAt : targetAt + 1, 0, moved);
+  return next;
+}
+
 let nextGridScopeSeq = 1;
 
 /**
@@ -146,6 +170,14 @@ export function DataGrid(props: DataGridProps) {
 
   /** `column` is a definition index into `modelColumns` (the array passed to the table). */
   const origColIndex = (column: number): number => modelColumns()[column]?.origIdx ?? column;
+
+  /** Visible display index of a definition index, for paste (which walks visible columns). */
+  const displayIndexOf = (def: number): number => {
+    const name = modelColumns()[def]?.col.name;
+    if (!name) return 0;
+    const at = displayColumns().findIndex((entry) => entry.col.name === name);
+    return at < 0 ? 0 : at;
+  };
 
   const fontSize = () => settings().gridFontSize || 12;
 
@@ -261,7 +293,8 @@ export function DataGrid(props: DataGridProps) {
     const sel = selection();
     const disp = displayColumns();
     const anchorRow = sel?.range?.start.row ?? sel?.row ?? 0;
-    const anchorCol = sel?.range?.start.column ?? sel?.column ?? 0;
+    const anchorDef = sel?.range?.start.column ?? sel?.column ?? 0;
+    const anchorCol = displayIndexOf(anchorDef);
     const displayToOrig = disp.map((d) => d.origIdx);
     const stats = nativeApi.pasteDatasetTsv(dsId, text, anchorRow, anchorCol, displayToOrig, true);
     props.onDatasetMutated?.({
@@ -441,27 +474,27 @@ export function DataGrid(props: DataGridProps) {
           header: "border-b border-border/80 bg-surface-subtle/90",
           headerCell: "border-r border-hairline px-2 text-xs font-medium text-foreground",
           headerCellSorted: "bg-accent/50",
-          headerCellSelected: "bg-primary/28 text-primary",
+          headerCellSelected: "bg-primary/18 text-primary",
           sortIndicator: "rounded-[4px] hover:bg-accent active:bg-accent/80 transition-colors duration-120",
           sortAscending: "text-muted-foreground/45 selected:text-primary",
           sortDescending: "text-muted-foreground/45 selected:text-primary",
           row: "border-b border-hairline/50",
           rowOdd: "bg-surface-subtle/40",
           rowHover: "bg-accent/35",
-          rowSelected: "bg-selection",
+          rowSelected: "bg-primary/14",
           rowDeleted: "bg-deleted/70 opacity-60",
           rowInserted: "bg-inserted/70",
           cell: "border-r border-hairline/50 px-2 font-mono text-foreground",
           cellNull: "italic text-muted-foreground/70",
           cellDirty: "bg-dirty/80 font-medium",
-          cellSelected: "bg-selection",
-          cellColumnSelected: "bg-selection",
+          cellSelected: "bg-primary/16",
+          cellColumnSelected: "bg-primary/14",
           cellEditor: "border-[1.5px] border-primary bg-card px-2 shadow-sm rounded-[4px]",
           cellEditorInput: "bg-transparent font-mono text-foreground",
           rowHeader: "border-r border-hairline bg-surface-subtle/60 font-mono text-[11px] text-muted-foreground",
-          rowHeaderHighlighted: "bg-selection text-foreground",
+          rowHeaderHighlighted: "bg-primary/15 text-foreground",
           rowHeaderCorner: "border-r border-b border-hairline bg-surface-subtle/90",
-          selectionFill: "bg-selection",
+          selectionFill: "bg-primary/14",
           selectionOutline: "border border-primary",
         }}
         renderHeaderCell={(header) => {
@@ -611,33 +644,15 @@ export function DataGrid(props: DataGridProps) {
           }
           if (props.onSortsChange && ev.shift) handleSortToggle(entry.col.name, true);
         }}
-        onColumnMove={({ from, to, order }) => {
-          const visible =
-            order.length > 0 ? [...order] : displayColumns().map((d) => d.col.name);
-          if (order.length === 0) {
-            if (from < 0 || from >= visible.length || to < 0 || to >= visible.length) return;
-            const [moved] = visible.splice(from, 1);
-            if (!moved) return;
-            visible.splice(to, 0, moved);
-          }
-          const hidden = hiddenCols();
-          const prev = modelColumns().map((d) => d.col.name);
-          const visibleSet = new Set(visible);
-          const next = [...visible];
-          for (const name of prev) {
-            if (!hidden.has(name) || next.includes(name)) continue;
-            const prevIdx = prev.indexOf(name);
-            let at = next.length;
-            for (let i = prevIdx + 1; i < prev.length; i++) {
-              const follower = prev[i];
-              if (!follower || !visibleSet.has(follower)) continue;
-              const idx = next.indexOf(follower);
-              if (idx >= 0) at = idx;
-              break;
-            }
-            next.splice(at, 0, name);
-          }
-          customOrder.set(next);
+        onColumnMove={({ from, to }) => {
+          customOrder.set(
+            moveVisibleColumn(
+              modelColumns().map((d) => d.col.name),
+              hiddenCols(),
+              from,
+              to,
+            ),
+          );
         }}
         onSortChange={({ sort }) => {
           if (!props.onSortsChange) return;
