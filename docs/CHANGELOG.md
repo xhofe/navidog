@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Tighten the credential-vault unlock dialog so the prompt, password field, and actions sit together without a spare gap.- Show a hidden data-grid column again in its previous place instead of appending it.
+- Tint only the active document tab's icon; inactive tabs, including Objects, stay muted.- Tighten the credential-vault unlock dialog so the prompt, password field, and actions sit together without a spare gap.- Show a hidden data-grid column again in its previous place instead of appending it.
 - Keep sidebar connection icons and the status bar in sync when connecting again, and reopen the main window from the Dock after it is closed.
 - Use a stronger Ask/Agent selection, SQL colors, and row selection, and draw sidebar controls as translucent washes on the frosted-glass surface.
 - Match toolbar capsule corners to the controls inside them, and keep selected states on a neutral wash instead of the accent.

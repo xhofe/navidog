@@ -462,7 +462,7 @@ export function AppShell(props: AppShellSlots) {
                   class={pillCls}
                   onContextMenu={(e) => openTabContextMenu(OBJECTS_HOME_TAB_ID, e.pagePosition)}
                 >
-                  <Icon name="layers" size={12} tone="primary" />
+                  <Icon name="layers" size={12} tone={dockTab.active ? "primary" : "muted-foreground"} />
                   <Text class="text-xs font-medium text-foreground">
                     {t("app.objects_tab")}
                   </Text>
@@ -480,7 +480,7 @@ export function AppShell(props: AppShellSlots) {
               >
                 {tab && (
                   <>
-                    <Icon name={tabIcon(tab)} size={12} tone="muted-foreground" />
+                    <Icon name={tabIcon(tab)} size={12} tone={dockTab.active ? "primary" : "muted-foreground"} />
                     <Text class="text-xs text-foreground">
                       {formatTabLabel(tab.title)}
                     </Text>
