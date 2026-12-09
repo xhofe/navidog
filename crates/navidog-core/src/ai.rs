@@ -203,12 +203,13 @@ pub struct AiToolCallRecord {
     pub approved: Option<bool>,
 }
 
-/// Ordered reasoning or tool-call step recorded inside an assistant turn.
+/// Ordered output segment recorded inside an assistant turn (thinking, tool call, or visible answer text).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AiReasoningStep {
     Reasoning { text: String },
     ToolCall { call: AiToolCallRecord },
+    Text { text: String },
 }
 
 /// Optional token usage metadata returned by the model.
@@ -639,7 +640,7 @@ mod tests {
         let store = AiStore::new(&dir);
 
         let mut c1 = AiConversation::new("conn-a", Some("app".into()), None, AiMode::Agent, "Chat A");
-        let mut assistant = AiChatMessage::assistant("Done");
+        let mut assistant = AiChatMessage::assistant("Intro\n\nDone");
         assistant.steps.push(AiReasoningStep::Reasoning {
             text: "Inspecting orders table first.".into(),
         });
@@ -654,6 +655,15 @@ mod tests {
                 approved: Some(true),
             },
         });
+        assistant.steps.push(AiReasoningStep::Text {
+            text: "Intro".into(),
+        });
+        assistant.steps.push(AiReasoningStep::Reasoning {
+            text: "Checking details next.".into(),
+        });
+        assistant.steps.push(AiReasoningStep::Text {
+            text: "Done".into(),
+        });
         c1.messages.push(AiChatMessage::user("check orders", vec![]));
         c1.messages.push(assistant);
 
@@ -667,12 +677,24 @@ mod tests {
         assert_eq!(list_a[0].title, "Chat A");
 
         let loaded_a = store.load_conversation(&c1.id).unwrap().unwrap();
-        assert_eq!(loaded_a.messages[1].steps.len(), 2);
+        assert_eq!(loaded_a.messages[1].steps.len(), 5);
         let pruned_out = match &loaded_a.messages[1].steps[1] {
             AiReasoningStep::ToolCall { call } => call.output.as_deref().unwrap(),
             other => panic!("expected toolCall step, got {other:?}"),
         };
         assert!(pruned_out.contains("pruned"));
+        assert!(matches!(
+            &loaded_a.messages[1].steps[2],
+            AiReasoningStep::Text { text } if text == "Intro"
+        ));
+        assert!(matches!(
+            &loaded_a.messages[1].steps[3],
+            AiReasoningStep::Reasoning { text } if text == "Checking details next."
+        ));
+        assert!(matches!(
+            &loaded_a.messages[1].steps[4],
+            AiReasoningStep::Text { text } if text == "Done"
+        ));
 
         let list_b = store.list_conversations("conn-b").unwrap();
         assert_eq!(list_b.len(), 1);
