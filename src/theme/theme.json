@@ -51,8 +51,14 @@
       "null-text": "#8E8E93",
       "pk-badge": "#C67A00",
       "fk-badge": "#007AFF",
-      "selection": "#D9EBFF",
-      "selection-border": "#007AFF"
+      "selection": "#B7D9FF",
+      "selection-border": "#007AFF",
+      "syntax-keyword": "#9B2393",
+      "syntax-string": "#C41A16",
+      "syntax-number": "#1C00CF",
+      "syntax-comment": "#5C6B78",
+      "syntax-function": "#1A6B62",
+      "syntax-ident": "#2F5D8A"
     },
     "dark": {
       "background": "#1E1E20",
@@ -99,8 +105,14 @@
       "null-text": "#7C7C84",
       "pk-badge": "#FFB547",
       "fk-badge": "#64A8FF",
-      "selection": "#1C3B63",
-      "selection-border": "#0A84FF"
+      "selection": "#1E4E86",
+      "selection-border": "#0A84FF",
+      "syntax-keyword": "#FC5FA3",
+      "syntax-string": "#FC6A5D",
+      "syntax-number": "#D0BF69",
+      "syntax-comment": "#8B98A5",
+      "syntax-function": "#67B7A4",
+      "syntax-ident": "#8EC8FF"
     }
   }
 }

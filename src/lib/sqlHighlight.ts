@@ -245,6 +245,17 @@ function lexSqlLine(line: string, stateIn: number): LineLexResult {
   return { tokens, stateOut: state };
 }
 
+const TOKEN_CLASS: Record<EditorToken, string> = {
+  keyword: "text-syntax-keyword font-medium",
+  string: "text-syntax-string",
+  number: "text-syntax-number",
+  comment: "text-syntax-comment italic",
+  built: "text-syntax-function",
+  attr: "text-syntax-ident",
+  title: "text-syntax-keyword font-medium",
+  deletion: "text-destructive line-through",
+};
+
 function lineTokensToDecorations(lineIdx: number, tokens: LineToken[]): EditorDecoration[] {
   const out: EditorDecoration[] = new Array(tokens.length);
   for (let idx = 0; idx < tokens.length; idx++) {
@@ -255,6 +266,7 @@ function lineTokensToDecorations(lineIdx: number, tokens: LineToken[]): EditorDe
         end: { line: lineIdx, column: t.endCol },
       },
       token: t.token,
+      class: TOKEN_CLASS[t.token],
     };
   }
   return out;

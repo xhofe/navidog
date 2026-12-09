@@ -58,7 +58,7 @@ export function CodeEditor(props: CodeEditorProps) {
       classes={{
         gutter: "bg-surface-subtle border-r border-hairline text-muted-foreground",
         activeLine: "bg-accent/35",
-        selection: "bg-selection",
+        selection: "bg-selection text-foreground",
         ...own.classes,
       }}
     />

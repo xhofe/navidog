@@ -12,6 +12,8 @@ export interface AppButtonProps extends Omit<BaseButtonProps, "children"> {
   icon?: IconName;
   iconRight?: IconName;
   label?: string;
+  /** Translucent fill for a control sitting on vibrancy instead of an opaque card. */
+  glass?: boolean;
   children?: JSX.Element;
 }
 
@@ -26,6 +28,16 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
     "bg-transparent hover:bg-accent/70 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
   danger:
     "bg-destructive shadow-xs hover:opacity-90 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
+};
+
+/** Same variants, without an opaque card fill, so vibrancy shows through. */
+const GLASS_VARIANT_CLASSES: Partial<Record<ButtonVariant, string>> = {
+  secondary:
+    "bg-foreground/10 border border-border/50 hover:bg-foreground/16 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
+  outline:
+    "bg-foreground/8 border border-border/50 hover:bg-foreground/14 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
+  ghost:
+    "bg-transparent hover:bg-foreground/10 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
 };
 
 const TEXT_CLASSES: Record<ButtonVariant, string> = {
@@ -70,6 +82,7 @@ export function Button(props: AppButtonProps) {
     "icon",
     "iconRight",
     "label",
+    "glass",
     "children",
     "class",
     "style",
@@ -77,12 +90,14 @@ export function Button(props: AppButtonProps) {
   ]);
   const variant = () => own.variant ?? "secondary";
   const size = () => own.size ?? "sm";
+  const variantClass = () =>
+    (own.glass ? GLASS_VARIANT_CLASSES[variant()] : undefined) ?? VARIANT_CLASSES[variant()];
 
   return (
     <BaseButton
       {...rest}
       onPress={() => own.onPress?.()}
-      class={`flex-row items-center justify-center transition-all duration-120 ${VARIANT_CLASSES[variant()]} ${SIZE_CLASSES[size()]} ${own.class ?? ""}`}
+      class={`flex-row items-center justify-center transition-all duration-120 ${variantClass()} ${SIZE_CLASSES[size()]} ${own.class ?? ""}`}
       style={[{ borderCurve: "continuous" }, own.style ?? null]}
     >
       <If when={rest.busy}>
@@ -111,6 +126,8 @@ export interface IconButtonProps extends Omit<BaseButtonProps, "children" | "acc
   variant?: "ghost" | "outline" | "secondary" | "primary";
   active?: boolean;
   tone?: IconTone;
+  /** Translucent fill for a control sitting on vibrancy instead of an opaque card. */
+  glass?: boolean;
 }
 
 const ICON_BTN_SIZES: Record<ButtonSize, string> = {
@@ -130,12 +147,15 @@ export function IconButton(props: IconButtonProps) {
     "variant",
     "active",
     "tone",
+    "glass",
     "class",
     "style",
     "onPress",
   ]);
   const size = () => own.size ?? "sm";
   const variant = () => own.variant ?? "ghost";
+  const variantClass = () =>
+    (own.glass ? GLASS_VARIANT_CLASSES[variant()] : undefined) ?? VARIANT_CLASSES[variant()];
   const tone = (): IconTone => {
     if (own.tone) return own.tone;
     if (variant() === "primary") return "primary-foreground";
@@ -156,8 +176,8 @@ export function IconButton(props: IconButtonProps) {
           </BaseTooltip>
         ) : undefined
       }
-      class={`items-center justify-center transition-all duration-120 ${ICON_BTN_SIZES[size()]} ${VARIANT_CLASSES[variant()]} ${
-        own.active ? "bg-accent/90" : ""
+      class={`items-center justify-center transition-all duration-120 ${ICON_BTN_SIZES[size()]} ${variantClass()} ${
+        own.active ? (own.glass ? "bg-primary/30" : "bg-accent/90") : ""
       } ${own.class ?? ""}`}
       style={[{ borderCurve: "continuous" }, own.style ?? null]}
     >

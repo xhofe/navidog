@@ -106,6 +106,7 @@ export function InspectorPanel() {
           {/* Compact segmented switcher at top (Navicat style) */}
           <View class="border-b border-hairline px-2.5 py-1.5">
             <Tabs
+              glass
               value={effectiveTab()}
               onChange={(v) => inspectorActiveTab.set(v as InspectorTabId)}
               items={tabItems()}
@@ -318,7 +319,7 @@ export function InspectorPanel() {
                           <Each of={item().metadata?.columns ?? []} key={(c) => c.name}>
                             {(col) => (
                               <View
-                                class="border border-hairline bg-card/80 px-2.5 py-1.5"
+                                class="border border-hairline bg-foreground/8 px-2.5 py-1.5"
                                 style={{ borderRadius: 7, borderCurve: "continuous" }}
                               >
                                 <View class="flex-row items-center justify-between gap-2">
@@ -429,7 +430,7 @@ function RowDetailField(props: {
   return (
     <View
       class={`gap-1.5 border px-2.5 py-2 ${
-        props.dirty ? "border-warning/60 bg-dirty/35" : "border-hairline bg-card/80"
+        props.dirty ? "border-warning/60 bg-dirty/35" : "border-hairline bg-foreground/8"
       }`}
       style={{ borderRadius: 7, borderCurve: "continuous" }}
     >
@@ -484,6 +485,7 @@ function RowDetailField(props: {
       <If when={props.editable && !isBytes()}>
         <View class="flex-row items-start gap-1">
           <TextInput
+            glass
             value={draft()}
             size="xs"
             monospace

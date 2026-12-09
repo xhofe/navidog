@@ -162,7 +162,7 @@ export function AiAssistantPanel() {
       </View>
 
       {/* Active scope / connection policy strip */}
-      <View class="min-w-0 flex-row items-center justify-between gap-2 overflow-hidden border-b border-hairline bg-surface-subtle/60 px-2.5 py-1">
+      <View class="min-w-0 flex-row items-center justify-between gap-2 overflow-hidden border-b border-hairline bg-transparent px-2.5 py-1">
         <View class="min-w-0 flex-1 flex-row items-center gap-1.5 overflow-hidden">
           <Icon
             name={conn() ? "database" : "globe"}
