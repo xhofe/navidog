@@ -1,4 +1,5 @@
 import { Scroll, Text, View } from "nsh";
+import { TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Badge, Button, Icon } from "../../components";
 import { type PendingAiApproval } from "../../stores/ai";
@@ -70,13 +71,30 @@ export function AiApprovalCard(props: AiApprovalCardProps) {
       </Text>
 
       <View
-        class="max-h-36 rounded-md border border-border/70 bg-background/90 p-2"
+        class="max-h-36 overflow-hidden rounded-md border border-border/70 bg-background/90"
         style={{ borderCurve: "continuous" }}
       >
-        <Scroll>
-          <Text class="font-mono text-[11px] leading-relaxed text-foreground">
-            {props.approval.sql}
-          </Text>
+        <Scroll class="min-w-0">
+          <TextView
+            document={{
+              blocks: [
+                {
+                  type: "codeBlock",
+                  language: "sql",
+                  code: props.approval.sql,
+                  wrap: true,
+                },
+              ],
+            }}
+            selectable
+            codeBlockLanguageLabel={false}
+            codeBlockScrollbar={false}
+            classes={{
+              root: "m-0 p-0",
+              codeBlock: "m-0 rounded-none border-0 bg-transparent p-0",
+              codeBlockCode: "font-mono text-[11px] leading-relaxed p-2",
+            }}
+          />
         </Scroll>
       </View>
 
