@@ -1871,7 +1871,12 @@ impl NavidogAi {
                 Ok(updated) => return to_json(&enrich_ai_profiles(updated)),
                 Err(err) => {
                     if let Some(old) = prev_key {
-                        let _ = vault.set_named_secret(&slot, &old);
+                        if let Err(restore_err) = vault.set_named_secret(&slot, &old) {
+                            return Err(format!(
+                                "Failed to save AI profile ({err:#}), and failed to restore the cleared API key ({}). Please re-enter the API key.",
+                                format_vault_err(restore_err)
+                            ));
+                        }
                     }
                     return Err(format!("{err:#}"));
                 }

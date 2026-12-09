@@ -234,7 +234,19 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
             match item {
                 Ok(ChatStreamEvent::Chunk(chunk)) => {
                     if !chunk.content.is_empty() {
+                        let starting_new_text_segment = !matches!(
+                            assistant_record.steps.last(),
+                            Some(AiReasoningStep::Text { .. })
+                        );
+                        if starting_new_text_segment
+                            && !accumulated_text.is_empty()
+                            && !accumulated_text.ends_with('\n')
+                            && !chunk.content.starts_with('\n')
+                        {
+                            accumulated_text.push_str("\n\n");
+                        }
                         accumulated_text.push_str(&chunk.content);
+                        append_text_step(&mut assistant_record.steps, &chunk.content);
                         (ctx.emit)(AiStreamEvent::TextDelta {
                             delta: chunk.content,
                         });
@@ -357,7 +369,14 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
                         ) => Some(res),
                     };
                     match tool_res {
-                        None => (None, Some("Cancelled by user".into()), Some(true)),
+                        None => (
+                            None,
+                            Some(
+                                "Turn cancelled while tool was executing; it may have completed, so verify state before retrying."
+                                    .into(),
+                            ),
+                            Some(true),
+                        ),
                         Some(Ok(out)) => (Some(out), None, Some(true)),
                         Some(Err(err)) => (None, Some(err.to_string()), Some(true)),
                     }
@@ -512,6 +531,16 @@ fn append_reasoning_step(steps: &mut Vec<AiReasoningStep>, delta: &str) {
     }
 }
 
+fn append_text_step(steps: &mut Vec<AiReasoningStep>, delta: &str) {
+    if let Some(AiReasoningStep::Text { text }) = steps.last_mut() {
+        text.push_str(delta);
+    } else {
+        steps.push(AiReasoningStep::Text {
+            text: delta.to_owned(),
+        });
+    }
+}
+
 fn save_partial_assistant(
     store: &AiStore,
     conv: &mut AiConversation,
@@ -547,7 +576,7 @@ fn build_history_messages(messages: &[AiChatMessage]) -> Vec<ChatMessage> {
                     .iter()
                     .filter_map(|s| match s {
                         AiReasoningStep::ToolCall { call } => Some(call),
-                        AiReasoningStep::Reasoning { .. } => None,
+                        AiReasoningStep::Reasoning { .. } | AiReasoningStep::Text { .. } => None,
                     })
                     .collect();
                 if !tool_calls.is_empty() {
