@@ -9,6 +9,9 @@
   "capabilities": {
     "application": true,
     "clipboard": true,
+    "openUrl": {
+      "schemes": ["https", "http", "mailto"]
+    },
     "windows": {
       "kinds": [
         "normal",

@@ -1,5 +1,11 @@
 import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, TextView, type EditorToken, type TextViewCodeBlock } from "nsh/base";
+import {
+  Button as BaseButton,
+  TextView,
+  type EditorToken,
+  type TextViewClasses,
+  type TextViewCodeBlock,
+} from "nsh/base";
 import { t } from "nsh/i18n";
 import { Badge, Button, ErrorBanner, Icon, IconButton, Spinner } from "../../components";
 import {
@@ -27,6 +33,20 @@ import {
 } from "../../stores/ai";
 import { openSettings } from "../../stores/workspace";
 import { AiApprovalCard } from "./AiApprovalCard";
+
+/** Compact sidebar typography overrides for TextView (scales default 15pt/27pt reading styles down to 12px). */
+const AI_MARKDOWN_CLASSES: TextViewClasses = {
+  root: "min-w-0 text-xs leading-relaxed text-foreground",
+  paragraph: "text-xs leading-relaxed text-foreground my-1",
+  heading: "font-semibold text-foreground mt-2.5 mb-1 first:mt-0",
+  heading1: "text-sm leading-5",
+  heading2: "text-[13px] leading-5",
+  heading3: "text-xs leading-4",
+  heading4: "text-xs leading-4",
+  heading5: "text-xs leading-4",
+  heading6: "text-xs leading-4 text-muted-foreground",
+  code: "font-mono text-[11px] leading-4 bg-muted/80 px-1 py-0.5 rounded",
+};
 
 function isSqlLanguage(lang?: string): boolean {
   if (!lang) return false;
@@ -321,11 +341,8 @@ function MessageBubble(props: { message: AiChatMessage }) {
             <TextView
               markdown={props.message.content}
               selectable
-              classes={{
-                root: "min-w-0 text-xs leading-relaxed text-foreground",
-                paragraph: "text-xs leading-relaxed text-foreground my-1",
-                code: "font-mono text-[11px] bg-muted/80 px-1 py-0.5 rounded",
-              }}
+              links="open"
+              classes={AI_MARKDOWN_CLASSES}
               renderCodeBlock={(block) => <CodeBlockCard block={block} />}
             />
           </If>
@@ -436,13 +453,12 @@ export function AiMessageList(props: AiMessageListProps) {
                 markdown={aiStreamText()}
                 options={{ streaming: true }}
                 selectable
-                classes={{
-                  root: "min-w-0 text-xs leading-relaxed text-foreground",
-                  paragraph: "text-xs leading-relaxed text-foreground my-1",
-                  code: "font-mono text-[11px] bg-muted/80 px-1 py-0.5 rounded",
-                }}
+                links="open"
+                classes={AI_MARKDOWN_CLASSES}
                 streamingCaret={
-                  <View class="inline-block h-3 w-1.5 rounded-sm bg-primary/80" />
+                  aiPendingApproval() ? undefined : (
+                    <View class="ml-0.5 h-3 w-1.5 rounded-sm bg-primary/80" />
+                  )
                 }
                 renderCodeBlock={(block) => <CodeBlockCard block={block} />}
               />
