@@ -19,6 +19,8 @@ export interface AppSelectProps {
   searchable?: boolean;
   disabled?: boolean;
   size?: "xs" | "sm";
+  /** Translucent fill for a field sitting on vibrancy instead of an opaque card. */
+  glass?: boolean;
   class?: string;
 }
 
@@ -50,7 +52,11 @@ export function Select(props: AppSelectProps) {
       trigger={
         <View
           tooltip={currentLabel() ? <AppTooltip text={currentLabel()} /> : undefined}
-          class={`min-w-0 flex-row items-center justify-between overflow-hidden rounded-(--radius) border border-input bg-background hover:bg-accent/50 focus-visible:border-ring disabled:opacity-45 ${
+          class={`min-w-0 flex-row items-center justify-between overflow-hidden rounded-(--radius) border focus-visible:border-ring disabled:opacity-45 ${
+            props.glass
+              ? "border-border/50 bg-foreground/8 hover:bg-foreground/14"
+              : "border-input bg-background hover:bg-accent/50"
+          } ${
             isXs() ? "h-6 gap-1.5 px-2" : "h-7 gap-2 px-2.5"
           }`}
         >

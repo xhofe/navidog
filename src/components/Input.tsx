@@ -10,6 +10,8 @@ export interface TextInputProps extends Omit<BaseInputProps, "onChange"> {
   invalid?: boolean;
   monospace?: boolean;
   size?: "xs" | "sm" | "md";
+  /** Translucent fill for a field sitting on vibrancy instead of an opaque card. */
+  glass?: boolean;
 }
 
 const INPUT_SIZE_CLASSES = {
@@ -20,7 +22,7 @@ const INPUT_SIZE_CLASSES = {
 
 /** Styled single-line or multiline text input wrapping `nsh/base` Input. */
 export function TextInput(props: TextInputProps) {
-  const [own, rest] = split(props, ["value", "onChange", "invalid", "monospace", "size", "class"]);
+  const [own, rest] = split(props, ["value", "onChange", "invalid", "monospace", "size", "glass", "class"]);
   const size = () => own.size ?? "sm";
 
   return (
@@ -29,10 +31,12 @@ export function TextInput(props: TextInputProps) {
       value={own.value}
       onChange={({ value }) => own.onChange(value)}
       accessibilityState={{ invalid: !!own.invalid }}
-      class={`rounded-[7px] border bg-card text-foreground placeholder:text-muted-foreground transition-colors duration-120 ${
+      class={`rounded-[7px] border text-foreground placeholder:text-muted-foreground transition-colors duration-120 ${
+        own.glass ? "border-border/50 bg-foreground/8" : "border-border bg-card"
+      } ${
         rest.multiline ? "min-h-20 p-2 text-xs" : INPUT_SIZE_CLASSES[size()]
       } ${own.monospace ? "font-mono" : ""} ${
-        own.invalid ? "border-destructive" : "border-border focus-visible:border-primary"
+        own.invalid ? "border-destructive" : "focus-visible:border-primary"
       } ${own.class ?? ""}`}
       style={{ borderCurve: "continuous" }}
     />
@@ -46,6 +50,8 @@ export interface SearchInputProps {
   accessibilityLabel?: string;
   onSubmit?: () => void;
   ref?: (node: InputRef) => void;
+  /** Translucent fill for a field sitting on vibrancy instead of an opaque card. */
+  glass?: boolean;
   class?: string;
 }
 
@@ -53,9 +59,9 @@ export interface SearchInputProps {
 export function SearchInput(props: SearchInputProps) {
   return (
     <View
-      class={`h-7 flex-row items-center gap-1.5 rounded-[7px] border border-border/80 bg-card px-2 focus-within:border-primary ${
-        props.class ?? ""
-      }`}
+      class={`h-7 flex-row items-center gap-1.5 rounded-[7px] border px-2 focus-within:border-primary ${
+        props.glass ? "border-border/50 bg-foreground/8" : "border-border/80 bg-card"
+      } ${props.class ?? ""}`}
       style={{ borderCurve: "continuous" }}
     >
       <Icon name="search" size={13} tone="muted-foreground" />

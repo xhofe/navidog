@@ -204,7 +204,8 @@ export function AiComposer(props: AiComposerProps) {
             ? t("ai.disabled_placeholder")
             : t("ai.prompt_placeholder")
         }
-        class="min-h-[60px] max-h-32 bg-background/90"
+        glass
+        class="min-h-[60px] max-h-32"
       />
 
       {/* Controls row 1: @ mention + Ask/Agent + Approval tier */}
@@ -225,6 +226,7 @@ export function AiComposer(props: AiComposerProps) {
             trigger={
               <Button
                 testID="ai-mention-btn"
+                glass
                 size="xs"
                 variant="outline"
                 label="@"
@@ -287,20 +289,22 @@ export function AiComposer(props: AiComposerProps) {
 
           {/* Ask / Agent mode toggle */}
           <View
-            class="flex-row items-center rounded-md border border-border/80 bg-surface-subtle p-0.5"
+            class="flex-row items-center rounded-md border border-border/50 bg-foreground/10 p-0.5"
             style={{ borderCurve: "continuous" }}
           >
             {(["ask", "agent"] as AiMode[]).map((m) => (
               <BaseButton
                 testID={`ai-mode-${m}`}
                 onPress={() => setAiMode(m)}
-                class={`rounded-[4px] px-2 py-0.5 ${
-                  aiMode() === m ? "bg-card shadow-xs" : ""
+                class={`rounded-[5px] px-2 py-0.5 ${
+                  aiMode() === m ? "bg-primary/35" : "hover:bg-foreground/10"
                 }`}
               >
                 <Text
-                  class={`text-[11px] font-medium ${
-                    aiMode() === m ? "text-foreground" : "text-muted-foreground"
+                  class={`text-[11px] ${
+                    aiMode() === m
+                      ? "font-semibold text-primary"
+                      : "font-medium text-muted-foreground"
                   }`}
                 >
                   {m === "ask" ? t("ai.mode_ask") : t("ai.mode_agent")}
@@ -313,6 +317,7 @@ export function AiComposer(props: AiComposerProps) {
         <If when={aiMode() === "agent"}>
           <View class="w-28">
             <Select
+              glass
               size="xs"
               accessibilityLabel={t("ai.approval_mode_label")}
               value={aiApprovalMode()}
@@ -332,6 +337,7 @@ export function AiComposer(props: AiComposerProps) {
             when={aiProfiles().length > 0}
             else={
               <Button
+                glass
                 size="xs"
                 variant="outline"
                 icon="settings"
@@ -341,6 +347,7 @@ export function AiComposer(props: AiComposerProps) {
             }
           >
             <Select
+              glass
               size="xs"
               searchable
               accessibilityLabel={t("ai.profile_label")}

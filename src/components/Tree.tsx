@@ -11,7 +11,7 @@ export function NavTree(props: NavTreeProps) {
       {...rest}
       class={`flex-1 bg-transparent ${own.class ?? ""}`}
       listClass={`py-1.5 ${own.listClass ?? ""}`}
-      itemClass={`group h-[27px] flex-col items-stretch rounded-[6px] mx-2 transition-colors duration-100 hover:bg-sidebar-accent/65 selected:bg-sidebar-accent focus-visible:border focus-visible:border-sidebar-ring disabled:opacity-45 ${
+      itemClass={`group h-[27px] flex-col items-stretch rounded-[6px] mx-2 transition-colors duration-100 hover:bg-sidebar-accent/80 selected:bg-primary/28 focus-visible:border focus-visible:border-sidebar-ring disabled:opacity-45 ${
         own.itemClass ?? ""
       }`}
     />
