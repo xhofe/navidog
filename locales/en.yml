@@ -193,8 +193,9 @@ security:
   new_password: New Master Password
   confirm_password: Confirm Master Password
   password_mismatch: Passwords do not match.
-  unlock_title: Unlock Navidog Vault
-  unlock_prompt: Enter your single Master Password to unlock all saved database credentials for this session.
+  unlock_title: Unlock Vault
+  unlock_prompt: Enter your Master Password to unlock saved connection credentials for this session.
+  unlock_field: Master Password
   unlock_cta: Unlock
   lock_cta: Lock Now
   updated_notice: Master password settings updated.

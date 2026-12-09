@@ -193,8 +193,9 @@ security:
   new_password: 新主密码
   confirm_password: 确认新主密码
   password_mismatch: 两次输入的主密码不一致。
-  unlock_title: 解锁 Navidog 凭据库
-  unlock_prompt: 输入您的主密码以在本次会话中一次性解锁所有已保存的数据库连接密码。
+  unlock_title: 解锁凭据库
+  unlock_prompt: 输入主密码，解锁本次会话中已保存的连接凭据。
+  unlock_field: 主密码
   unlock_cta: 解锁
   lock_cta: 立即锁定
   updated_notice: 主密码配置已更新，所有凭据已重新加密。
