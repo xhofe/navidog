@@ -531,7 +531,8 @@ pub struct DataTableProps {
     /// its row (when `rowSelectable`).
     #[prop(default)]
     pub cell_selectable: Prop<bool>,
-    /// With `cellSelectable`, mouse drags and Shift-presses select a rectangle of cells.
+    /// With `cellSelectable`, mouse drags, Shift-presses, and Shift with the
+    /// arrow keys, Page Up, Page Down, Home and End select a rectangle of cells.
     #[prop(default)]
     pub cell_range_selectable: Prop<bool>,
     /// Whether a press with Shift or the platform's secondary modifier
@@ -747,8 +748,8 @@ impl DataTableApi {
             .dump(start.map(|r| r as usize), end.map(|r| r as usize))
     }
 
-    /// Puts the selection's text on the clipboard: a row's cells with tabs
-    /// between, a column's cells with line breaks, a cell's text.
+    /// Puts the selection's text on the clipboard as RFC 4180 CSV (including
+    /// column headers for rows, columns, and multi-cell ranges).
     pub fn copy(&self) {
         self.dt.copy_selection();
     }

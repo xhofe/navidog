@@ -1,4 +1,4 @@
-//! Minimal shims for `pub(crate)` helpers in `nsh-base v0.8.1` used by `data_table`.
+//! Minimal shims for `pub(crate)` helpers in `nsh-base` used by `data_table`.
 
 use nsh_core::{element::Style, prelude::*};
 

@@ -17,7 +17,7 @@ This document tracks the concise 6-phase roadmap for the Native Shell (`nsh`) re
 - Virtualized Navigator Tree with search/filter, Object List/Detail view with object actions, and collapsible Inspector (General, DDL, Fields).
 
 ## Phase 3: Custom DataTable, Table Viewer, and SQL Query Workbench (Current Scope)
-- Custom Rust `ext/navidog-data-table` forked cleanly from `nsh-base` `v0.8.1` with `UPSTREAM.md` and database grid enhancements (inline edit, Cmd/Ctrl multi-select, drag-range select, multi-column sort indicators, double-click auto-fit, semantic cell states, rectangular paste & multi-format copy hooks).
+- Custom Rust `ext/navidog-data-table` synced from `nsh-base` `v0.9.0` with `UPSTREAM.md` and database grid enhancements (inline edit, Cmd/Ctrl multi-select, drag-range select, multi-column sort indicators, double-click auto-fit, semantic cell states, rectangular paste & multi-format copy hooks).
 - Table Viewer: pagination, hybrid `WHERE` + visual Filter Wizard, staged edits + SQL preview + transactional apply, JSON/Hex/Text value drawer, copy as TSV/CSV/JSON/INSERT SQL.
 - `crates/navidog-sql` (dialect tokenizer, splitter, formatter, completion engine) and SQL Query Workbench (`Editor`, context completion, multi-result tabs, `EXPLAIN`, transaction controls, SQL history log, snippets).
 

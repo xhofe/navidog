@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build against Native Shell 0.9.0.
 - Add a built-in AI Assistant (Ask and Agent modes) in the right sidebar with multi-provider LLM support, encrypted API keys in Secret Vault, per-connection privacy policies and custom rules, 4-tier SQL execution approval, `@` schema mentions, and Query Workbench Explain/Optimize/Fix actions.
 - Fix restored workspace tab buttons (such as Connect and Close Tab) becoming unresponsive after reopening Navidog on macOS.
 - Improve overall responsiveness and reduce memory usage across database sessions, virtual data grid rendering, SQL editing, navigator tree, and background tabs.

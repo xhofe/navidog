@@ -1,6 +1,6 @@
 # NSH Pitfalls & Gotchas (Navidog Notes)
 
-A practical log of Native Shell (`nsh` v0.8.x) pitfalls encountered while building and migrating Navidog, together with the verified workarounds.
+A practical log of Native Shell (`nsh` v0.9.x) pitfalls encountered while building and migrating Navidog, together with the verified workarounds.
 
 ---
 
@@ -124,7 +124,8 @@ A practical log of Native Shell (`nsh` v0.8.x) pitfalls encountered while buildi
 
 ## 10. CI, Packaging & Auto-Updater
 
-- **Pinning `nsh` CLI version**: `https://nsh.dev/install.sh` reads the `NSH_VERSION` environment variable (e.g. `NSH_VERSION="v0.8.1"`), **not** a `--version` CLI flag. On Windows, install with `irm https://nsh.dev/install.ps1 | iex`.
+- **Pinning `nsh` CLI version**: `https://nsh.dev/install.sh` reads the `NSH_VERSION` environment variable (e.g. `NSH_VERSION="v0.9.0"`), **not** a `--version` CLI flag. On Windows, install with `irm https://nsh.dev/install.ps1 | iex`. From 0.8.x, `nsh update` upgrades the CLI one last time; after that, `nsh upgrade` upgrades NSH and `nsh update` only updates the app's nshm.
+- **Stale `.nsh/rust/Cargo.lock` after upgrading `nsh`**: Generated `.nsh/rust/Cargo.lock` can retain older `nsh-core` versions (e.g. `0.8.1`) for nshms with open semver ranges such as `nsh-icon` (`nsh-core = ">=0.7"`), causing `E0308: mismatched types ... multiple different versions of crate nsh_core` during `nsh test` / `nsh build`. Delete `.nsh/rust/Cargo.lock` so `nsh` resolves a single `nsh-core` version.
 - **Linux dependencies**: Building `navidog-core` / `keyring` / `libdbus-sys` alongside GTK4 requires `libgtk-4-dev libglib2.0-dev libdbus-1-dev pkg-config`.
 - **App icon**: Set `"icon": "assets/icon.png"` (`1024×1024` square PNG) in `nsh.json`. `nsh package` automatically generates `AppIcon.icns` + `CFBundleIconFile` on macOS, `.ico` on Windows, and hicolor PNGs on Linux.
 - **`nsh update-manifest` archive naming**: `nsh update-manifest` derives `<os>-<arch>` platform keys by stripping `<name>-<nsh.json.version>-` from archive filenames. For nightly or tag builds whose `--app-version` differs from `nsh.json`, stamp `version` (and `build`) into `nsh.json` in the publish job before running `nsh update-manifest`, and pass **only** `.tar.gz`/`.zip` update archives (not `.dmg` or `.exe` installers) to `nsh update-manifest`.
