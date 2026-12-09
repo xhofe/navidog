@@ -39,7 +39,7 @@ export function TableBottomBar(props: TableBottomBarProps) {
   return (
     <View class="h-10 flex-row items-center justify-between gap-2 border-t border-hairline bg-surface-subtle/90 px-2.5">
       {/* Left: Row actions (+, -, apply ✓, discard ✕, preview SQL, reload ↻) */}
-      <View class="flex-row items-center gap-0.5">
+      <View class="shrink-0 flex-row items-center gap-0.5">
         <If when={!props.isView}>
           <IconButton
             icon="plus"
@@ -101,7 +101,7 @@ export function TableBottomBar(props: TableBottomBarProps) {
       </Text>
 
       {/* Right: Pagination + page size + elapsed time */}
-      <View class="flex-row items-center gap-1.5">
+      <View class="shrink-0 flex-row items-center gap-1.5">
         <IconButton
           icon="chevron-left"
           size="xs"

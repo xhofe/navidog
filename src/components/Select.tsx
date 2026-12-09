@@ -55,7 +55,7 @@ export function Select(props: AppSelectProps) {
           }`}
         >
           <Text
-            class={`min-w-0 flex-1 truncate ${isXs() ? "text-[11px]" : "text-xs"} ${
+            class={`min-w-0 shrink truncate ${isXs() ? "text-[11px]" : "text-xs"} ${
               props.value ? "text-foreground" : "text-muted-foreground"
             }`}
             style={isXs() ? { fontVariant: ["tabular-nums"] } : undefined}
