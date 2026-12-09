@@ -110,17 +110,25 @@ export function DataGrid(props: DataGridProps) {
     origIdx: number;
   }
 
-  /** Visible columns in current display order (pinned/frozen first, respecting hidden & custom order). */
-  const displayColumns = (): DisplayColEntry[] => {
-    const hidden = hiddenCols();
+  /**
+   * Every column in model order, hidden ones included.
+   * The native table restores a hidden column to this slot; dropping it from
+   * `columns` makes the next show append it at the end.
+   */
+  const modelColumns = (): DisplayColEntry[] => {
     const frozen = frozenCols();
-    const entries: DisplayColEntry[] = props.columns
-      .map((col, origIdx) => ({ col, origIdx }))
-      .filter((e) => !hidden.has(e.col.name));
+    const entries: DisplayColEntry[] = props.columns.map((col, origIdx) => ({ col, origIdx }));
     const order = customOrder();
     if (order && order.length > 0) {
       const rank = new Map(order.map((name, i) => [name, i]));
-      entries.sort((a, b) => (rank.get(a.col.name) ?? 99999) - (rank.get(b.col.name) ?? 99999));
+      entries.sort((a, b) => {
+        const ra = rank.get(a.col.name);
+        const rb = rank.get(b.col.name);
+        if (ra == null && rb == null) return a.origIdx - b.origIdx;
+        if (ra == null) return 1;
+        if (rb == null) return -1;
+        return ra - rb;
+      });
     }
     if (frozen.size > 0) {
       const pinned = entries.filter((e) => frozen.has(e.col.name));
@@ -130,8 +138,14 @@ export function DataGrid(props: DataGridProps) {
     return entries;
   };
 
-  const origColIndex = (displayCol: number): number =>
-    displayColumns()[displayCol]?.origIdx ?? displayCol;
+  /** Columns currently shown, in model order. */
+  const displayColumns = (): DisplayColEntry[] => {
+    const hidden = hiddenCols();
+    return modelColumns().filter((e) => !hidden.has(e.col.name));
+  };
+
+  /** `column` is a definition index into `modelColumns` (the array passed to the table). */
+  const origColIndex = (column: number): number => modelColumns()[column]?.origIdx ?? column;
 
   const fontSize = () => settings().gridFontSize || 12;
 
@@ -153,8 +167,9 @@ export function DataGrid(props: DataGridProps) {
   };
 
   const tableColumns = (): DataTableColumn[] => {
+    const hidden = hiddenCols();
     const frozen = frozenCols();
-    return displayColumns().map(({ col, origIdx }) => {
+    return modelColumns().map(({ col, origIdx }) => {
       const numeric = isNumericType(col.dataType);
       return {
         key: col.name,
@@ -166,6 +181,7 @@ export function DataGrid(props: DataGridProps) {
         fixed: frozen.has(col.name) ? ("left" as const) : undefined,
         sortable: Boolean(props.onSortsChange),
         resizable: true,
+        hidden: hidden.has(col.name),
         dataIndex: origIdx,
         tabularNums: numeric,
       };
@@ -189,10 +205,14 @@ export function DataGrid(props: DataGridProps) {
       const rMax = Math.max(sel.range.start.row, sel.range.end.row);
       const cMin = Math.min(sel.range.start.column, sel.range.end.column);
       const cMax = Math.max(sel.range.start.column, sel.range.end.column);
+      const model = modelColumns();
       const rows: number[] = [];
       const cols: number[] = [];
       for (let r = rMin; r <= rMax; r++) rows.push(r);
-      for (let c = cMin; c <= cMax; c++) cols.push(disp[c]?.origIdx ?? c);
+      for (let c = cMin; c <= cMax; c++) {
+        if (hiddenCols().has(model[c]?.col.name ?? "")) continue;
+        cols.push(model[c]?.origIdx ?? c);
+      }
       return { rowIndices: rows, origColIndices: cols };
     }
     if (extraRows.length > 0) {
@@ -376,7 +396,7 @@ export function DataGrid(props: DataGridProps) {
       <GridToolbar
         rowCount={props.rowCount}
         columnCount={displayColumns().length}
-        columns={displayColumns().map((d) => d.col)}
+        columns={modelColumns().map((d) => d.col)}
         selection={selection()}
         singleSelectedRow={singleSelectedRowIndex()}
         rowDetailActive={isRowDetailActive()}
@@ -421,31 +441,31 @@ export function DataGrid(props: DataGridProps) {
           header: "border-b border-border/80 bg-surface-subtle/90",
           headerCell: "border-r border-hairline px-2 text-xs font-medium text-foreground",
           headerCellSorted: "bg-accent/50",
-          headerCellSelected: "bg-primary/18 text-primary",
+          headerCellSelected: "bg-primary/28 text-primary",
           sortIndicator: "rounded-[4px] hover:bg-accent active:bg-accent/80 transition-colors duration-120",
           sortAscending: "text-muted-foreground/45 selected:text-primary",
           sortDescending: "text-muted-foreground/45 selected:text-primary",
           row: "border-b border-hairline/50",
           rowOdd: "bg-surface-subtle/40",
           rowHover: "bg-accent/35",
-          rowSelected: "bg-primary/14",
+          rowSelected: "bg-selection",
           rowDeleted: "bg-deleted/70 opacity-60",
           rowInserted: "bg-inserted/70",
           cell: "border-r border-hairline/50 px-2 font-mono text-foreground",
           cellNull: "italic text-muted-foreground/70",
           cellDirty: "bg-dirty/80 font-medium",
-          cellSelected: "bg-primary/16",
-          cellColumnSelected: "bg-primary/14",
+          cellSelected: "bg-selection",
+          cellColumnSelected: "bg-selection",
           cellEditor: "border-[1.5px] border-primary bg-card px-2 shadow-sm rounded-[4px]",
           cellEditorInput: "bg-transparent font-mono text-foreground",
           rowHeader: "border-r border-hairline bg-surface-subtle/60 font-mono text-[11px] text-muted-foreground",
-          rowHeaderHighlighted: "bg-primary/15 text-foreground",
+          rowHeaderHighlighted: "bg-selection text-foreground",
           rowHeaderCorner: "border-r border-b border-hairline bg-surface-subtle/90",
-          selectionFill: "bg-primary/14",
+          selectionFill: "bg-selection",
           selectionOutline: "border border-primary",
         }}
         renderHeaderCell={(header) => {
-          const entry = displayColumns()[header.column];
+          const entry = modelColumns()[header.column];
           const col = entry?.col;
           const sortInfo = sortLookup().get(header.key);
           const typeVis = classifyColumnType(col?.dataType ?? "");
@@ -583,7 +603,7 @@ export function DataGrid(props: DataGridProps) {
           }
         }}
         onColumnPress={(ev) => {
-          const entry = displayColumns()[ev.column];
+          const entry = modelColumns()[ev.column];
           if (!entry) return;
           if (ev.clicks >= 2 && tableRef) {
             void tableRef.fitColumn(entry.col.name);
@@ -591,15 +611,33 @@ export function DataGrid(props: DataGridProps) {
           }
           if (props.onSortsChange && ev.shift) handleSortToggle(entry.col.name, true);
         }}
-        onColumnMove={({ from, to }) => {
-          const names = displayColumns().map((d) => d.col.name);
-          if (from < 0 || from >= names.length || to < 0 || to >= names.length) return;
-          const [moved] = names.splice(from, 1);
-          names.splice(to, 0, moved);
-          const hiddenList = props.columns
-            .map((c) => c.name)
-            .filter((n) => !names.includes(n));
-          customOrder.set([...names, ...hiddenList]);
+        onColumnMove={({ from, to, order }) => {
+          const visible =
+            order.length > 0 ? [...order] : displayColumns().map((d) => d.col.name);
+          if (order.length === 0) {
+            if (from < 0 || from >= visible.length || to < 0 || to >= visible.length) return;
+            const [moved] = visible.splice(from, 1);
+            if (!moved) return;
+            visible.splice(to, 0, moved);
+          }
+          const hidden = hiddenCols();
+          const prev = modelColumns().map((d) => d.col.name);
+          const visibleSet = new Set(visible);
+          const next = [...visible];
+          for (const name of prev) {
+            if (!hidden.has(name) || next.includes(name)) continue;
+            const prevIdx = prev.indexOf(name);
+            let at = next.length;
+            for (let i = prevIdx + 1; i < prev.length; i++) {
+              const follower = prev[i];
+              if (!follower || !visibleSet.has(follower)) continue;
+              const idx = next.indexOf(follower);
+              if (idx >= 0) at = idx;
+              break;
+            }
+            next.splice(at, 0, name);
+          }
+          customOrder.set(next);
         }}
         onSortChange={({ sort }) => {
           if (!props.onSortsChange) return;
@@ -624,8 +662,9 @@ export function DataGrid(props: DataGridProps) {
           props.onContextMenu?.(ev);
           // Header right-click (`row == null && column != null`) -> GPUI column header menu
           if (ev.row == null && ev.column != null) {
+            const model = modelColumns();
             const disp = displayColumns();
-            const entry = disp[ev.column];
+            const entry = model[ev.column];
             if (!entry) return;
             const colName = entry.col.name;
             const frozen = frozenCols();
@@ -659,9 +698,9 @@ export function DataGrid(props: DataGridProps) {
               },
               onFreezeThrough: () => {
                 const next = new Set<string>();
-                for (let i = 0; i <= ev.column!; i++) {
-                  const name = disp[i]?.col.name;
-                  if (name) next.add(name);
+                for (const item of disp) {
+                  next.add(item.col.name);
+                  if (item.col.name === colName) break;
                 }
                 frozenCols.set(next);
               },
