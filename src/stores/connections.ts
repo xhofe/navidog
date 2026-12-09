@@ -554,6 +554,7 @@ export async function connectToConnection(
     activeConnectionId.set(id);
     passwordPrompt.set(null);
     statusInfo.set({
+      connectionId: id,
       connectionLabel: `${cfg.name} · ${status.version}`,
       connected: true,
       elapsedMs: status.latencyMs,

@@ -61,6 +61,7 @@ export interface InspectorTarget {
 }
 
 export interface StatusInfo {
+  connectionId?: string;
   connectionLabel?: string;
   connected?: boolean;
   rowCount?: number;
