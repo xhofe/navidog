@@ -346,6 +346,11 @@ export function ConnectionDialog() {
         class={`flex-1 ${isMac ? "bg-transparent" : "bg-background"}`}
       >
         <View
+          macos={
+            isMac
+              ? { backdrop: { material: "titlebar", blending: "withinWindow", state: "followsWindowActiveState" } }
+              : undefined
+          }
           class={`shrink-0 border-b border-hairline ${isMac ? "bg-transparent" : "bg-sidebar"}`}
         >
           <TitleBar class="min-h-[44px] flex-row items-center justify-between">
@@ -360,11 +365,7 @@ export function ConnectionDialog() {
           <FormBody />
         </Scroll>
 
-        <View
-          class={`shrink-0 flex-row items-center border-t border-hairline px-5 py-3 ${
-            isMac ? "bg-transparent" : "bg-surface-subtle"
-          }`}
-        >
+        <View class="shrink-0 flex-row items-center border-t border-hairline bg-surface-subtle px-5 py-3">
           <ActionFooter />
         </View>
       </View>

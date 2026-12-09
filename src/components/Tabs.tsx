@@ -32,7 +32,7 @@ export function Tabs(props: SegmentedTabsProps) {
       indicatorClass={
         variant() === "segmented"
           ? props.glass
-            ? "inset-y-0.5 rounded-[6px] bg-primary/35"
+            ? "inset-y-0.5 rounded-[6px] bg-foreground/14"
             : "inset-y-0.5 rounded-[6px] bg-card shadow-xs"
           : "bottom-0 h-[2px] bg-primary"
       }
@@ -54,9 +54,9 @@ export function Tabs(props: SegmentedTabsProps) {
               onPress={() => props.onChange(item().id)}
               class={
                 variant() === "segmented"
-                  ? `h-6 flex-row items-center gap-1.5 rounded-[5px] px-2.5 transition-colors duration-120 hover:text-foreground disabled:opacity-40 ${
+                  ? `h-6 flex-row items-center gap-1.5 rounded-[6px] px-2.5 transition-colors duration-120 hover:text-foreground disabled:opacity-40 ${
                       props.glass
-                        ? "selected:bg-primary/35"
+                        ? "selected:bg-foreground/14"
                         : "selected:bg-background selected:shadow-xs"
                     }`
                   : "h-8 flex-row items-center gap-1.5 border-b-2 border-transparent px-2.5 transition-colors duration-120 hover:text-foreground selected:border-primary disabled:opacity-40"

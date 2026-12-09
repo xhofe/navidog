@@ -30,15 +30,33 @@ const TOOLBAR_CATEGORIES: Array<{
   { kind: "trigger", icon: "zap", label: () => t("navigator.cat_triggers") },
 ];
 
+/** Capsule corner and the inset of the controls inside it. Inner radius is outer minus inset. */
+const CLUSTER_RADIUS = 16;
+const CLUSTER_INSET = 2;
+
 /**
- * Unified macOS 48px toolbar. The window backdrop owns the rounded corners;
- * pill clusters use Liquid Glass (translucent fallback elsewhere).
+ * Unified macOS 48px toolbar with titlebar vibrancy and Liquid Glass pill clusters
+ * (translucent fallback elsewhere). Inner controls share the capsule's corner center.
  */
 export function TitleBar() {
   const isMac = platform.os === "macos";
+  const clusterStyle = {
+    borderRadius: CLUSTER_RADIUS,
+    borderCurve: "continuous" as const,
+    ...(isMac ? { glassEffect: "regular" as const } : {}),
+  };
+  const innerStyle = {
+    borderRadius: CLUSTER_RADIUS - CLUSTER_INSET,
+    borderCurve: "continuous" as const,
+  };
 
   return (
     <View
+      macos={
+        isMac
+          ? { backdrop: { material: "titlebar", blending: "withinWindow", state: "followsWindowActiveState" } }
+          : undefined
+      }
       class={`shrink-0 border-b border-hairline ${isMac ? "bg-transparent" : "bg-surface-subtle"}`}
     >
       <WindowTitleBar class="min-h-12 flex-row items-center justify-between">
@@ -47,12 +65,8 @@ export function TitleBar() {
 
         {/* Primary actions pill */}
         <View
-          class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 px-1"
-          style={{
-            borderRadius: 16,
-            borderCurve: "continuous",
-            ...(isMac ? { glassEffect: "regular" as const } : {}),
-          }}
+          class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
+          style={clusterStyle}
         >
           <IconButton
             icon="sidebar-left"
@@ -61,35 +75,31 @@ export function TitleBar() {
             accessibilityLabel={t("menu.toggle_sidebar")}
             tooltip={`${t("menu.toggle_sidebar")} (${shortcutLabel(SHORTCUTS.toggleSidebar)})`}
             onPress={toggleSidebar}
-            class="rounded-full"
+            style={innerStyle}
           />
           <Separator vertical class="mx-0.5" />
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             icon="plus"
             label={t("app.new_connection_cta")}
             onPress={openNewConnectionDialog}
-            class="h-7 rounded-full px-2.5"
+            style={innerStyle}
           />
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             icon="terminal"
             label={t("menu.new_query")}
             onPress={triggerNewQuery}
-            class="h-7 rounded-full px-2.5"
+            style={innerStyle}
           />
         </View>
 
         {/* Navicat-aligned object category segmented pill */}
         <View
           class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
-          style={{
-            borderRadius: 16,
-            borderCurve: "continuous",
-            ...(isMac ? { glassEffect: "regular" as const } : {}),
-          }}
+          style={clusterStyle}
         >
           {TOOLBAR_CATEGORIES.map((cat) => {
             const isSelected = () =>
@@ -97,11 +107,12 @@ export function TitleBar() {
             return (
               <Button
                 variant={isSelected() ? "secondary" : "ghost"}
-                size="xs"
+                size="sm"
                 icon={cat.icon}
                 label={cat.label()}
                 onPress={() => focusObjectsTab(cat.kind)}
-                class={`h-7 rounded-full px-2.5 ${isSelected() ? "border-border/70 bg-card/90 shadow-xs" : ""}`}
+                class={isSelected() ? "border-border/70 bg-foreground/12 shadow-xs" : ""}
+                style={innerStyle}
               />
             );
           })}
@@ -121,11 +132,7 @@ export function TitleBar() {
           />
         }
         class="mx-3 h-8 max-w-72 min-w-24 flex-1 justify-between border border-border/60 bg-secondary/70 px-3 hover:bg-accent/70"
-        style={{
-          borderRadius: 16,
-          borderCurve: "continuous",
-          ...(isMac ? { glassEffect: "regular" as const } : {}),
-        }}
+        style={clusterStyle}
       >
         <Text class="flex-1 truncate text-xs text-muted-foreground">
           {t("command.quick_open_placeholder")}
@@ -140,12 +147,8 @@ export function TitleBar() {
       {/* Trailing utility capsule: Command Palette, Settings | Inspector toggle */}
       <View
         testID="titlebar-trailing"
-        class="mr-3 h-8 shrink-0 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 px-1"
-        style={{
-          borderRadius: 16,
-          borderCurve: "continuous",
-          ...(isMac ? { glassEffect: "regular" as const } : {}),
-        }}
+        class="mr-3 h-8 shrink-0 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
+        style={clusterStyle}
       >
         <IconButton
           icon="command"
@@ -153,7 +156,7 @@ export function TitleBar() {
           accessibilityLabel={t("menu.command_palette")}
           tooltip={`${t("menu.command_palette")} (${shortcutLabel(SHORTCUTS.commandPalette)})`}
           onPress={() => commandPaletteOpen.set(true)}
-          class="rounded-full"
+          style={innerStyle}
         />
         <IconButton
           icon="settings"
@@ -161,7 +164,7 @@ export function TitleBar() {
           accessibilityLabel={t("menu.settings")}
           tooltip={`${t("menu.settings")} (${shortcutLabel(SHORTCUTS.settings)})`}
           onPress={() => openSettings("general")}
-          class="rounded-full"
+          style={innerStyle}
         />
         <Separator vertical class="mx-0.5" />
         <IconButton
@@ -172,7 +175,7 @@ export function TitleBar() {
           accessibilityLabel={t("menu.toggle_inspector")}
           tooltip={`${t("menu.toggle_inspector")} (${shortcutLabel(SHORTCUTS.toggleInspector)})`}
           onPress={toggleInspector}
-          class="rounded-full"
+          style={innerStyle}
         />
       </View>
     </WindowTitleBar>

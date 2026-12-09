@@ -5,7 +5,7 @@
 - Show a hidden data-grid column again in its previous place instead of appending it.
 - Keep sidebar connection icons and the status bar in sync when connecting again, and reopen the main window from the Dock after it is closed.
 - Use a stronger Ask/Agent selection, SQL colors, and row selection, and draw sidebar controls as translucent washes on the frosted-glass surface.
-- Align window top corners by keeping opaque fills out of the title-bar corner band.
+- Match toolbar capsule corners to the controls inside them, and keep selected states on a neutral wash instead of the accent.
 - Build against Native Shell 0.9.0.
 - Add a built-in AI Assistant (Ask and Agent modes) in the right sidebar with multi-provider LLM support, encrypted API keys in Secret Vault, per-connection privacy policies and custom rules, 4-tier SQL execution approval, `@` schema mentions, and Query Workbench Explain/Optimize/Fix actions.
 - Fix restored workspace tab buttons (such as Connect and Close Tab) becoming unresponsive after reopening Navidog on macOS.
