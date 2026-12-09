@@ -50,7 +50,7 @@ export function Select(props: AppSelectProps) {
       trigger={
         <View
           tooltip={currentLabel() ? <AppTooltip text={currentLabel()} /> : undefined}
-          class={`w-full min-w-0 flex-row items-center justify-between overflow-hidden rounded-(--radius) border border-input bg-background hover:bg-accent/50 focus-visible:border-ring disabled:opacity-45 ${
+          class={`min-w-0 flex-row items-center justify-between overflow-hidden rounded-(--radius) border border-input bg-background hover:bg-accent/50 focus-visible:border-ring disabled:opacity-45 ${
             isXs() ? "h-6 gap-1.5 px-2" : "h-7 gap-2 px-2.5"
           }`}
         >

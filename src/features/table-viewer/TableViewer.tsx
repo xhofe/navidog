@@ -501,7 +501,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   };
 
   return (
-    <View class="flex-1 bg-background" testID="table-viewer">
+    <View class="min-w-0 flex-1 bg-background" testID="table-viewer">
       {/* Compact top bar: table identity, columns picker, filter toggle, design table, loading state */}
       <View class="flex-row items-center justify-between gap-2 border-b border-hairline bg-surface-subtle px-3 py-1.5">
         <View class="flex-row items-center gap-1.5">
