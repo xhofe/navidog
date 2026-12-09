@@ -177,7 +177,7 @@ export function IconButton(props: IconButtonProps) {
         ) : undefined
       }
       class={`items-center justify-center transition-all duration-120 ${ICON_BTN_SIZES[size()]} ${variantClass()} ${
-        own.active ? (own.glass ? "bg-primary/30" : "bg-accent/90") : ""
+        own.active ? (own.glass ? "bg-foreground/14" : "bg-accent/90") : ""
       } ${own.class ?? ""}`}
       style={[{ borderCurve: "continuous" }, own.style ?? null]}
     >
