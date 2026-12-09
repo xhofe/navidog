@@ -129,7 +129,7 @@ export function AiAssistantPanel() {
                             icon="trash"
                             size="xs"
                             accessibilityLabel={t("common.delete")}
-                            onPress={() => deleteAiConversationItem(item.id)}
+                            onPress={() => void deleteAiConversationItem(item.id)}
                           />
                         </View>
                       );

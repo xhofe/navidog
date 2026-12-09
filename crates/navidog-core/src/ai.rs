@@ -265,6 +265,24 @@ impl AiChatMessage {
             created_at: Utc::now().to_rfc3339(),
         }
     }
+
+    /// Returns the visible message text: joins non-empty `AiReasoningStep::Text`
+    /// segments in chronological order when present, otherwise falls back to `content`.
+    pub fn visible_text(&self) -> String {
+        let mut parts = Vec::new();
+        for step in &self.steps {
+            if let AiReasoningStep::Text { text } = step
+                && !text.trim().is_empty()
+            {
+                parts.push(text.as_str());
+            }
+        }
+        if !parts.is_empty() {
+            parts.join("\n\n")
+        } else {
+            self.content.clone()
+        }
+    }
 }
 
 /// Full persisted AI conversation bound to a connection/database/schema scope.
@@ -537,9 +555,11 @@ impl AiStore {
     }
 }
 
-/// Trims oldest tool outputs first, then oldest messages if a conversation still exceeds `max_bytes`.
+/// Trims oldest tool outputs first, then oldest messages, then oversized individual text
+/// segments if a conversation still exceeds `max_bytes` in its on-disk pretty JSON encoding.
 fn prune_conversation_to_budget(conv: &mut AiConversation, max_bytes: usize) {
-    let serialized_len = |c: &AiConversation| serde_json::to_vec(c).map(|v| v.len()).unwrap_or(0);
+    let serialized_len =
+        |c: &AiConversation| serde_json::to_vec_pretty(c).map(|v| v.len()).unwrap_or(0);
     if serialized_len(conv) <= max_bytes {
         return;
     }
@@ -567,9 +587,69 @@ fn prune_conversation_to_budget(conv: &mut AiConversation, max_bytes: usize) {
         }
     }
 
-    // Pass 2: drop oldest messages (keeping at least the latest 2 turns) if still over budget.
-    while conv.messages.len() > 4 && serialized_len(conv) > max_bytes {
+    // Pass 2: drop oldest messages (keeping at least the latest turn) if still over budget.
+    while conv.messages.len() > 2 && serialized_len(conv) > max_bytes {
         conv.messages.remove(0);
+    }
+
+    // Pass 3: truncate oversized text/reasoning/content fields so even a single huge turn
+    // cannot exceed the on-disk budget.
+    const TRUNC_SUFFIX: &str = "\n… [truncated to stay within storage limit]";
+    for _ in 0..64 {
+        let current = serialized_len(conv);
+        if current <= max_bytes {
+            return;
+        }
+        let excess = current - max_bytes;
+        let mut best: Option<(usize, Option<usize>, usize)> = None;
+        for (mi, msg) in conv.messages.iter().enumerate() {
+            if msg.content.len() > TRUNC_SUFFIX.len() + 64
+                && best.is_none_or(|(_, _, len)| msg.content.len() > len)
+            {
+                best = Some((mi, None, msg.content.len()));
+            }
+            for (si, step) in msg.steps.iter().enumerate() {
+                let len = match step {
+                    AiReasoningStep::Text { text } | AiReasoningStep::Reasoning { text } => {
+                        text.len()
+                    }
+                    AiReasoningStep::ToolCall { call } => {
+                        call.output.as_ref().map_or(0, String::len)
+                    }
+                };
+                if len > TRUNC_SUFFIX.len() + 64 && best.is_none_or(|(_, _, b)| len > b) {
+                    best = Some((mi, Some(si), len));
+                }
+            }
+        }
+        let Some((mi, si, field_len)) = best else {
+            break;
+        };
+        let target_len = field_len
+            .saturating_sub(excess.max(field_len / 4))
+            .max(TRUNC_SUFFIX.len() + 32);
+        let target_body = target_len.saturating_sub(TRUNC_SUFFIX.len());
+        let shrink = |s: &mut String| {
+            let mut end = target_body.min(s.len());
+            while end > 0 && !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            s.truncate(end);
+            s.push_str(TRUNC_SUFFIX);
+        };
+        match si {
+            None => shrink(&mut conv.messages[mi].content),
+            Some(idx) => match &mut conv.messages[mi].steps[idx] {
+                AiReasoningStep::Text { text } | AiReasoningStep::Reasoning { text } => {
+                    shrink(text);
+                }
+                AiReasoningStep::ToolCall { call } => {
+                    if let Some(out) = call.output.as_mut() {
+                        shrink(out);
+                    }
+                }
+            },
+        }
     }
 }
 
@@ -702,6 +782,38 @@ mod tests {
         store.clear_conversations("conn-a").unwrap();
         assert!(store.list_conversations("conn-a").unwrap().is_empty());
         assert_eq!(store.list_conversations("conn-b").unwrap().len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enforces_budget_for_single_oversized_assistant_message() {
+        let dir = temp_dir("navidog-ai-budget");
+        let store = AiStore::new(&dir);
+
+        let mut conv = AiConversation::new("conn-a", None, None, AiMode::Ask, "Huge Answer");
+        conv.messages.push(AiChatMessage::user("Explain everything", vec![]));
+        let mut assistant = AiChatMessage::assistant("");
+        assistant.steps.push(AiReasoningStep::Text {
+            text: "A".repeat(MAX_CONVERSATION_BYTES + 128_000),
+        });
+        conv.messages.push(assistant);
+
+        store.save_conversation(&conv).unwrap();
+        let on_disk = fs::metadata(store.chat_path(&conv.id).unwrap()).unwrap().len() as usize;
+        assert!(
+            on_disk <= MAX_CONVERSATION_BYTES,
+            "expected on-disk conversation <= {MAX_CONVERSATION_BYTES} bytes, got {on_disk}"
+        );
+
+        let loaded = store.load_conversation(&conv.id).unwrap().unwrap();
+        assert_eq!(loaded.messages.len(), 2);
+        let visible = loaded.messages[1].visible_text();
+        assert!(visible.starts_with("AAAA"));
+        assert!(visible.contains("truncated to stay within storage limit"));
+
+        let legacy = AiChatMessage::assistant("legacy body");
+        assert_eq!(legacy.visible_text(), "legacy body");
 
         let _ = fs::remove_dir_all(&dir);
     }

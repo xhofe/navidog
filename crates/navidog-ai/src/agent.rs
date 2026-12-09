@@ -551,7 +551,17 @@ fn save_partial_assistant(
     if text.is_empty() && record.steps.is_empty() {
         return Ok(());
     }
-    record.content = text.to_owned();
+    // Keep one canonical copy of visible text on disk: when ordered `Text` steps
+    // are present, leave `content` empty so long answers do not double storage size.
+    let has_text_step = record
+        .steps
+        .iter()
+        .any(|s| matches!(s, AiReasoningStep::Text { text } if !text.is_empty()));
+    record.content = if has_text_step {
+        String::new()
+    } else {
+        text.to_owned()
+    };
     if usage.total_tokens.is_some() || usage.prompt_tokens.is_some() {
         record.usage = Some(usage.clone());
     }
@@ -591,11 +601,12 @@ fn build_history_messages(messages: &[AiChatMessage]) -> Vec<ChatMessage> {
                         combined.push_str(&format!("- {}({}): {}\n", tc.name, args_str, res_str));
                     }
                 }
-                if !msg.content.trim().is_empty() {
+                let visible = msg.visible_text();
+                if !visible.trim().is_empty() {
                     if !combined.is_empty() {
                         combined.push('\n');
                     }
-                    combined.push_str(&msg.content);
+                    combined.push_str(&visible);
                 }
                 if !combined.is_empty() {
                     out.push(ChatMessage::assistant(combined));

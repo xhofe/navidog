@@ -94,6 +94,7 @@ let aiHydrated = false;
 let currentRunId: string | null = null;
 let currentRunPromise: Promise<void> | null = null;
 let currentRunScopeConnId: string | null = null;
+let currentRunConvId: string | null = null;
 let activeViewGeneration = 0;
 let lastRequestPayload: AiTurnRequest | null = null;
 let lastTurnConvId: string | null = null;
@@ -441,22 +442,50 @@ export function startNewAiChat(): void {
   lastTurnSavedUserMessage = false;
 }
 
-export function deleteAiConversationItem(id: string): void {
+export async function deleteAiConversationItem(id: string): Promise<void> {
+  const inflight = currentRunPromise;
+  const inflightMatchesItem = Boolean(
+    inflight &&
+      (currentRunConvId === id ||
+        lastTurnConvId === id ||
+        activeAiConversation()?.id === id),
+  );
+  const wasActive = activeAiConversation()?.id === id;
+
+  if (inflightMatchesItem) {
+    activeViewGeneration++;
+    clearPendingStreamBuffers();
+    if (aiStreaming()) stopAiTurn();
+    aiStreamSteps.set([]);
+    aiThinkingActive.set(false);
+    aiPendingApproval.set(null);
+  }
+  if (wasActive || inflightMatchesItem) {
+    activeAiConversation.set(null);
+    aiStepLimit.set(null);
+  }
+  if (
+    wasActive ||
+    inflightMatchesItem ||
+    id === lastTurnConvId ||
+    lastRequestPayload?.conversationId === id
+  ) {
+    lastRequestPayload = null;
+    lastTurnConvId = null;
+    lastTurnSavedUserMessage = false;
+    aiCanRetry.set(false);
+    aiError.set(null);
+    aiStepLimit.set(null);
+  }
+  if (inflightMatchesItem && inflight) {
+    try {
+      await inflight;
+    } catch {
+      // Ignore cancellation / turn errors before deleting the conversation file.
+    }
+  }
   try {
     nativeApi.deleteAiConversation(id);
-    const wasActive = activeAiConversation()?.id === id;
-    if (wasActive) {
-      activeAiConversation.set(null);
-      aiStepLimit.set(null);
-    }
-    if (wasActive || id === lastTurnConvId || lastRequestPayload?.conversationId === id) {
-      lastRequestPayload = null;
-      lastTurnConvId = null;
-      lastTurnSavedUserMessage = false;
-      aiCanRetry.set(false);
-      aiError.set(null);
-      aiStepLimit.set(null);
-    }
     refreshAiConversations(aiConversationScopeConnId());
   } catch (err) {
     aiError.set(err instanceof Error ? err.message : String(err));
@@ -526,11 +555,11 @@ export function addAiMention(mention: AiDraftMention): void {
   });
 }
 
-/** Drops table/view chips whose bound database scope no longer matches `scope`. */
+/** Drops table/view/query chips whose bound database scope no longer matches `scope`. */
 export function pruneMismatchedCatalogMentions(scope: AiScope): void {
   aiMentions.update((list) => {
     const filtered = list.filter((m) => {
-      if (m.kind !== "table" && m.kind !== "view") return true;
+      if (m.kind !== "table" && m.kind !== "view" && m.kind !== "query") return true;
       if (m.sourceConnectionId === undefined) return true;
       return (
         (m.sourceConnectionId ?? null) === scope.realConnectionId &&
@@ -648,6 +677,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   const runId = `ai-run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   currentRunId = runId;
   currentRunScopeConnId = runScopeConnId;
+  currentRunConvId = effectiveReq.conversationId ?? null;
   aiStreaming.set(true);
 
   let finalConvId = effectiveReq.conversationId ?? null;
@@ -658,6 +688,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   const handleEvent = (ev: AiStreamEvent) => {
     if (ev.type === "conversationStarted") {
       finalConvId = ev.conversationId;
+      currentRunConvId = ev.conversationId;
       lastTurnConvId = ev.conversationId;
       lastTurnSavedUserMessage = true;
       if (isOwner()) {
@@ -669,6 +700,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
     }
     if (ev.type === "done") {
       finalConvId = ev.conversationId;
+      currentRunConvId = ev.conversationId;
       lastTurnConvId = ev.conversationId;
       if (isOwner()) {
         aiThinkingActive.set(false);
@@ -803,9 +835,12 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
           if (saved) {
             activeAiConversation.set(saved);
           }
-        } catch {
-          // Fall back to retaining the in-memory answer below if loading failed.
+        } catch (err) {
+          // Fall back to retaining the in-memory answer below and surface the readback error.
           saveFailed = true;
+          aiError.set(err instanceof Error ? err.message : String(err));
+          aiCanRetry.set(false);
+          lastRequestPayload = null;
         }
       }
 
@@ -839,6 +874,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
     if (currentRunPromise === runTask) {
       currentRunPromise = null;
       currentRunScopeConnId = null;
+      currentRunConvId = null;
     }
   }
 }
@@ -862,18 +898,25 @@ export async function sendAiPrompt(explicitPrompt?: string): Promise<void> {
   const database = existing ? existing.database ?? null : effectiveScope.database;
   const schema = existing ? existing.schema ?? null : effectiveScope.schema;
 
-  // Only forward editor SQL/error when the active query tab belongs to the same connection and AI is not disabled.
+  // Only forward editor SQL/error when the active query tab matches the target connection/database/schema and AI is enabled.
   const targetConn = connId ? getConnectionById(connId) : undefined;
   const bridgeMatchesTarget =
     Boolean(bridge) &&
     (bridgeScope?.connectionId || null) === connId &&
+    (bridgeScope?.database || targetConn?.database || null) === database &&
+    (bridgeScope?.schema || null) === schema &&
     targetConn?.aiPolicy !== "disabled";
 
-  // Filter out stale attachments from another connection/database and preserve the user-attached query SQL.
+  // Filter out stale attachments from another connection/database/schema and preserve the user-attached query SQL.
   const mentions: AiMentionInput[] = [];
   for (const m of aiMentions()) {
     if (m.kind === "query") {
-      if ((m.sourceConnectionId ?? null) !== connId || targetConn?.aiPolicy === "disabled") {
+      if (
+        (m.sourceConnectionId ?? null) !== connId ||
+        (m.sourceDatabase ?? null) !== database ||
+        (m.sourceSchema ?? null) !== schema ||
+        targetConn?.aiPolicy === "disabled"
+      ) {
         continue;
       }
       mentions.push({ kind: m.kind, label: m.label, schema: m.schema ?? null, sql: m.sql ?? null });

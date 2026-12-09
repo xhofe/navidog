@@ -20,6 +20,7 @@ import type {
   SqlSnippet,
 } from "../../lib/native";
 import { QueryResultEditor } from "./QueryResultEditor";
+import { aiStreaming } from "../../stores/ai";
 
 export interface QueryMessage {
   id: number;
@@ -157,6 +158,7 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
                           size="xs"
                           variant="outline"
                           icon="sparkles"
+                          disabled={aiStreaming()}
                           label={t("ai.fix_with_ai")}
                           onPress={() => props.onFixErrorWithAi?.(m())}
                         />

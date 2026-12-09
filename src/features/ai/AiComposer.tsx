@@ -24,7 +24,7 @@ import {
   stopAiTurn,
   type AiDraftMention,
 } from "../../stores/ai";
-import { objectsByScope, scopeKey } from "../../stores/connections";
+import { getConnectionById, objectsByScope, scopeKey } from "../../stores/connections";
 import { getActiveQueryBridge, openSettings } from "../../stores/workspace";
 
 export interface AiComposerProps {
@@ -53,12 +53,26 @@ export function AiComposer(props: AiComposerProps) {
     const scope = getActiveAiTargetScope();
     const bridge = getActiveQueryBridge();
     if (bridge && bridge.getSql().trim().length > 0) {
-      out.push({
-        kind: "query",
-        label: t("ai.mention_current_query"),
-        sql: bridge.getSql(),
-        sourceConnectionId: bridge.getConnectionScope().connectionId || null,
-      });
+      const bridgeScope = bridge.getConnectionScope();
+      const bridgeConnId = bridgeScope.connectionId || null;
+      const bridgeConn = bridgeConnId ? getConnectionById(bridgeConnId) : undefined;
+      const bridgeDb = bridgeScope.database || bridgeConn?.database || null;
+      const bridgeSchema = bridgeScope.schema || null;
+      if (
+        bridgeConnId === scope.realConnectionId &&
+        bridgeDb === scope.database &&
+        bridgeSchema === scope.schema &&
+        bridgeConn?.aiPolicy !== "disabled"
+      ) {
+        out.push({
+          kind: "query",
+          label: t("ai.mention_current_query"),
+          sql: bridge.getSql(),
+          sourceConnectionId: bridgeConnId,
+          sourceDatabase: bridgeDb,
+          sourceSchema: bridgeSchema,
+        });
+      }
     }
     if (scope.realConnectionId) {
       const tableBucket =
