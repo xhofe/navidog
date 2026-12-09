@@ -7,6 +7,7 @@ import {
   aiConversations,
   clearAiConversationsForCurrentScope,
   deleteAiConversationItem,
+  getActiveAiTargetScope,
   getEffectiveAiScope,
   hydrateAiState,
   refreshAiConversations,
@@ -37,19 +38,7 @@ export function AiAssistantPanel() {
     refreshAiConversations(scope);
   });
 
-  const scope = () => {
-    const conv = activeAiConversation();
-    if (conv) {
-      const realConnId = conv.connectionId === "__global__" ? null : conv.connectionId;
-      return {
-        connectionId: conv.connectionId,
-        realConnectionId: realConnId,
-        database: conv.database ?? null,
-        schema: conv.schema ?? null,
-      };
-    }
-    return getEffectiveAiScope();
-  };
+  const scope = () => getActiveAiTargetScope();
   const conn = () => {
     const cid = scope().realConnectionId;
     return cid ? getConnectionById(cid) : undefined;

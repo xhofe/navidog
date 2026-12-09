@@ -443,7 +443,8 @@ export interface AiUsage {
 
 export type AiReasoningStep =
   | { type: "reasoning"; text: string }
-  | { type: "toolCall"; call: AiToolCallRecord };
+  | { type: "toolCall"; call: AiToolCallRecord }
+  | { type: "text"; text: string };
 
 export interface AiChatMessage {
   id: string;

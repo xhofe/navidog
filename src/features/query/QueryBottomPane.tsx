@@ -151,7 +151,7 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
                   </Text>
                   <If when={m().kind === "error"}>
                     <View class="flex-row items-center gap-1">
-                      <If when={Boolean(props.onFixErrorWithAi)}>
+                      <If when={Boolean(props.onFixErrorWithAi && m().failedSql && m().failedConnId)}>
                         <Button
                           testID="query-fix-with-ai"
                           size="xs"

@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View, type InputRef } from "nsh";
+import { effect, Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Button, Icon, Popover, Select, TextInput } from "../../components";
@@ -13,8 +13,9 @@ import {
   aiStreaming,
   getActiveAiModelKey,
   getActiveAiProfile,
+  getActiveAiTargetScope,
   getAiModelChoices,
-  getEffectiveAiScope,
+  pruneMismatchedCatalogMentions,
   removeAiMention,
   sendAiPrompt,
   setActiveAiModelSelection,
@@ -36,9 +37,20 @@ export function AiComposer(props: AiComposerProps) {
   const mentionFilter = signal("");
   let promptInputRef: InputRef | null = null;
   let mentionSearchRef: InputRef | null = null;
+  let lastCatalogScopeKey = "";
+
+  // Drop stale table/view mention chips whenever the active target database scope changes.
+  effect(() => {
+    const scope = getActiveAiTargetScope();
+    const key = `${scope.realConnectionId ?? ""}|${scope.database ?? ""}|${scope.schema ?? ""}`;
+    if (key === lastCatalogScopeKey) return;
+    lastCatalogScopeKey = key;
+    pruneMismatchedCatalogMentions(scope);
+  });
 
   const availableMentions = (): AiDraftMention[] => {
     const out: AiDraftMention[] = [];
+    const scope = getActiveAiTargetScope();
     const bridge = getActiveQueryBridge();
     if (bridge && bridge.getSql().trim().length > 0) {
       out.push({
@@ -48,17 +60,30 @@ export function AiComposer(props: AiComposerProps) {
         sourceConnectionId: bridge.getConnectionScope().connectionId || null,
       });
     }
-    const scope = getEffectiveAiScope();
     if (scope.realConnectionId) {
       const tableBucket =
         objectsByScope()[scopeKey(scope.realConnectionId, scope.database, scope.schema, "table")] ?? [];
       const viewBucket =
         objectsByScope()[scopeKey(scope.realConnectionId, scope.database, scope.schema, "view")] ?? [];
       for (const item of tableBucket) {
-        out.push({ kind: "table", label: item.name, schema: item.schema ?? scope.schema ?? null });
+        out.push({
+          kind: "table",
+          label: item.name,
+          schema: item.schema ?? scope.schema ?? null,
+          sourceConnectionId: scope.realConnectionId,
+          sourceDatabase: scope.database,
+          sourceSchema: scope.schema,
+        });
       }
       for (const item of viewBucket) {
-        out.push({ kind: "view", label: item.name, schema: item.schema ?? scope.schema ?? null });
+        out.push({
+          kind: "view",
+          label: item.name,
+          schema: item.schema ?? scope.schema ?? null,
+          sourceConnectionId: scope.realConnectionId,
+          sourceDatabase: scope.database,
+          sourceSchema: scope.schema,
+        });
       }
     }
     const q = mentionFilter().trim().toLowerCase();
