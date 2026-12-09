@@ -31,8 +31,8 @@ const TOOLBAR_CATEGORIES: Array<{
 ];
 
 /**
- * Unified macOS 48px toolbar with native titlebar vibrancy and Liquid Glass pill clusters
- * (falls back cleanly to translucent subtle surfaces on earlier OS versions).
+ * Unified macOS 48px toolbar. The window backdrop owns the rounded corners;
+ * pill clusters use Liquid Glass (translucent fallback elsewhere).
  */
 export function TitleBar() {
   const isMac = platform.os === "macos";
