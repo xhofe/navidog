@@ -1,4 +1,5 @@
 import { open, test } from "nsh/test";
+import { groupAssistantSegments } from "./src/lib/aiSegments";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 
 function assert(cond: unknown, msg: string): void {
@@ -337,5 +338,37 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
   // Toggle right dock closed via the single right-sidebar toggle
   await app.press("id:titlebar-right-dock-toggle");
   await app.waitUntil(() => app.layout("id:ai-assistant-panel") === null);
+});
+
+test("groups interleaved AI reasoning, tool calls, and visible text in chronological order", () => {
+  const segments = groupAssistantSegments([
+    { type: "reasoning", text: "Plan step 1" },
+    {
+      type: "toolCall",
+      call: { id: "c1", name: "list_tables", arguments: {}, output: "users" },
+    },
+    { type: "text", text: "   \n  " },
+    { type: "reasoning", text: "Continue step 1" },
+    { type: "text", text: "Found users table." },
+    { type: "reasoning", text: "Plan step 2" },
+    {
+      type: "toolCall",
+      call: { id: "c2", name: "describe_table", arguments: { table: "users" }, output: "id int" },
+    },
+    { type: "text", text: "Here is the query." },
+  ]);
+
+  assert(segments.length === 4, `expected 4 chronological segments, got ${segments.length}`);
+  assert(segments[0]!.kind === "thinking" && segments[0]!.steps.length === 3, "first thinking block should merge consecutive reasoning + toolCall across whitespace-only text");
+  assert(segments[1]!.kind === "text" && segments[1]!.text === "Found users table.", "second segment should be first visible text");
+  assert(segments[2]!.kind === "thinking" && segments[2]!.steps.length === 2, "third segment should open a new thinking block after visible text");
+  assert(segments[3]!.kind === "text" && segments[3]!.text === "Here is the query.", "fourth segment should be final visible text");
+
+  // Fallback for messages without explicit text steps
+  const fallback = groupAssistantSegments(
+    [{ type: "reasoning", text: "Only thought" }],
+    "Final answer",
+  );
+  assert(fallback.length === 2 && fallback[1]!.kind === "text" && fallback[1]!.text === "Final answer", "fallback content should append after thinking steps");
 });
 

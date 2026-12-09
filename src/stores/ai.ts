@@ -40,8 +40,10 @@ export interface AiScope {
 }
 
 export interface AiDraftMention extends AiMentionInput {
-  /** Tracks which connection produced a `query` attachment so SQL never leaks across connections. */
+  /** Tracks which scope produced this attachment so stale mentions never leak across connections/databases. */
   sourceConnectionId?: string | null;
+  sourceDatabase?: string | null;
+  sourceSchema?: string | null;
 }
 
 export interface AiModelChoice {
@@ -79,7 +81,6 @@ export const activeAiConversation = signal<AiConversation | null>(null);
 export const aiConversationScopeConnId = signal<string>(AI_GLOBAL_CONNECTION_ID);
 
 export const aiStreaming = signal(false);
-export const aiStreamText = signal("");
 export const aiStreamSteps = signal<AiReasoningStep[]>([]);
 export const aiThinkingActive = signal(false);
 export const aiPendingApproval = signal<PendingAiApproval | null>(null);
@@ -92,23 +93,35 @@ export const aiMentions = signal<AiDraftMention[]>([]);
 let aiHydrated = false;
 let currentRunId: string | null = null;
 let currentRunPromise: Promise<void> | null = null;
+let currentRunScopeConnId: string | null = null;
 let activeViewGeneration = 0;
 let lastRequestPayload: AiTurnRequest | null = null;
+let lastTurnConvId: string | null = null;
 let lastTurnSavedUserMessage = false;
 
-// Plain JS streaming accumulators flushed at ~30ms cadence to avoid per-token reactive churn.
+// Plain JS streaming accumulators flushed at ~32ms cadence to avoid per-token reactive churn.
 let pendingTextBuf = "";
 let pendingReasoningBuf = "";
 let streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
-function appendStreamReasoningChunk(chunk: string): void {
+function appendStreamStepChunk(kind: "reasoning" | "text", chunk: string): void {
+  if (!chunk) return;
   aiStreamSteps.update((list) => {
     const last = list[list.length - 1];
-    if (last && last.type === "reasoning") {
-      return [...list.slice(0, -1), { type: "reasoning", text: last.text + chunk }];
+    if (last && last.type === kind) {
+      return [...list.slice(0, -1), { type: kind, text: last.text + chunk }];
     }
-    return [...list, { type: "reasoning", text: chunk }];
+    return [...list, { type: kind, text: chunk }];
   });
+}
+
+function clearPendingStreamBuffers(): void {
+  if (streamFlushTimer) {
+    clearTimeout(streamFlushTimer);
+    streamFlushTimer = null;
+  }
+  pendingTextBuf = "";
+  pendingReasoningBuf = "";
 }
 
 function flushStreamBuffers(): void {
@@ -116,16 +129,26 @@ function flushStreamBuffers(): void {
     clearTimeout(streamFlushTimer);
     streamFlushTimer = null;
   }
-  if (pendingTextBuf) {
-    const chunk = pendingTextBuf;
-    pendingTextBuf = "";
-    aiStreamText.update((cur) => cur + chunk);
-  }
   if (pendingReasoningBuf) {
     const chunk = pendingReasoningBuf;
     pendingReasoningBuf = "";
-    appendStreamReasoningChunk(chunk);
+    appendStreamStepChunk("reasoning", chunk);
   }
+  if (pendingTextBuf) {
+    const chunk = pendingTextBuf;
+    pendingTextBuf = "";
+    appendStreamStepChunk("text", chunk);
+  }
+}
+
+function extractVisibleTextFromSteps(steps: AiReasoningStep[]): string {
+  const parts: string[] = [];
+  for (const step of steps) {
+    if (step.type === "text" && step.text.trim().length > 0) {
+      parts.push(step.text);
+    }
+  }
+  return parts.join("\n\n");
 }
 
 function scheduleStreamFlush(): void {
@@ -172,6 +195,25 @@ export function getEffectiveAiScope(): AiScope {
     database: null,
     schema: null,
   };
+}
+
+/**
+ * Returns the bound scope of the active conversation when one is open,
+ * otherwise falls back to `getEffectiveAiScope()`.
+ * Keeps header display, `@` catalog mentions, and turn requests aligned on the exact same database.
+ */
+export function getActiveAiTargetScope(): AiScope {
+  const conv = activeAiConversation();
+  if (conv) {
+    const realConnId = conv.connectionId === AI_GLOBAL_CONNECTION_ID ? null : conv.connectionId;
+    return {
+      connectionId: conv.connectionId,
+      realConnectionId: realConnId,
+      database: conv.database ?? null,
+      schema: conv.schema ?? null,
+    };
+  }
+  return getEffectiveAiScope();
 }
 
 export function getActiveAiProfile(): AiProfile | null {
@@ -364,13 +406,13 @@ export function refreshAiConversations(connectionId?: string): void {
 export function selectAiConversation(id: string): void {
   if (aiStreaming()) return;
   activeViewGeneration++;
+  clearPendingStreamBuffers();
   try {
     const loaded = nativeApi.loadAiConversation(id);
     activeAiConversation.set(loaded);
     if (loaded) {
       aiMode.set(loaded.mode);
     }
-    aiStreamText.set("");
     aiStreamSteps.set([]);
     aiThinkingActive.set(false);
     aiError.set(null);
@@ -382,25 +424,38 @@ export function selectAiConversation(id: string): void {
 }
 
 export function startNewAiChat(): void {
-  // Invalidate any in-flight run's ownership of the displayed view before cancelling
-  // so its finalizer never restores the previous conversation over the fresh chat.
+  // Invalidate any in-flight run's ownership and cancel pending flushes before cancelling
+  // so neither a queued timer nor the finalizer can leak old output into the fresh chat.
   activeViewGeneration++;
+  clearPendingStreamBuffers();
   if (aiStreaming()) stopAiTurn();
   activeAiConversation.set(null);
-  aiStreamText.set("");
   aiStreamSteps.set([]);
   aiThinkingActive.set(false);
   aiPendingApproval.set(null);
   aiStepLimit.set(null);
   aiError.set(null);
   aiCanRetry.set(false);
+  lastRequestPayload = null;
+  lastTurnConvId = null;
+  lastTurnSavedUserMessage = false;
 }
 
 export function deleteAiConversationItem(id: string): void {
   try {
     nativeApi.deleteAiConversation(id);
-    if (activeAiConversation()?.id === id) {
+    const wasActive = activeAiConversation()?.id === id;
+    if (wasActive) {
       activeAiConversation.set(null);
+      aiStepLimit.set(null);
+    }
+    if (wasActive || id === lastTurnConvId || lastRequestPayload?.conversationId === id) {
+      lastRequestPayload = null;
+      lastTurnConvId = null;
+      lastTurnSavedUserMessage = false;
+      aiCanRetry.set(false);
+      aiError.set(null);
+      aiStepLimit.set(null);
     }
     refreshAiConversations(aiConversationScopeConnId());
   } catch (err) {
@@ -410,18 +465,36 @@ export function deleteAiConversationItem(id: string): void {
 
 export async function clearAiConversationsForCurrentScope(): Promise<void> {
   const scope = aiConversationScopeConnId();
-  activeViewGeneration++;
   const inflight = currentRunPromise;
-  if (aiStreaming()) stopAiTurn();
-  activeAiConversation.set(null);
-  aiStreamText.set("");
-  aiStreamSteps.set([]);
-  aiThinkingActive.set(false);
-  aiPendingApproval.set(null);
-  aiError.set(null);
-  aiCanRetry.set(false);
-  // Wait for any cancelled native run to finish flushing its partial save before clearing disk files.
-  if (inflight) {
+  const inflightMatchesScope = Boolean(inflight && currentRunScopeConnId === scope);
+  const activeMatchesScope = activeAiConversation()?.connectionId === scope;
+  const retryMatchesScope =
+    Boolean(lastRequestPayload) &&
+    ((lastRequestPayload?.connectionId || AI_GLOBAL_CONNECTION_ID) === scope || activeMatchesScope);
+
+  if (inflightMatchesScope) {
+    activeViewGeneration++;
+    clearPendingStreamBuffers();
+    if (aiStreaming()) stopAiTurn();
+    aiStreamSteps.set([]);
+    aiThinkingActive.set(false);
+    aiPendingApproval.set(null);
+  }
+  if (inflightMatchesScope || activeMatchesScope) {
+    activeAiConversation.set(null);
+    aiStepLimit.set(null);
+    aiError.set(null);
+    aiCanRetry.set(false);
+  }
+  if (inflightMatchesScope || retryMatchesScope) {
+    lastRequestPayload = null;
+    lastTurnConvId = null;
+    lastTurnSavedUserMessage = false;
+    aiCanRetry.set(false);
+  }
+
+  // Wait for any cancelled native run in this same scope to finish flushing before clearing disk files.
+  if (inflightMatchesScope && inflight) {
     try {
       await inflight;
     } catch {
@@ -438,10 +511,34 @@ export async function clearAiConversationsForCurrentScope(): Promise<void> {
 
 export function addAiMention(mention: AiDraftMention): void {
   aiMentions.update((list) => {
-    if (list.some((m) => m.kind === mention.kind && m.label === mention.label)) {
-      return list;
+    // Explicitly picking Current Query replaces any existing query attachment (even from another connection).
+    if (mention.kind === "query") {
+      const withoutQuery = list.filter((m) => m.kind !== "query");
+      return [...withoutQuery, mention];
+    }
+    const idx = list.findIndex((m) => m.kind === mention.kind && m.label === mention.label);
+    if (idx >= 0) {
+      const next = [...list];
+      next[idx] = mention;
+      return next;
     }
     return [...list, mention];
+  });
+}
+
+/** Drops table/view chips whose bound database scope no longer matches `scope`. */
+export function pruneMismatchedCatalogMentions(scope: AiScope): void {
+  aiMentions.update((list) => {
+    const filtered = list.filter((m) => {
+      if (m.kind !== "table" && m.kind !== "view") return true;
+      if (m.sourceConnectionId === undefined) return true;
+      return (
+        (m.sourceConnectionId ?? null) === scope.realConnectionId &&
+        (m.sourceDatabase ?? null) === (scope.database ?? null) &&
+        (m.sourceSchema ?? null) === (scope.schema ?? null)
+      );
+    });
+    return filtered.length === list.length ? list : filtered;
   });
 }
 
@@ -507,14 +604,13 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   const runScopeConnId = effectiveReq.connectionId || AI_GLOBAL_CONNECTION_ID;
 
   lastRequestPayload = effectiveReq;
+  lastTurnConvId = effectiveReq.conversationId ?? null;
   lastTurnSavedUserMessage = Boolean(effectiveReq.continueTurn);
   aiError.set(null);
   aiCanRetry.set(false);
   aiStepLimit.set(null);
   aiPendingApproval.set(null);
-  pendingTextBuf = "";
-  pendingReasoningBuf = "";
-  aiStreamText.set("");
+  clearPendingStreamBuffers();
   aiStreamSteps.set([]);
   aiThinkingActive.set(false);
 
@@ -551,6 +647,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
 
   const runId = `ai-run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   currentRunId = runId;
+  currentRunScopeConnId = runScopeConnId;
   aiStreaming.set(true);
 
   let finalConvId = effectiveReq.conversationId ?? null;
@@ -561,6 +658,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   const handleEvent = (ev: AiStreamEvent) => {
     if (ev.type === "conversationStarted") {
       finalConvId = ev.conversationId;
+      lastTurnConvId = ev.conversationId;
       lastTurnSavedUserMessage = true;
       if (isOwner()) {
         activeAiConversation.update((cur) =>
@@ -571,6 +669,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
     }
     if (ev.type === "done") {
       finalConvId = ev.conversationId;
+      lastTurnConvId = ev.conversationId;
       if (isOwner()) {
         aiThinkingActive.set(false);
         flushStreamBuffers();
@@ -581,11 +680,15 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
 
     switch (ev.type) {
       case "textDelta":
+        // Flush any buffered reasoning before appending visible text so chronological order stays exact.
+        if (pendingReasoningBuf) flushStreamBuffers();
         if (aiThinkingActive()) aiThinkingActive.set(false);
         pendingTextBuf += ev.delta;
         scheduleStreamFlush();
         break;
       case "reasoningDelta":
+        // Flush any buffered visible text before starting/resuming a thinking segment.
+        if (pendingTextBuf) flushStreamBuffers();
         if (!aiThinkingActive()) aiThinkingActive.set(true);
         pendingReasoningBuf += ev.delta;
         scheduleStreamFlush();
@@ -682,8 +785,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       if (isOwner()) {
         flushStreamBuffers();
       } else {
-        pendingTextBuf = "";
-        pendingReasoningBuf = "";
+        clearPendingStreamBuffers();
       }
       if (currentRunId === runId) {
         currentRunId = null;
@@ -695,31 +797,38 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       const currentScopeConnId = getEffectiveAiScope().connectionId;
       const scopeStillMatches = currentScopeConnId === runScopeConnId;
 
-      let reloadedSaved = false;
       if (isOwner() && !saveFailed && scopeStillMatches && finalConvId && !finalConvId.startsWith("pending-")) {
         try {
           const saved = nativeApi.loadAiConversation(finalConvId);
           if (saved) {
             activeAiConversation.set(saved);
-            reloadedSaved = true;
           }
         } catch {
-          // Keep streamed buffers visible if loading the saved conversation failed.
+          // Fall back to retaining the in-memory answer below if loading failed.
+          saveFailed = true;
         }
+      }
+
+      // If persistence failed after output streamed, keep the unsaved assistant answer visible
+      // in the owning view so the user can still read and copy it without offering Retry.
+      const streamedSteps = aiStreamSteps();
+      if (isOwner() && saveFailed && streamedSteps.length > 0) {
+        const unsavedAssistant: AiChatMessage = {
+          id: `unsaved-${Date.now()}`,
+          role: "assistant",
+          content: extractVisibleTextFromSteps(streamedSteps),
+          steps: streamedSteps,
+          mentions: [],
+          createdAt: new Date().toISOString(),
+        };
+        activeAiConversation.update((cur) =>
+          cur ? { ...cur, messages: [...cur.messages, unsavedAssistant] } : cur,
+        );
       }
 
       // Always refresh the currently active scope (reconciling the panel if the user switched connections mid-turn).
       refreshAiConversations(currentScopeConnId);
-
-      if (
-        !isOwner() ||
-        !scopeStillMatches ||
-        reloadedSaved ||
-        (!saveFailed && !aiStreamText() && aiStreamSteps().length === 0)
-      ) {
-        aiStreamText.set("");
-        aiStreamSteps.set([]);
-      }
+      aiStreamSteps.set([]);
     }
   })();
 
@@ -729,6 +838,7 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   } finally {
     if (currentRunPromise === runTask) {
       currentRunPromise = null;
+      currentRunScopeConnId = null;
     }
   }
 }
@@ -759,15 +869,24 @@ export async function sendAiPrompt(explicitPrompt?: string): Promise<void> {
     (bridgeScope?.connectionId || null) === connId &&
     targetConn?.aiPolicy !== "disabled";
 
-  // Filter out stale query attachments captured on another connection so cross-connection SQL never leaks.
+  // Filter out stale attachments from another connection/database and preserve the user-attached query SQL.
   const mentions: AiMentionInput[] = [];
   for (const m of aiMentions()) {
     if (m.kind === "query") {
       if ((m.sourceConnectionId ?? null) !== connId || targetConn?.aiPolicy === "disabled") {
         continue;
       }
-      const sql = bridgeMatchesTarget && bridge ? bridge.getSql() : m.sql ?? null;
-      mentions.push({ kind: m.kind, label: m.label, schema: m.schema ?? null, sql });
+      mentions.push({ kind: m.kind, label: m.label, schema: m.schema ?? null, sql: m.sql ?? null });
+    } else if (m.kind === "table" || m.kind === "view") {
+      if (
+        m.sourceConnectionId !== undefined &&
+        ((m.sourceConnectionId ?? null) !== connId ||
+          (m.sourceDatabase ?? null) !== database ||
+          (m.sourceSchema ?? null) !== schema)
+      ) {
+        continue;
+      }
+      mentions.push({ kind: m.kind, label: m.label, schema: m.schema ?? null, sql: m.sql ?? null });
     } else {
       mentions.push({ kind: m.kind, label: m.label, schema: m.schema ?? null, sql: m.sql ?? null });
     }

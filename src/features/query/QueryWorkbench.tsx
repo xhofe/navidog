@@ -346,7 +346,11 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
     if (!connId || closed) return;
     if (autoRunTarget) {
       const currentDb = selectedDatabase() || currentConn()?.database || null;
-      if (connId !== autoRunTarget.connectionId || currentDb !== autoRunTarget.database) {
+      if (
+        selectedConnId() !== autoRunTarget.connectionId ||
+        connId !== autoRunTarget.connectionId ||
+        currentDb !== autoRunTarget.database
+      ) {
         return;
       }
     }
@@ -1100,7 +1104,10 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
             onSnippetTagsChange={(v) => snippetTags.set(v)}
             canSaveSnippet={Boolean(snippetTitle().trim() && sql().trim())}
             onSaveSnippet={saveCurrentSnippet}
-            onFixErrorWithAi={(errMsg) => void askAiForEditor("fix", errMsg)}
+            onFixErrorWithAi={(errMsg) => {
+              if (!errMsg.failedSql || !errMsg.failedConnId) return;
+              void askAiForEditor("fix", errMsg);
+            }}
           />
         </ResizablePanel>
       </ResizablePanelGroup>

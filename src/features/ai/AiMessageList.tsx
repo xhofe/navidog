@@ -2,7 +2,6 @@ import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import {
   Button as BaseButton,
   TextView,
-  type EditorToken,
   type TextViewClasses,
   type TextViewCodeBlock,
 } from "nsh/base";
@@ -13,7 +12,10 @@ import {
   type AiReasoningStep,
   type AiToolCallRecord,
 } from "../../lib/native";
-import { tokenizeSqlSpans } from "../../lib/sqlHighlight";
+import {
+  groupAssistantSegments,
+  type AssistantThinkingStep,
+} from "../../lib/aiSegments";
 import {
   activeAiConversation,
   aiCanRetry,
@@ -21,7 +23,6 @@ import {
   aiPendingApproval,
   aiStepLimit,
   aiStreamSteps,
-  aiStreamText,
   aiStreaming,
   aiThinkingActive,
   applyAiSqlToQuery,
@@ -60,25 +61,6 @@ function isSqlLanguage(lang?: string): boolean {
     lc === "sqlite" ||
     lc === "mariadb"
   );
-}
-
-function sqlTokenClass(token?: EditorToken): string {
-  switch (token) {
-    case "keyword":
-      return "font-semibold text-primary";
-    case "built":
-      return "text-chart-4";
-    case "string":
-      return "text-success";
-    case "number":
-      return "text-warning";
-    case "comment":
-      return "italic text-muted-foreground";
-    case "attr":
-      return "text-info";
-    default:
-      return "text-foreground";
-  }
 }
 
 function CodeBlockCard(props: { block: TextViewCodeBlock }) {
@@ -127,50 +109,34 @@ function CodeBlockCard(props: { block: TextViewCodeBlock }) {
         </View>
       </View>
 
-      <If
-        when={sqlBlock()}
-        else={
-          <TextView
-            document={{
-              blocks: [
-                {
-                  type: "codeBlock",
-                  language: props.block.language,
-                  code: props.block.code,
-                },
-              ],
-            }}
-            selectable
-            codeBlockLanguageLabel={false}
-            classes={{
-              root: "m-0 p-0",
-              codeBlock: "m-0 rounded-none border-0 bg-transparent p-0",
-              codeBlockCode: "font-mono text-[11.5px] leading-relaxed p-2.5",
-            }}
-          />
-        }
-      >
-        <Scroll horizontal class="min-w-0 p-2.5">
-          <Text class="select-text font-mono text-[11.5px] leading-relaxed text-foreground">
-            {tokenizeSqlSpans(props.block.code).map((span) =>
-              span.token ? (
-                <Text class={sqlTokenClass(span.token)}>{span.text}</Text>
-              ) : (
-                span.text
-              ),
-            )}
-          </Text>
-        </Scroll>
-      </If>
+      {/* Normalize SQL dialect aliases to `sql` so TextView uses the same built-in Allsum palette as CodeEditor. */}
+      <TextView
+        document={{
+          blocks: [
+            {
+              type: "codeBlock",
+              language: sqlBlock() ? "sql" : props.block.language,
+              code: props.block.code,
+            },
+          ],
+        }}
+        selectable
+        codeBlockLanguageLabel={false}
+        classes={{
+          root: "m-0 p-0",
+          codeBlock: "m-0 rounded-none border-0 bg-transparent p-0",
+          codeBlockCode: "font-mono text-[11.5px] leading-relaxed p-2.5",
+        }}
+      />
     </View>
   );
 }
 
 /**
- * Collapsible timeline combining reasoning segments and tool calls in chronological order.
+ * Collapsible timeline combining consecutive reasoning segments and tool calls in chronological order.
  * Auto-expands when thinking begins (`active: false -> true`) and auto-collapses once thinking finishes (`true -> false`).
  */
-function ThinkingProcessBlock(props: { steps: AiReasoningStep[]; active?: boolean }) {
+function ThinkingProcessBlock(props: { steps: AssistantThinkingStep[]; active?: boolean }) {
   const open = signal(Boolean(props.active));
   let prevActive = Boolean(props.active);
 
@@ -215,15 +181,27 @@ function ThinkingProcessBlock(props: { steps: AiReasoningStep[]; active?: boolea
       </BaseButton>
       <If when={open()}>
         <View class="min-w-0 gap-1.5 overflow-hidden border-t border-hairline p-2">
-          {props.steps.map((step) =>
-            step.type === "reasoning" ? (
-              <Text class="select-text text-[11px] leading-relaxed text-muted-foreground">
-                {step.text}
-              </Text>
-            ) : (
-              <ToolCallRow call={step.call} />
-            ),
-          )}
+          <Each
+            of={props.steps}
+            key={(step, i) => (step.type === "toolCall" ? `tc:${step.call.id}` : `r:${i}`)}
+          >
+            {(step) => (
+              <If
+                when={step().type === "reasoning"}
+                else={
+                  <ToolCallRow
+                    call={(step() as { type: "toolCall"; call: AiToolCallRecord }).call}
+                  />
+                }
+              >
+                <Text class="select-text text-[11px] leading-relaxed text-muted-foreground">
+                  {step().type === "reasoning"
+                    ? (step() as { type: "reasoning"; text: string }).text
+                    : ""}
+                </Text>
+              </If>
+            )}
+          </Each>
         </View>
       </If>
     </View>
@@ -266,9 +244,7 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
             {props.call.name}
           </Text>
           <If when={Boolean(sqlArg())}>
-            <Text
-              class="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground"
-            >
+            <Text class="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
               {sqlArg()!.replace(/\s+/g, " ").slice(0, 60)}
             </Text>
           </If>
@@ -309,6 +285,56 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
   );
 }
 
+/** Renders grouped thinking panels and visible Markdown blocks in exact chronological order. */
+function AssistantSegments(props: {
+  steps: AiReasoningStep[];
+  fallbackContent?: string;
+  streaming?: boolean;
+  thinkingActive?: boolean;
+  approvalPending?: boolean;
+}) {
+  const segments = () => groupAssistantSegments(props.steps, props.fallbackContent);
+
+  return (
+    <Each of={segments()} key={(seg, idx) => `${idx}:${seg.kind}`}>
+      {(seg, idx) => {
+        const isLast = () => idx() === segments().length - 1;
+        return (
+          <If
+            when={seg().kind === "thinking"}
+            else={
+              <TextView
+                markdown={
+                  seg().kind === "text" ? (seg() as { kind: "text"; text: string }).text : ""
+                }
+                options={{ streaming: Boolean(props.streaming && isLast()) }}
+                selectable
+                links="open"
+                classes={AI_MARKDOWN_CLASSES}
+                streamingCaret={
+                  props.streaming && isLast() && !props.approvalPending ? (
+                    <View class="ml-0.5 h-3 w-1.5 rounded-sm bg-primary/80" />
+                  ) : undefined
+                }
+                renderCodeBlock={(block) => <CodeBlockCard block={block} />}
+              />
+            }
+          >
+            <ThinkingProcessBlock
+              steps={
+                seg().kind === "thinking"
+                  ? (seg() as { kind: "thinking"; steps: AssistantThinkingStep[] }).steps
+                  : []
+              }
+              active={Boolean(props.streaming && isLast() && props.thinkingActive)}
+            />
+          </If>
+        );
+      }}
+    </Each>
+  );
+}
+
 function MessageBubble(props: { message: AiChatMessage }) {
   const isUser = () => props.message.role === "user";
 
@@ -334,18 +360,10 @@ function MessageBubble(props: { message: AiChatMessage }) {
 
       <If when={!isUser()}>
         <View class="w-full min-w-0 gap-1.5 overflow-hidden">
-          <If when={props.message.steps.length > 0}>
-            <ThinkingProcessBlock steps={props.message.steps} />
-          </If>
-          <If when={props.message.content.trim().length > 0}>
-            <TextView
-              markdown={props.message.content}
-              selectable
-              links="open"
-              classes={AI_MARKDOWN_CLASSES}
-              renderCodeBlock={(block) => <CodeBlockCard block={block} />}
-            />
-          </If>
+          <AssistantSegments
+            steps={props.message.steps}
+            fallbackContent={props.message.content}
+          />
         </View>
       </If>
     </View>
@@ -360,6 +378,7 @@ export interface AiMessageListProps {
 export function AiMessageList(props: AiMessageListProps) {
   const messages = () => activeAiConversation()?.messages ?? [];
   const hasProfile = () => Boolean(getActiveAiProfile());
+  const hasLiveSegments = () => groupAssistantSegments(aiStreamSteps()).length > 0;
 
   const quickPrompts = () => [
     t("ai.quick_summarize_schema"),
@@ -417,27 +436,15 @@ export function AiMessageList(props: AiMessageListProps) {
           </View>
         </If>
 
-        {messages().map((msg) => (
-          <MessageBubble message={msg} />
-        ))}
+        <Each of={messages()} key={(msg) => msg.id}>
+          {(msg) => <MessageBubble message={msg()} />}
+        </Each>
 
         {/* Live streaming turn */}
         <If when={aiStreaming()}>
           <View class="w-full min-w-0 gap-1.5 overflow-hidden">
-            <If when={aiStreamSteps().length > 0}>
-              <ThinkingProcessBlock steps={aiStreamSteps()} active={aiThinkingActive()} />
-            </If>
-            <If when={aiPendingApproval()}>
-              {(pending) => (
-                <AiApprovalCard
-                  approval={pending()}
-                  onApprove={() => respondToAiApproval(true)}
-                  onReject={() => respondToAiApproval(false)}
-                />
-              )}
-            </If>
             <If
-              when={aiStreamText().length > 0}
+              when={hasLiveSegments()}
               else={
                 <If when={!aiPendingApproval()}>
                   <View class="flex-row items-center gap-1.5 py-1">
@@ -449,19 +456,22 @@ export function AiMessageList(props: AiMessageListProps) {
                 </If>
               }
             >
-              <TextView
-                markdown={aiStreamText()}
-                options={{ streaming: true }}
-                selectable
-                links="open"
-                classes={AI_MARKDOWN_CLASSES}
-                streamingCaret={
-                  aiPendingApproval() ? undefined : (
-                    <View class="ml-0.5 h-3 w-1.5 rounded-sm bg-primary/80" />
-                  )
-                }
-                renderCodeBlock={(block) => <CodeBlockCard block={block} />}
+              <AssistantSegments
+                steps={aiStreamSteps()}
+                streaming
+                thinkingActive={aiThinkingActive()}
+                approvalPending={Boolean(aiPendingApproval())}
               />
+            </If>
+
+            <If when={aiPendingApproval()}>
+              {(pending) => (
+                <AiApprovalCard
+                  approval={pending()}
+                  onApprove={() => respondToAiApproval(true)}
+                  onReject={() => respondToAiApproval(false)}
+                />
+              )}
             </If>
           </View>
         </If>
