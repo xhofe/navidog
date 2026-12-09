@@ -171,7 +171,7 @@ export function MasterUnlockDialog() {
   const Body = () => (
     <View class="gap-3">
       <Field
-        label={t("security.current_password")}
+        label={t("security.unlock_field")}
         value={masterPwd()}
         onChange={(v: string) => masterPwd.set(v)}
         onSubmit={submit}
@@ -208,17 +208,21 @@ export function MasterUnlockDialog() {
           if (!open) dismiss();
         }}
         title={t("security.unlock_title")}
-        defaultSize={{ width: 400, height: 232 }}
+        defaultSize={{ width: 380, height: 188 }}
+        sizeToContent="height"
+        minSize={{ width: 360, height: 168 }}
         defaultPosition="parentCenter"
         resizable={false}
         closeOnEscape
       >
-        <View testID="master-unlock-dialog" class="flex-1 justify-between bg-background">
-          <View class="gap-3 p-4">
-            <Text class="text-xs text-muted-foreground">{t("security.unlock_prompt")}</Text>
+        <View testID="master-unlock-dialog" class="bg-background">
+          <View class="gap-3 px-4 pt-3.5 pb-3">
+            <Text class="text-[12.5px] leading-5 text-muted-foreground">
+              {t("security.unlock_prompt")}
+            </Text>
             <Body />
           </View>
-          <View class="border-t border-hairline bg-surface-subtle/60 px-4 py-2.5">
+          <View class="border-t border-hairline px-4 py-3">
             <Footer />
           </View>
         </View>
