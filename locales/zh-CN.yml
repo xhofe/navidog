@@ -429,6 +429,9 @@ designer:
   col_name: 字段名
   col_type: 数据类型
   col_length: 长度
+  col_scale: 小数位
+  col_unique: 唯一
+  columns_count: "%{count} 个字段"
   col_nullable: 允许空值
   col_pk: 主键
   col_auto_inc: 自增
@@ -460,6 +463,7 @@ designer:
   table_name_label: 表名
   table_engine_label: 存储引擎
   table_charset_label: 字符集
+  table_collation_label: 排序规则
   table_comment_label: 表注释
   no_ddl_changes: 未检测到结构变更。
   sqlite_rebuild_notice: 此变更需要通过 SQLite 事务安全重建表来执行。

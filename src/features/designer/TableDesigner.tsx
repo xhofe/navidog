@@ -1,10 +1,8 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   Badge,
   Button,
-  Checkbox,
-  CodeEditor,
   ErrorBanner,
   Icon,
   IconButton,
@@ -14,31 +12,36 @@ import {
 } from "../../components";
 import {
   nativeApi,
-  type CheckConstraintInfo,
   type ColumnDraft,
   type Dialect,
-  type ForeignKeyInfo,
-  type IndexInfo,
   type SchemaDiffPlan,
   type TableDraft,
   type TableMetadata,
-  type TriggerInfo,
 } from "../../lib/native";
 import { registerGlobalActionHandlers } from "../../lib/shortcuts";
 import { connections, refreshAllObjects } from "../../stores/connections";
 import { activeTabId, updateWorkspaceTab, type WorkspaceTab } from "../../stores/workspace";
+import { ColumnsGrid } from "./ColumnsGrid";
 import { DesignerSubTabs } from "./DesignerSubTabs";
 
-function defaultTypeForDialect(dialect: Dialect): string {
-  if (dialect === "sqlite") return "TEXT";
-  if (dialect === "postgres") return "VARCHAR(255)";
-  return "VARCHAR(255)";
+interface StructuredTypeDefault {
+  typeBase: string;
+  typeLength: number | null;
+  dataType: string;
 }
 
-function defaultIdTypeForDialect(dialect: Dialect): string {
-  if (dialect === "sqlite") return "INTEGER";
-  if (dialect === "postgres") return "BIGINT";
-  return "BIGINT";
+function defaultColumnType(dialect: Dialect): StructuredTypeDefault {
+  if (dialect === "sqlite") return { typeBase: "TEXT", typeLength: null, dataType: "TEXT" };
+  if (dialect === "postgres") {
+    return { typeBase: "varchar", typeLength: 255, dataType: "varchar(255)" };
+  }
+  return { typeBase: "varchar", typeLength: 255, dataType: "varchar(255)" };
+}
+
+function defaultIdType(dialect: Dialect): StructuredTypeDefault {
+  if (dialect === "sqlite") return { typeBase: "INTEGER", typeLength: null, dataType: "INTEGER" };
+  if (dialect === "postgres") return { typeBase: "int8", typeLength: null, dataType: "int8" };
+  return { typeBase: "bigint", typeLength: null, dataType: "bigint" };
 }
 
 function createEmptyDraft(
@@ -55,11 +58,14 @@ function createEmptyDraft(
     charset: dialect === "mysql" || dialect === "mariadb" ? "utf8mb4" : null,
     collation: null,
     comment: null,
+    primaryKeyName: null,
     columns: [
       {
         originalName: null,
         name: "id",
-        dataType: defaultIdTypeForDialect(dialect),
+        ...defaultIdType(dialect),
+        typeSchema: null,
+        typeScale: null,
         nullable: false,
         primaryKey: true,
         autoIncrement: true,
@@ -84,10 +90,15 @@ function metadataToDraft(meta: TableMetadata): TableDraft {
     charset: meta.charset ?? null,
     collation: meta.collation ?? null,
     comment: meta.comment ?? null,
+    primaryKeyName: meta.primaryKeyName ?? null,
     columns: meta.columns.map((c) => ({
       originalName: c.name,
       name: c.name,
       dataType: c.dataType,
+      typeBase: c.typeBase,
+      typeSchema: c.typeSchema ?? null,
+      typeLength: c.typeLength ?? null,
+      typeScale: c.typeScale ?? null,
       nullable: c.nullable,
       primaryKey: c.primaryKey,
       autoIncrement: c.autoIncrement,
@@ -233,7 +244,9 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         {
           originalName: null,
           name: `col_${d.columns.length + 1}`,
-          dataType: defaultTypeForDialect(d.dialect),
+          ...defaultColumnType(d.dialect),
+          typeSchema: null,
+          typeScale: null,
           nullable: true,
           primaryKey: false,
           autoIncrement: false,
@@ -259,93 +272,27 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
     draft.update((d) => ({ ...d, columns: d.columns.filter((_, i) => i !== idx) }));
   };
 
-  const addIndex = () => {
-    const firstCol = draft().columns[0]?.name ?? "id";
-    draft.update((d) => ({
-      ...d,
-      indexes: [
-        ...d.indexes,
-        {
-          name: `idx_${d.name}_${d.indexes.length + 1}`,
-          columns: [firstCol],
-          unique: false,
-          primary: false,
-          method: null,
-        },
-      ],
-    }));
-  };
-
-  const updateIndex = (idx: number, patch: Partial<IndexInfo>) => {
-    draft.update((d) => ({
-      ...d,
-      indexes: d.indexes.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
-    }));
-  };
-
-  const addFk = () => {
-    const firstCol = draft().columns[0]?.name ?? "id";
-    draft.update((d) => ({
-      ...d,
-      foreignKeys: [
-        ...d.foreignKeys,
-        {
-          name: `fk_${d.name}_${d.foreignKeys.length + 1}`,
-          columns: [firstCol],
-          refSchema: d.schema ?? null,
-          refTable: "",
-          refColumns: ["id"],
-          onUpdate: null,
-          onDelete: null,
-        },
-      ],
-    }));
-  };
-
-  const updateFk = (idx: number, patch: Partial<ForeignKeyInfo>) => {
-    draft.update((d) => ({
-      ...d,
-      foreignKeys: d.foreignKeys.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
-    }));
-  };
-
-  const addCheck = () => {
-    draft.update((d) => ({
-      ...d,
-      checks: [
-        ...d.checks,
-        { name: `chk_${d.name}_${d.checks.length + 1}`, expression: "" },
-      ],
-    }));
-  };
-
-  const updateCheck = (idx: number, patch: Partial<CheckConstraintInfo>) => {
-    draft.update((d) => ({
-      ...d,
-      checks: d.checks.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
-    }));
-  };
-
-  const addTrigger = () => {
-    draft.update((d) => ({
-      ...d,
-      triggers: [
-        ...d.triggers,
-        {
-          name: `trg_${d.name}_${d.triggers.length + 1}`,
-          timing: "AFTER",
-          event: "INSERT",
-          body: "BEGIN\n  -- trigger body\nEND",
-        },
-      ],
-    }));
-  };
-
-  const updateTrigger = (idx: number, patch: Partial<TriggerInfo>) => {
-    draft.update((d) => ({
-      ...d,
-      triggers: d.triggers.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
-    }));
+  // Column-level Unique maps to a single-column unique index (no extra protocol).
+  const setColumnUnique = (columnName: string, unique: boolean) => {
+    draft.update((d) => {
+      const at = d.indexes.findIndex(
+        (ix) =>
+          ix.unique && !ix.primary && ix.columns.length === 1 && ix.columns[0] === columnName,
+      );
+      if (!unique) {
+        return at < 0 ? d : { ...d, indexes: d.indexes.filter((_, i) => i !== at) };
+      }
+      if (at >= 0) return d;
+      let name = `uq_${d.name}_${columnName}`;
+      let suffix = 2;
+      while (d.indexes.some((ix) => ix.name === name)) {
+        name = `uq_${d.name}_${columnName}_${suffix++}`;
+      }
+      return {
+        ...d,
+        indexes: [...d.indexes, { name, columns: [columnName], unique: true, primary: false, method: null }],
+      };
+    });
   };
 
   return (
@@ -440,89 +387,16 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
 
       {/* COLUMNS TAB */}
       <If when={activeSection() === "columns"}>
-        <View class="flex-1">
-          <View class="flex-row items-center justify-between border-b border-border/60 px-3 py-1.5">
-            <Text class="text-xs text-muted-foreground">
-              {draft().columns.length} column(s)
-            </Text>
-            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_column")} onPress={addColumn} />
-          </View>
-          <Scroll class="flex-1 p-3">
-            <View class="gap-2">
-              <Each of={draft().columns} key={(_, i) => String(i)}>
-                {(col, i) => (
-                  <View class="flex-row flex-wrap items-center gap-2 rounded-md border border-border bg-surface-subtle/40 p-2">
-                    <TextInput
-                      value={col().name}
-                      onChange={(v) => updateColumn(i(), { name: v })}
-                      placeholder={t("designer.col_name")}
-                      monospace
-                      class="w-36"
-                    />
-                    <TextInput
-                      value={col().dataType}
-                      onChange={(v) => updateColumn(i(), { dataType: v })}
-                      placeholder={t("designer.col_type")}
-                      monospace
-                      class="w-36"
-                    />
-                    <TextInput
-                      value={col().defaultValue ?? ""}
-                      onChange={(v) => updateColumn(i(), { defaultValue: v || null })}
-                      placeholder={t("designer.col_default")}
-                      monospace
-                      class="w-28"
-                    />
-                    <Checkbox
-                      checked={col().nullable}
-                      onChange={(v) => updateColumn(i(), { nullable: v })}
-                      label={t("designer.col_nullable")}
-                    />
-                    <Checkbox
-                      checked={col().primaryKey}
-                      onChange={(v) => updateColumn(i(), { primaryKey: v, nullable: v ? false : col().nullable })}
-                      label="PK"
-                    />
-                    <Checkbox
-                      checked={col().autoIncrement}
-                      onChange={(v) => updateColumn(i(), { autoIncrement: v })}
-                      label="AI"
-                    />
-                    <TextInput
-                      value={col().comment ?? ""}
-                      onChange={(v) => updateColumn(i(), { comment: v || null })}
-                      placeholder={t("designer.col_comment")}
-                      class="min-w-28 flex-1"
-                    />
-                    <View class="flex-row items-center gap-0.5">
-                      <IconButton
-                        icon="arrow-up"
-                        size="xs"
-                        disabled={i() === 0}
-                        accessibilityLabel={t("designer.move_up")}
-                        onPress={() => moveColumn(i(), -1)}
-                      />
-                      <IconButton
-                        icon="arrow-down"
-                        size="xs"
-                        disabled={i() === draft().columns.length - 1}
-                        accessibilityLabel={t("designer.move_down")}
-                        onPress={() => moveColumn(i(), 1)}
-                      />
-                      <IconButton
-                        icon="trash"
-                        size="xs"
-                        disabled={draft().columns.length <= 1}
-                        accessibilityLabel={t("common.delete")}
-                        onPress={() => removeColumn(i())}
-                      />
-                    </View>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </Scroll>
-        </View>
+        <ColumnsGrid
+          dialect={dialect()}
+          draft={draft()}
+          onUpdateColumn={updateColumn}
+          onAddColumn={addColumn}
+          onMoveColumn={moveColumn}
+          onRemoveColumn={removeColumn}
+          onSetColumnUnique={setColumnUnique}
+          onPatchDraft={(patch) => draft.update((d) => ({ ...d, ...patch }))}
+        />
       </If>
 
       <DesignerSubTabs
@@ -531,26 +405,6 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         draft={draft()}
         diffPlan={diffPlan()}
         hasChanges={hasChanges()}
-        onAddIndex={addIndex}
-        onUpdateIndex={updateIndex}
-        onRemoveIndex={(i) =>
-          draft.update((d) => ({ ...d, indexes: d.indexes.filter((_, j) => j !== i) }))
-        }
-        onAddFk={addFk}
-        onUpdateFk={updateFk}
-        onRemoveFk={(i) =>
-          draft.update((d) => ({ ...d, foreignKeys: d.foreignKeys.filter((_, j) => j !== i) }))
-        }
-        onAddCheck={addCheck}
-        onUpdateCheck={updateCheck}
-        onRemoveCheck={(i) =>
-          draft.update((d) => ({ ...d, checks: d.checks.filter((_, j) => j !== i) }))
-        }
-        onAddTrigger={addTrigger}
-        onUpdateTrigger={updateTrigger}
-        onRemoveTrigger={(i) =>
-          draft.update((d) => ({ ...d, triggers: d.triggers.filter((_, j) => j !== i) }))
-        }
         onPatchDraft={(patch) => draft.update((d) => ({ ...d, ...patch }))}
       />
     </View>

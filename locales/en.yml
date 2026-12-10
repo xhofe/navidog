@@ -429,6 +429,9 @@ designer:
   col_name: Column Name
   col_type: Data Type
   col_length: Length
+  col_scale: Decimal Places
+  col_unique: Unique
+  columns_count: "%{count} column(s)"
   col_nullable: Nullable
   col_pk: Primary Key
   col_auto_inc: Auto Inc
@@ -460,6 +463,7 @@ designer:
   table_name_label: Table Name
   table_engine_label: Engine
   table_charset_label: Charset
+  table_collation_label: Collation
   table_comment_label: Table Comment
   no_ddl_changes: No schema changes detected.
   sqlite_rebuild_notice: This alteration requires a transactional SQLite table rebuild.

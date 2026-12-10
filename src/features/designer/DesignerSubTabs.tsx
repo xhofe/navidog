@@ -46,30 +46,100 @@ export interface DesignerSubTabsProps {
   draft: TableDraft;
   diffPlan: SchemaDiffPlan;
   hasChanges: boolean;
-  onAddIndex: () => void;
-  onUpdateIndex: (idx: number, patch: Partial<IndexInfo>) => void;
-  onRemoveIndex: (idx: number) => void;
-  onAddFk: () => void;
-  onUpdateFk: (idx: number, patch: Partial<ForeignKeyInfo>) => void;
-  onRemoveFk: (idx: number) => void;
-  onAddCheck: () => void;
-  onUpdateCheck: (idx: number, patch: Partial<CheckConstraintInfo>) => void;
-  onRemoveCheck: (idx: number) => void;
-  onAddTrigger: () => void;
-  onUpdateTrigger: (idx: number, patch: Partial<TriggerInfo>) => void;
-  onRemoveTrigger: (idx: number) => void;
   onPatchDraft: (patch: Partial<TableDraft>) => void;
 }
 
 /** Secondary editor tabs for TableDesigner: Indexes, Foreign Keys, Checks, Triggers, Options, SQL Preview. */
 export function DesignerSubTabs(props: DesignerSubTabsProps) {
+  const firstColumn = () => props.draft.columns[0]?.name ?? "id";
+
+  const addIndex = () =>
+    props.onPatchDraft({
+      indexes: [
+        ...props.draft.indexes,
+        {
+          name: `idx_${props.draft.name}_${props.draft.indexes.length + 1}`,
+          columns: [firstColumn()],
+          unique: false,
+          primary: false,
+          method: null,
+        },
+      ],
+    });
+  const updateIndex = (idx: number, patch: Partial<IndexInfo>) =>
+    props.onPatchDraft({
+      indexes: props.draft.indexes.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+    });
+  const removeIndex = (idx: number) =>
+    props.onPatchDraft({ indexes: props.draft.indexes.filter((_, i) => i !== idx) });
+
+  const addFk = () =>
+    props.onPatchDraft({
+      foreignKeys: [
+        ...props.draft.foreignKeys,
+        {
+          name: `fk_${props.draft.name}_${props.draft.foreignKeys.length + 1}`,
+          columns: [firstColumn()],
+          refSchema: props.draft.schema ?? null,
+          refTable: "",
+          refColumns: ["id"],
+          onUpdate: null,
+          onDelete: null,
+        },
+      ],
+    });
+  const updateFk = (idx: number, patch: Partial<ForeignKeyInfo>) =>
+    props.onPatchDraft({
+      foreignKeys: props.draft.foreignKeys.map((item, i) =>
+        i === idx ? { ...item, ...patch } : item,
+      ),
+    });
+  const removeFk = (idx: number) =>
+    props.onPatchDraft({
+      foreignKeys: props.draft.foreignKeys.filter((_, i) => i !== idx),
+    });
+
+  const addCheck = () =>
+    props.onPatchDraft({
+      checks: [
+        ...props.draft.checks,
+        { name: `chk_${props.draft.name}_${props.draft.checks.length + 1}`, expression: "" },
+      ],
+    });
+  const updateCheck = (idx: number, patch: Partial<CheckConstraintInfo>) =>
+    props.onPatchDraft({
+      checks: props.draft.checks.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+    });
+  const removeCheck = (idx: number) =>
+    props.onPatchDraft({ checks: props.draft.checks.filter((_, i) => i !== idx) });
+
+  const addTrigger = () =>
+    props.onPatchDraft({
+      triggers: [
+        ...props.draft.triggers,
+        {
+          name: `trg_${props.draft.name}_${props.draft.triggers.length + 1}`,
+          timing: "AFTER",
+          event: "INSERT",
+          body: "BEGIN\n  -- trigger body\nEND",
+        },
+      ],
+    });
+  const updateTrigger = (idx: number, patch: Partial<TriggerInfo>) =>
+    props.onPatchDraft({
+      triggers: props.draft.triggers.map((item, i) =>
+        i === idx ? { ...item, ...patch } : item,
+      ),
+    });
+  const removeTrigger = (idx: number) =>
+    props.onPatchDraft({ triggers: props.draft.triggers.filter((_, i) => i !== idx) });
   return (
     <>
       {/* INDEXES TAB */}
       <If when={props.activeSection === "indexes"}>
         <View class="flex-1">
           <View class="flex-row justify-end border-b border-border/60 px-3 py-1.5">
-            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_index")} onPress={props.onAddIndex} />
+            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_index")} onPress={addIndex} />
           </View>
           <Scroll class="flex-1 p-3">
             <View class="gap-2">
@@ -78,7 +148,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                   <View class="flex-row flex-wrap items-center gap-2 rounded-md border border-border bg-surface-subtle/40 p-2">
                     <TextInput
                       value={idxItem().name}
-                      onChange={(v) => props.onUpdateIndex(i(), { name: v })}
+                      onChange={(v) => updateIndex(i(), { name: v })}
                       placeholder={t("designer.idx_name")}
                       monospace
                       class="w-44"
@@ -86,7 +156,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                     <TextInput
                       value={idxItem().columns.join(", ")}
                       onChange={(v) =>
-                        props.onUpdateIndex(i(), {
+                        updateIndex(i(), {
                           columns: v.split(",").map((s) => s.trim()).filter(Boolean),
                         })
                       }
@@ -96,12 +166,12 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                     />
                     <Checkbox
                       checked={idxItem().unique}
-                      onChange={(v) => props.onUpdateIndex(i(), { unique: v })}
+                      onChange={(v) => updateIndex(i(), { unique: v })}
                       label={t("designer.idx_unique")}
                     />
                     <TextInput
                       value={idxItem().method ?? ""}
-                      onChange={(v) => props.onUpdateIndex(i(), { method: v || null })}
+                      onChange={(v) => updateIndex(i(), { method: v || null })}
                       placeholder="BTREE"
                       monospace
                       class="w-24"
@@ -110,7 +180,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       icon="trash"
                       size="xs"
                       accessibilityLabel={t("common.delete")}
-                      onPress={() => props.onRemoveIndex(i())}
+                      onPress={() => removeIndex(i())}
                     />
                   </View>
                 )}
@@ -124,7 +194,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
       <If when={props.activeSection === "fks"}>
         <View class="flex-1">
           <View class="flex-row justify-end border-b border-border/60 px-3 py-1.5">
-            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_fk")} onPress={props.onAddFk} />
+            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_fk")} onPress={addFk} />
           </View>
           <Scroll class="flex-1 p-3">
             <View class="gap-2">
@@ -134,7 +204,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                     <View class="flex-row flex-wrap items-center gap-2">
                       <TextInput
                         value={fk().name}
-                        onChange={(v) => props.onUpdateFk(i(), { name: v })}
+                        onChange={(v) => updateFk(i(), { name: v })}
                         placeholder={t("designer.fk_name")}
                         monospace
                         class="w-40"
@@ -142,7 +212,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       <TextInput
                         value={fk().columns.join(", ")}
                         onChange={(v) =>
-                          props.onUpdateFk(i(), {
+                          updateFk(i(), {
                             columns: v.split(",").map((s) => s.trim()).filter(Boolean),
                           })
                         }
@@ -153,7 +223,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       <Text class="text-xs text-muted-foreground">→</Text>
                       <TextInput
                         value={fk().refTable}
-                        onChange={(v) => props.onUpdateFk(i(), { refTable: v })}
+                        onChange={(v) => updateFk(i(), { refTable: v })}
                         placeholder={t("designer.fk_ref_table")}
                         monospace
                         class="w-36"
@@ -161,7 +231,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       <TextInput
                         value={fk().refColumns.join(", ")}
                         onChange={(v) =>
-                          props.onUpdateFk(i(), {
+                          updateFk(i(), {
                             refColumns: v.split(",").map((s) => s.trim()).filter(Boolean),
                           })
                         }
@@ -173,7 +243,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                         icon="trash"
                         size="xs"
                         accessibilityLabel={t("common.delete")}
-                        onPress={() => props.onRemoveFk(i())}
+                        onPress={() => removeFk(i())}
                       />
                     </View>
                     <View class="flex-row items-center gap-3">
@@ -181,14 +251,14 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       <Select
                         value={fk().onUpdate ?? ""}
                         options={FK_ACTIONS}
-                        onChange={(v) => props.onUpdateFk(i(), { onUpdate: v || null })}
+                        onChange={(v) => updateFk(i(), { onUpdate: v || null })}
                         accessibilityLabel="On update action"
                       />
                       <Text class="text-[11px] text-muted-foreground">{t("designer.fk_on_delete")}</Text>
                       <Select
                         value={fk().onDelete ?? ""}
                         options={FK_ACTIONS}
-                        onChange={(v) => props.onUpdateFk(i(), { onDelete: v || null })}
+                        onChange={(v) => updateFk(i(), { onDelete: v || null })}
                         accessibilityLabel="On delete action"
                       />
                     </View>
@@ -204,7 +274,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
       <If when={props.activeSection === "checks"}>
         <View class="flex-1">
           <View class="flex-row justify-end border-b border-border/60 px-3 py-1.5">
-            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_check")} onPress={props.onAddCheck} />
+            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_check")} onPress={addCheck} />
           </View>
           <Scroll class="flex-1 p-3">
             <View class="gap-2">
@@ -213,14 +283,14 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                   <View class="flex-row items-center gap-2 rounded-md border border-border bg-surface-subtle/40 p-2">
                     <TextInput
                       value={chk().name}
-                      onChange={(v) => props.onUpdateCheck(i(), { name: v })}
+                      onChange={(v) => updateCheck(i(), { name: v })}
                       placeholder={t("designer.check_name")}
                       monospace
                       class="w-44"
                     />
                     <TextInput
                       value={chk().expression}
-                      onChange={(v) => props.onUpdateCheck(i(), { expression: v })}
+                      onChange={(v) => updateCheck(i(), { expression: v })}
                       placeholder="price >= 0"
                       monospace
                       class="flex-1"
@@ -229,7 +299,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       icon="trash"
                       size="xs"
                       accessibilityLabel={t("common.delete")}
-                      onPress={() => props.onRemoveCheck(i())}
+                      onPress={() => removeCheck(i())}
                     />
                   </View>
                 )}
@@ -243,7 +313,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
       <If when={props.activeSection === "triggers"}>
         <View class="flex-1">
           <View class="flex-row justify-end border-b border-border/60 px-3 py-1.5">
-            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_trigger")} onPress={props.onAddTrigger} />
+            <Button size="xs" variant="outline" icon="plus" label={t("designer.add_trigger")} onPress={addTrigger} />
           </View>
           <Scroll class="flex-1 p-3">
             <View class="gap-3">
@@ -253,7 +323,7 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                     <View class="flex-row items-center gap-2">
                       <TextInput
                         value={tr().name}
-                        onChange={(v) => props.onUpdateTrigger(i(), { name: v })}
+                        onChange={(v) => updateTrigger(i(), { name: v })}
                         placeholder={t("designer.trigger_name")}
                         monospace
                         class="flex-1"
@@ -261,27 +331,27 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       <Select
                         value={tr().timing}
                         options={TRIGGER_TIMINGS}
-                        onChange={(v) => props.onUpdateTrigger(i(), { timing: v ?? "AFTER" })}
+                        onChange={(v) => updateTrigger(i(), { timing: v ?? "AFTER" })}
                         accessibilityLabel="Trigger timing"
                       />
                       <Select
                         value={tr().event}
                         options={TRIGGER_EVENTS}
-                        onChange={(v) => props.onUpdateTrigger(i(), { event: v ?? "INSERT" })}
+                        onChange={(v) => updateTrigger(i(), { event: v ?? "INSERT" })}
                         accessibilityLabel="Trigger event"
                       />
                       <IconButton
                         icon="trash"
                         size="xs"
                         accessibilityLabel={t("common.delete")}
-                        onPress={() => props.onRemoveTrigger(i())}
+                        onPress={() => removeTrigger(i())}
                       />
                     </View>
                     <View class="h-28 overflow-hidden rounded border border-border">
                       <CodeEditor
                         value={tr().body}
                         language="sql"
-                        onChange={({ value }) => props.onUpdateTrigger(i(), { body: value })}
+                        onChange={({ value }) => updateTrigger(i(), { body: value })}
                       />
                     </View>
                   </View>
