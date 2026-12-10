@@ -138,7 +138,7 @@ fn native_ts_bindings_are_up_to_date() {
     let expected = render_native_ts_bindings();
     let path = generated_ts_path();
 
-    if std::env::var_os("UPDATE_NATIVE_TS").is_some() {
+    if std::env::var("UPDATE_NATIVE_TS").as_deref() == Ok("1") {
         let tmp_path = path.with_extension(format!("generated.ts.tmp.{}", std::process::id()));
         if let Err(e) = fs::write(&tmp_path, &expected) {
             let _ = fs::remove_file(&tmp_path);
@@ -185,24 +185,42 @@ fn native_ts_bindings_are_up_to_date() {
 
 #[test]
 fn native_ts_reexports_generated_types_without_duplicates() {
+    let generated = render_native_ts_bindings();
+    let generated_names: Vec<&str> = generated
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("export type ")?;
+            rest.split_whitespace().next()
+        })
+        .collect();
+    assert!(
+        !generated_names.is_empty(),
+        "expected at least one generated bridge type"
+    );
+
     let content = fs::read_to_string(native_ts_path()).expect("read src/lib/native.ts");
     assert!(
         content.contains(r#"export * from "./native.generated";"#),
         "src/lib/native.ts must re-export all generated bridge types from ./native.generated"
     );
-    for forbidden in [
-        "export interface ConnectionConfig",
-        "export type CellValue",
-        "export type RowChange",
-        "export interface TableReadRequest",
-        "export interface PageResult",
-        "export interface QueryExecution",
-        "export type AiStreamEvent",
-        "export interface TableDraft",
-    ] {
+
+    let local_exports: Vec<&str> = content
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim_start();
+            let rest = trimmed
+                .strip_prefix("export type ")
+                .or_else(|| trimmed.strip_prefix("export interface "))?;
+            rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .filter(|name| !name.is_empty())
+        })
+        .collect();
+
+    for name in &local_exports {
         assert!(
-            !content.contains(forbidden),
-            "src/lib/native.ts must not duplicate generated type `{forbidden}`"
+            !generated_names.contains(name),
+            "src/lib/native.ts must not shadow or duplicate generated type `{name}`"
         );
     }
 }
@@ -356,22 +374,38 @@ fn bridge_wire_format_contracts_match_typescript() {
     assert_eq!(page_val["totalRows"], 10);
 
     let exec_val = serde_json::to_value(QueryExecutionMeta {
-        results: vec![QueryResultDatasetMeta {
-            dataset_id: Some(9),
-            statement: "SELECT 1".into(),
-            columns: vec![],
-            row_count: 1,
-            affected_rows: 0,
-            elapsed_ms: 2,
-            message: "OK".into(),
-            editable_table: Some("users".into()),
-            editable_schema: None,
-        }],
-        total_elapsed_ms: 2,
+        results: vec![
+            QueryResultDatasetMeta {
+                dataset_id: Some(9),
+                statement: "SELECT 1".into(),
+                columns: vec![],
+                row_count: 1,
+                affected_rows: 0,
+                elapsed_ms: 2,
+                message: "OK".into(),
+                editable_table: Some("users".into()),
+                editable_schema: None,
+            },
+            QueryResultDatasetMeta {
+                dataset_id: None,
+                statement: "UPDATE users SET active = true".into(),
+                columns: vec![],
+                row_count: 0,
+                affected_rows: 3,
+                elapsed_ms: 5,
+                message: "3 rows affected".into(),
+                editable_table: None,
+                editable_schema: None,
+            },
+        ],
+        total_elapsed_ms: 7,
     })
     .expect("serialize QueryExecutionMeta");
-    assert_eq!(exec_val["totalElapsedMs"], 2);
+    assert_eq!(exec_val["totalElapsedMs"], 7);
+    assert_eq!(exec_val["results"][0]["datasetId"], 9);
     assert_eq!(exec_val["results"][0]["editableTable"], "users");
+    assert_eq!(exec_val["results"][1]["datasetId"], Value::Null);
+    assert_eq!(exec_val["results"][1]["affectedRows"], 3);
 
     // 6. AI turn request (omitted optional fields) & all AiStreamEvent variants
     let ts_ai_req = json!({
