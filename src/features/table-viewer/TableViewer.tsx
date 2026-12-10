@@ -19,7 +19,7 @@ import {
   type SortSpec,
 } from "../../lib/native";
 import { registerGlobalActionHandlers } from "../../lib/shortcuts";
-import { connectedStatus, connections } from "../../stores/connections";
+import { activeConnectionId, connectedStatus, connections } from "../../stores/connections";
 import { settings } from "../../stores/settings";
 import {
   activeTabId,
@@ -125,6 +125,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
 
   const updateActiveStatus = (rowCount: number, elapsedMs: number, pending: number) => {
     if (activeTabId() !== props.tab.id) return;
+    if (activeConnectionId() !== props.tab.connectionId) return;
     statusInfo.update((prev) =>
       prev.rowCount === rowCount &&
       prev.elapsedMs === elapsedMs &&
@@ -300,7 +301,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   effect(() => {
     const count = pendingChangeCount();
     updateWorkspaceTab(props.tab.id, { dirty: count > 0 });
-    if (activeTabId() === props.tab.id) {
+    if (activeTabId() === props.tab.id && activeConnectionId() === props.tab.connectionId) {
       statusInfo.update((prev) =>
         prev.pendingChanges === count ? prev : { ...prev, pendingChanges: count },
       );

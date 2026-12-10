@@ -411,12 +411,14 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
       messages.set(nextMsgs);
       const firstGridIdx = exec.results.findIndex((r) => r.columns.length > 0);
       bottomTab.set(firstGridIdx >= 0 ? `result-${firstGridIdx}` : "messages");
-      statusInfo.update((prev) => ({
-        ...prev,
-        rowCount: totalRows,
-        elapsedMs: exec.totalElapsedMs,
-        message: `${exec.results.length} statement(s) OK`,
-      }));
+      if (activeConnectionId() === connId) {
+        statusInfo.update((prev) => ({
+          ...prev,
+          rowCount: totalRows,
+          elapsedMs: exec.totalElapsedMs,
+          message: `${exec.results.length} statement(s) OK`,
+        }));
+      }
       refreshHistory();
     } catch (err) {
       if (myToken !== cancelToken) return;
