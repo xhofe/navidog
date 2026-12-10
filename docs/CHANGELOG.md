@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Rework the table designer into a Navicat-style field grid with dialect-aware type picker, length/scale, and a unique column; PostgreSQL DDL now matches pg_dump style (short type names, schema-qualified enums, named constraints, foreign-key actions).
 - Show icons in the command palette and quick open, and list overloaded functions by their arguments.
 - Let a preview build update to the latest stable or nightly release.
 - Show a status line while an update check is in progress.
