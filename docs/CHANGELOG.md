@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Let a preview build update to the latest stable or nightly release.
 - Show a status line while an update check is in progress.
 - Copy selected text outside a data grid instead of the grid's cells.
 - Keep a table load that is already running when another connection is selected, and still remember that table for eviction.
