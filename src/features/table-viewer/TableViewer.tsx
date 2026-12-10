@@ -249,6 +249,8 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   effect(() => {
     const connected = isConnected();
     const visible = isWorkspaceTabVisible(props.tab.id);
+    // Subscribe so a warm table republishes its metrics when its connection is selected again.
+    const activeHere = activeConnectionId() === props.tab.connectionId;
     const resolvedDb = props.tab.database ?? conn()?.database ?? null;
     const p = page();
     const ps = pageSize();
@@ -279,7 +281,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     if (dbDivergedWithPending) return;
     if (needsLoad || activeDatasetId === null) {
       void loadPage();
-    } else if (lastPageMeta) {
+    } else if (lastPageMeta && activeHere) {
       // Tab switched back with a warm dataset: refresh LRU order and status bar.
       touchLiveTableDataset({
         tabId: props.tab.id,

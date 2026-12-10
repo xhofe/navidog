@@ -195,6 +195,56 @@ export function DataGrid(props: DataGridProps) {
     customOrder.set(same ? null : names);
   };
 
+  /**
+   * Native column sync remaps the selection to the same column key and does
+   * not emit a change. Follow that remap so paste still targets the selected cell.
+   */
+  const retargetSelection = (before: DisplayColEntry[]) => {
+    const after = modelColumns();
+    const sel = selection();
+    if (!sel) return;
+    const indexOf = (def: number): number | null => {
+      const prev = before[def];
+      if (!prev) return null;
+      const at = after.findIndex((entry) => entry.origIdx === prev.origIdx);
+      return at < 0 ? null : at;
+    };
+    const column = sel.column == null ? sel.column : indexOf(sel.column);
+    const range = sel.range;
+    let nextRange = range ?? null;
+    if (range) {
+      const startCol = indexOf(range.start.column);
+      const endCol = indexOf(range.end.column);
+      const activeCol = range.active ? indexOf(range.active.column) : null;
+      nextRange =
+        startCol == null || endCol == null
+          ? null
+          : {
+              start: { row: range.start.row, column: startCol },
+              end: { row: range.end.row, column: endCol },
+              active:
+                range.active && activeCol != null
+                  ? { row: range.active.row, column: activeCol }
+                  : range.active,
+            };
+    }
+    const sameRange =
+      !range ||
+      (nextRange != null &&
+        nextRange.start.column === range.start.column &&
+        nextRange.end.column === range.end.column &&
+        (nextRange.active?.column ?? null) === (range.active?.column ?? null));
+    if (column === sel.column && sameRange) return;
+    selection.set({ ...sel, column, range: nextRange });
+  };
+
+  const applyFrozen = (next: Set<string>) => {
+    const before = modelColumns();
+    frozenCols.set(next);
+    rememberModelOrder();
+    retargetSelection(before);
+  };
+
   const fontSize = () => settings().gridFontSize || 12;
 
   const sortLookup = () => {
@@ -733,20 +783,18 @@ export function DataGrid(props: DataGridProps) {
                   next.add(item.col.name);
                   if (item.col.name === colName) break;
                 }
-                frozenCols.set(next);
-                rememberModelOrder();
+                applyFrozen(next);
               },
               onFreezeColumn: () => {
-                frozenCols.update((prev) => {
-                  const next = new Set(prev);
-                  next.add(colName);
-                  return next;
-                });
-                rememberModelOrder();
+                const next = new Set(frozenCols());
+                next.add(colName);
+                applyFrozen(next);
               },
               onUnfreezeAll: () => {
+                const before = modelColumns();
                 rememberModelOrder();
                 frozenCols.set(new Set());
+                retargetSelection(before);
               },
               onRestoreOrder: () => {
                 customOrder.set(null);
