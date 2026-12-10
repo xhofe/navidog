@@ -105,12 +105,72 @@ pub struct ObjectSummary {
 pub struct ColumnInfo {
     pub name: String,
     pub data_type: String,
+    /// Short base type name in dialect-native spelling (pg_dump-style for
+    /// PostgreSQL, e.g. `int8`, `varchar`, `timestamptz`). Dialect knowledge
+    /// stays in the drivers; consumers only see this normalized shape.
+    pub type_base: String,
+    /// Schema qualifying a user-defined type (e.g. a PostgreSQL enum), if any.
+    #[serde(default)]
+    pub type_schema: Option<String>,
+    /// First type argument: length for `varchar(120)`, precision for `numeric(10,2)`.
+    #[serde(default)]
+    pub type_length: Option<i32>,
+    /// Second type argument: scale for `numeric(10,2)`.
+    #[serde(default)]
+    pub type_scale: Option<i32>,
     pub nullable: bool,
     pub primary_key: bool,
     pub auto_increment: bool,
     pub default_value: Option<String>,
     pub comment: Option<String>,
     pub ordinal: u32,
+}
+
+/// Splits a dialect type spelling into `(base, length, scale)`.
+/// Non-numeric parenthesized args (e.g. MySQL `enum('a','b')`) keep the
+/// whole spelling as base so rendering round-trips losslessly.
+pub fn split_type_args(raw: &str) -> (String, Option<i32>, Option<i32>) {
+    let raw = raw.trim();
+    let Some(open) = raw.find('(') else {
+        return (raw.to_owned(), None, None);
+    };
+    let Some(close) = raw[open..].find(')').map(|i| i + open) else {
+        return (raw.to_owned(), None, None);
+    };
+    let args: Vec<&str> = raw[open + 1..close].split(',').map(str::trim).collect();
+    let nums: Option<Vec<i32>> = args
+        .iter()
+        .map(|a| a.parse::<i32>().ok())
+        .collect::<Option<Vec<_>>>();
+    let Some(nums) = nums else {
+        return (raw.to_owned(), None, None);
+    };
+    let suffix = raw[close + 1..].trim();
+    let base = format!("{}{}", raw[..open].trim_end(), if suffix.is_empty() { String::new() } else { format!(" {suffix}") });
+    match nums.as_slice() {
+        [len] => (base, Some(*len), None),
+        [len, scale, ..] => (base, Some(*len), Some(*scale)),
+        _ => (raw.to_owned(), None, None),
+    }
+}
+
+/// Renders `(base, length, scale)` back to a type spelling, optionally
+/// schema-qualified. Callers quote identifiers for DDL when needed.
+pub fn join_type_text(
+    base: &str,
+    schema: Option<&str>,
+    length: Option<i32>,
+    scale: Option<i32>,
+) -> String {
+    let head = match schema {
+        Some(s) if !s.is_empty() => format!("{s}.{base}"),
+        _ => base.to_owned(),
+    };
+    match (length, scale) {
+        (Some(l), Some(s)) => format!("{head}({l},{s})"),
+        (Some(l), None) => format!("{head}({l})"),
+        _ => head,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +222,10 @@ pub struct TableMetadata {
     pub charset: Option<String>,
     pub collation: Option<String>,
     pub comment: Option<String>,
+    /// Real PRIMARY KEY constraint name when the dialect names it
+    /// (PostgreSQL); `None` for unnamed dialect PKs (MySQL/SQLite).
+    #[serde(default)]
+    pub primary_key_name: Option<String>,
     pub columns: Vec<ColumnInfo>,
     pub indexes: Vec<IndexInfo>,
     pub foreign_keys: Vec<ForeignKeyInfo>,

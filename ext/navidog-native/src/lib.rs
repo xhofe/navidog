@@ -2230,6 +2230,7 @@ mod tests {
             charset: None,
             collation: None,
             comment: None,
+            primary_key_name: None,
         }
     }
 

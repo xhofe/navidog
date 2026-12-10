@@ -146,6 +146,14 @@ export interface ObjectSummary {
 export interface ColumnInfo {
   name: string;
   dataType: string;
+  /** Short base type name in dialect-native spelling (pg_dump-style for PostgreSQL). */
+  typeBase: string;
+  /** Schema qualifying a user-defined type (e.g. a PostgreSQL enum), if any. */
+  typeSchema?: string | null;
+  /** First type argument: length for varchar(120), precision for numeric(10,2). */
+  typeLength?: number | null;
+  /** Second type argument: scale for numeric(10,2). */
+  typeScale?: number | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;
@@ -193,6 +201,8 @@ export interface TableMetadata {
   charset?: string | null;
   collation?: string | null;
   comment?: string | null;
+  /** Real PRIMARY KEY constraint name (PostgreSQL); absent for MySQL/SQLite. */
+  primaryKeyName?: string | null;
   columns: ColumnInfo[];
   indexes: IndexInfo[];
   foreignKeys: ForeignKeyInfo[];

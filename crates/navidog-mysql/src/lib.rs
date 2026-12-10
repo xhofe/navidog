@@ -553,9 +553,15 @@ impl Session for MySqlSession {
             .into_iter()
             .map(
                 |(name, data_type, nullable, key, default_value, extra, comment, ordinal)| {
+                    let (type_base, type_length, type_scale) =
+                        navidog_db::split_type_args(&data_type);
                     ColumnInfo {
                         name,
                         data_type,
+                        type_base,
+                        type_schema: None,
+                        type_length,
+                        type_scale,
                         nullable: nullable.eq_ignore_ascii_case("YES"),
                         primary_key: key.eq_ignore_ascii_case("PRI"),
                         auto_increment: extra.to_ascii_lowercase().contains("auto_increment"),
@@ -666,6 +672,7 @@ impl Session for MySqlSession {
                 .map(str::to_owned),
             collation,
             comment: comment.filter(|c| !c.is_empty()),
+            primary_key_name: None,
             columns,
             indexes: idx_map.into_values().collect(),
             foreign_keys: fk_map.into_values().collect(),
