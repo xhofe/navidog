@@ -1180,13 +1180,15 @@ export function syncQuickOpenEntries(): void {
     const conn = getConnectionById(connId);
     const category = OBJECT_CATEGORIES.find((c) => c.kind === kind);
     const group = category?.label() ?? kind;
-    list.forEach((item, index) => {
-      const name = item.name.trim();
-      if (!name) return;
+    for (const item of list) {
+      const name = item.name;
+      // Blank labels were the empty quick-open rows. Keep surrounding spaces
+      // so " sales " does not collapse onto "sales".
+      if (!name.trim()) continue;
       const args = item.identityArgs?.trim() ?? "";
       const title = args ? `${name}(${args})` : name;
       entries.push({
-        id: `obj:${key}:${index}:${name}`,
+        id: `obj:${key}:${name}:${args}`,
         label: `${title}${conn ? ` — ${conn.name}` : ""}`,
         group,
         icon: category?.icon ?? "table",
@@ -1200,7 +1202,7 @@ export function syncQuickOpenEntries(): void {
           void inspectObject(connId, db || null, sc || null, kind, item.name, item);
         },
       });
-    });
+    }
   }
 
   quickOpenEntries.set(entries);
