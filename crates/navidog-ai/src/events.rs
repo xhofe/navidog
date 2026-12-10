@@ -60,7 +60,7 @@ pub struct AiTestResult {
 }
 
 /// Incremental event streamed from Rust to the UI over `Callback<String>`.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AiStreamEvent {
     #[serde(rename_all = "camelCase")]

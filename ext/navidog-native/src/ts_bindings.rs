@@ -139,8 +139,19 @@ fn native_ts_bindings_are_up_to_date() {
     let path = generated_ts_path();
 
     if std::env::var_os("UPDATE_NATIVE_TS").is_some() {
-        fs::write(&path, &expected)
-            .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
+        let tmp_path = path.with_extension(format!("generated.ts.tmp.{}", std::process::id()));
+        if let Err(e) = fs::write(&tmp_path, &expected) {
+            let _ = fs::remove_file(&tmp_path);
+            panic!("failed to write temporary bindings {}: {e}", tmp_path.display());
+        }
+        if let Err(e) = fs::rename(&tmp_path, &path) {
+            let _ = fs::remove_file(&tmp_path);
+            panic!(
+                "failed to atomically replace {} from {}: {e}",
+                path.display(),
+                tmp_path.display()
+            );
+        }
         return;
     }
 
@@ -452,7 +463,8 @@ fn bridge_wire_format_contracts_match_typescript() {
     for (event, expected_tag) in stream_events {
         let val = serde_json::to_value(&event).expect("serialize AiStreamEvent");
         assert_eq!(val["type"], expected_tag);
-        let _: AiStreamEvent =
+        let roundtrip: AiStreamEvent =
             serde_json::from_value(val).expect("round-trip deserialize AiStreamEvent");
+        assert_eq!(roundtrip, event);
     }
 }
