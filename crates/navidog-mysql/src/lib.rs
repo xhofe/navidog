@@ -404,6 +404,7 @@ impl Session for MySqlSession {
                         engine,
                         comment: comment.filter(|c| !c.is_empty()),
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }
@@ -427,6 +428,7 @@ impl Session for MySqlSession {
                         engine: None,
                         comment: None,
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }
@@ -455,6 +457,7 @@ impl Session for MySqlSession {
                         engine: None,
                         comment: comment.filter(|c| !c.is_empty()),
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }
@@ -478,6 +481,7 @@ impl Session for MySqlSession {
                         engine: None,
                         comment: None,
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }
@@ -501,6 +505,7 @@ impl Session for MySqlSession {
                         engine: None,
                         comment: comment.filter(|c| !c.is_empty()),
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }

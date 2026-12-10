@@ -667,6 +667,7 @@ impl Session for PostgresSession {
                         engine: Some("PostgreSQL".to_owned()),
                         comment: r.get(3),
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }
@@ -692,6 +693,7 @@ impl Session for PostgresSession {
                         engine: None,
                         comment: r.get(1),
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }
@@ -699,25 +701,36 @@ impl Session for PostgresSession {
                 let prokind = if kind == ObjectKind::Function { "f" } else { "p" };
                 let rows = client
                     .query(
-                        "SELECT p.proname, obj_description(p.oid, 'pg_proc') \
+                        "SELECT p.proname, \
+                                pg_get_function_identity_arguments(p.oid), \
+                                obj_description(p.oid, 'pg_proc') \
                          FROM pg_proc p \
                          JOIN pg_namespace n ON n.oid = p.pronamespace \
                          WHERE n.nspname = $1 AND p.prokind::text = $2 \
-                         ORDER BY p.proname",
+                         ORDER BY p.proname, 2",
                         &[&sc, &prokind],
                     )
                     .await?;
                 Ok(rows
                     .into_iter()
-                    .map(|r| ObjectSummary {
-                        name: r.get(0),
-                        kind,
-                        schema: Some(sc.to_owned()),
-                        row_count: None,
-                        data_length: None,
-                        engine: None,
-                        comment: r.get(1),
-                        updated_at: None,
+                    .map(|r| {
+                        let args: String = r.get(1);
+                        let args = args.trim();
+                        ObjectSummary {
+                            name: r.get(0),
+                            kind,
+                            schema: Some(sc.to_owned()),
+                            row_count: None,
+                            data_length: None,
+                            engine: None,
+                            comment: r.get(2),
+                            updated_at: None,
+                            identity_args: if args.is_empty() {
+                                None
+                            } else {
+                                Some(args.to_owned())
+                            },
+                        }
                     })
                     .collect())
             }
@@ -740,6 +753,7 @@ impl Session for PostgresSession {
                         engine: None,
                         comment: None,
                         updated_at: None,
+                        identity_args: None,
                     })
                     .collect())
             }

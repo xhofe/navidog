@@ -94,6 +94,10 @@ pub struct ObjectSummary {
     pub engine: Option<String>,
     pub comment: Option<String>,
     pub updated_at: Option<String>,
+    /// Argument list without parentheses (`integer, text`). Set for routines so
+    /// overloads can be told apart. Absent for tables and the other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_args: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

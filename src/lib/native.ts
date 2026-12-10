@@ -139,6 +139,8 @@ export interface ObjectSummary {
   engine?: string | null;
   comment?: string | null;
   updatedAt?: string | null;
+  /** Routine arguments without parentheses. Set for PostgreSQL overloads. */
+  identityArgs?: string | null;
 }
 
 export interface ColumnInfo {
