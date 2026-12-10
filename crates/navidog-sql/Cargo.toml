@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 navidog-core = { path = "../navidog-core" }
 serde.workspace = true
+ts-rs.workspace = true

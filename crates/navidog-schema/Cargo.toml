@@ -9,6 +9,7 @@ anyhow.workspace = true
 navidog-core = { path = "../navidog-core" }
 navidog-db = { path = "../navidog-db" }
 serde.workspace = true
+ts-rs.workspace = true
 
 [dev-dependencies]
 rusqlite = { version = "0.41", features = ["bundled"] }

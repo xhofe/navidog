@@ -7,353 +7,48 @@ import {
   NavidogSql,
 } from "navidog-native";
 
-export type Dialect = "mysql" | "mariadb" | "postgres" | "sqlite";
-export type AiConnectionPolicy = "full" | "metadata-only" | "disabled";
-export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
-export type SshAuthMethod = "password" | "privateKey";
-export type ObjectKind = "table" | "view" | "function" | "procedure" | "trigger" | "event";
-export type MaintenanceAction =
-  | "analyze"
-  | "optimize"
-  | "check"
-  | "repair"
-  | "vacuum"
-  | "reindex"
-  | "integrityCheck";
+export * from "./native.generated";
 
-export interface SslConfig {
-  enabled: boolean;
-  mode: SslMode;
-  caCertPath?: string | null;
-  clientCertPath?: string | null;
-  clientKeyPath?: string | null;
-}
-
-export interface SshConfig {
-  enabled: boolean;
-  host: string;
-  port: number;
-  username: string;
-  authMethod: SshAuthMethod;
-  privateKeyPath?: string | null;
-  saveSecret: boolean;
-}
-
-export interface ConnectionConfig {
-  id: string;
-  name: string;
-  dialect: Dialect;
-  groupId?: string | null;
-  color?: string | null;
-  host: string;
-  port: number;
-  username: string;
-  database?: string | null;
-  sqlitePath?: string | null;
-  savePassword: boolean;
-  connectTimeoutSecs: number;
-  readTimeoutSecs: number;
-  charset?: string | null;
-  extraParams: Record<string, string>;
-  ssl: SslConfig;
-  ssh: SshConfig;
-  notes?: string | null;
-  aiPolicy?: AiConnectionPolicy;
-  aiRules?: string | null;
-}
-
-export interface ConnectionGroup {
-  id: string;
-  name: string;
-  parentId?: string | null;
-  collapsed?: boolean;
-}
-
-export interface SqlSnippet {
-  id: string;
-  title: string;
-  dialect?: Dialect | null;
-  tags: string[];
-  body: string;
-}
-
-export interface AppDataStore {
-  groups: ConnectionGroup[];
-  connections: ConnectionConfig[];
-  snippets: SqlSnippet[];
-}
-
-export interface SqlHistoryEntry {
-  id: string;
-  connectionId: string;
-  connectionName: string;
-  database?: string | null;
-  dialect: Dialect;
-  sql: string;
-  executedAt: string;
-  elapsedMs: number;
-  rowsAffected?: number | null;
-  error?: string | null;
-}
-
-export interface VaultStatus {
-  mode: "machine" | "master";
-  locked: boolean;
-  secretCount: number;
-}
-
-export interface ConnectionStatusResult {
-  ok: boolean;
-  version: string;
-  latencyMs: number;
-  dialect: Dialect;
-}
-
-export type CellValue =
-  | { type: "null" }
-  | { type: "bool"; value: boolean }
-  | { type: "int"; value: number }
-  | { type: "uint"; value: number }
-  | { type: "float"; value: number }
-  | { type: "text"; value: string }
-  | { type: "bytes"; value: number[] }
-  | { type: "json"; value: string };
-
-export interface DatabaseInfo {
-  name: string;
-  charset?: string | null;
-  collation?: string | null;
-}
-
-export interface SchemaInfo {
-  name: string;
-  owner?: string | null;
-}
-
-export interface ObjectSummary {
-  name: string;
-  kind: ObjectKind;
-  schema?: string | null;
-  rowCount?: number | null;
-  dataLength?: number | null;
-  engine?: string | null;
-  comment?: string | null;
-  updatedAt?: string | null;
-}
-
-export interface ColumnInfo {
-  name: string;
-  dataType: string;
-  nullable: boolean;
-  primaryKey: boolean;
-  autoIncrement: boolean;
-  defaultValue?: string | null;
-  comment?: string | null;
-  ordinal: number;
-}
-
-export interface IndexInfo {
-  name: string;
-  columns: string[];
-  unique: boolean;
-  primary: boolean;
-  method?: string | null;
-}
-
-export interface ForeignKeyInfo {
-  name: string;
-  columns: string[];
-  refSchema?: string | null;
-  refTable: string;
-  refColumns: string[];
-  onUpdate?: string | null;
-  onDelete?: string | null;
-}
-
-export interface CheckConstraintInfo {
-  name: string;
-  expression: string;
-}
-
-export interface TriggerInfo {
-  name: string;
-  timing: string;
-  event: string;
-  body: string;
-}
-
-export interface TableMetadata {
-  dialect: Dialect;
-  database?: string | null;
-  schema?: string | null;
-  name: string;
-  engine?: string | null;
-  charset?: string | null;
-  collation?: string | null;
-  comment?: string | null;
-  columns: ColumnInfo[];
-  indexes: IndexInfo[];
-  foreignKeys: ForeignKeyInfo[];
-  checks: CheckConstraintInfo[];
-  triggers: TriggerInfo[];
-}
-
-export interface SortSpec {
-  column: string;
-  direction: "asc" | "desc";
-}
-
-export type FilterOperator =
-  | "eq"
-  | "neq"
-  | "gt"
-  | "gte"
-  | "lt"
-  | "lte"
-  | "contains"
-  | "startsWith"
-  | "endsWith"
-  | "isNull"
-  | "isNotNull"
-  | "in";
-
-export interface FilterCondition {
-  column: string;
-  operator: FilterOperator;
-  value?: string | null;
-}
-
-export interface TableReadRequest {
-  database?: string | null;
-  schema?: string | null;
-  table: string;
-  page: number;
-  pageSize: number;
-  rawWhere?: string | null;
-  filters: FilterCondition[];
-  filterCombinator: "and" | "or";
-  sorts: SortSpec[];
-}
-
-export interface ResultColumn {
-  name: string;
-  dataType: string;
-  primaryKey: boolean;
-  foreignKey: boolean;
-  nullable: boolean;
-  comment?: string | null;
-}
-
-export interface PageResult {
-  datasetId: number;
-  columns: ResultColumn[];
-  rowCount: number;
-  totalRows?: number | null;
-  elapsedMs: number;
-  executedSql: string;
-}
-
-export interface DatasetStats {
-  rev: number;
-  rowCount: number;
-  baseRowCount: number;
-  pendingChanges: number;
-  deletedCount: number;
-  insertedCount: number;
-  dirtyCellCount: number;
-}
-
-export interface DatasetCellDetail {
-  kind: "null" | "bool" | "int" | "uint" | "float" | "text" | "json" | "bytes";
-  text: string;
-  bytes?: number[];
-}
-
-export interface DatasetRowSnapshot {
-  rowIndex: number;
-  values: CellValue[];
-  /** Exact edit text. Integers are decimal strings, not JavaScript numbers. */
-  texts: string[];
-  originalValues?: CellValue[] | null;
-  dirtyColumns: number[];
-  deleted: boolean;
-}
-
-export type RowChange =
-  | { kind: "insert"; values: Record<string, CellValue> }
-  | { kind: "update"; key: Record<string, CellValue>; changes: Record<string, CellValue> }
-  | { kind: "delete"; key: Record<string, CellValue> };
-
-export interface QueryResultSet {
-  datasetId?: number | null;
-  statement: string;
-  columns: ResultColumn[];
-  rowCount: number;
-  affectedRows: number;
-  elapsedMs: number;
-  message: string;
-  editableTable?: string | null;
-  editableSchema?: string | null;
-}
-
-export interface QueryExecution {
-  results: QueryResultSet[];
-  totalElapsedMs: number;
-}
-
-export interface MaintenanceOutput {
-  action: MaintenanceAction;
-  sql: string;
-  succeeded: boolean;
-  lines: string[];
-  elapsedMs: number;
-}
-
-export interface SqlStatement {
-  text: string;
-  start: number;
-  end: number;
-}
-
-export interface CompletionItem {
-  label: string;
-  insertText: string;
-  kind: "table" | "column" | "keyword" | "function";
-  detail?: string | null;
-}
-
-export interface ColumnDraft {
-  originalName?: string | null;
-  name: string;
-  dataType: string;
-  nullable: boolean;
-  primaryKey: boolean;
-  autoIncrement: boolean;
-  defaultValue?: string | null;
-  comment?: string | null;
-}
-
-export interface TableDraft {
-  dialect: Dialect;
-  database?: string | null;
-  schema?: string | null;
-  name: string;
-  engine?: string | null;
-  charset?: string | null;
-  collation?: string | null;
-  comment?: string | null;
-  columns: ColumnDraft[];
-  indexes: IndexInfo[];
-  foreignKeys: ForeignKeyInfo[];
-  checks: CheckConstraintInfo[];
-  triggers: TriggerInfo[];
-}
-
-export interface SchemaDiffPlan {
-  statements: string[];
-  requiresRebuild: boolean;
-  warnings: string[];
-}
+import type {
+  AiConversation,
+  AiConversationSummary,
+  AiProfile,
+  AiSettingsConfig,
+  AiStreamEvent,
+  AiTestResult,
+  AiTurnRequest,
+  AppDataStore,
+  CellValue,
+  CompletionItem,
+  ConnectionConfig,
+  ConnectionGroup,
+  ConnectionStatusResult,
+  DatabaseInfo,
+  DatasetCellDetail,
+  DatasetRowSnapshot,
+  DatasetStats,
+  Dialect,
+  MaintenanceAction,
+  MaintenanceOutput,
+  ObjectKind,
+  ObjectSummary,
+  PageResult,
+  ParsedUriResult,
+  QueryExecution,
+  QueryResultSet,
+  RowChange,
+  SavedQueryFile,
+  SchemaDiffPlan,
+  SchemaInfo,
+  SqlHistoryEntry,
+  SqlRiskClassification,
+  SqlSnippet,
+  SqlStatement,
+  TableDraft,
+  TableMetadata,
+  TableReadRequest,
+  VaultStatus,
+} from "./native.generated";
 
 export function formatCellDisplay(cell: CellValue): string {
   switch (cell.type) {
@@ -379,169 +74,6 @@ export function formatCellDisplay(cell: CellValue): string {
     }
   }
 }
-
-export interface SavedQueryFile {
-  name: string;
-  size: number;
-  modifiedAtMs?: number | null;
-  path: string;
-}
-
-export type SqlRiskLevel = "read-only" | "dml-write" | "ddl" | "destructive";
-
-export interface SqlRiskClassification {
-  level: SqlRiskLevel;
-  statementCount: number;
-  reason: string;
-}
-
-export type AiProviderKind =
-  | "openai"
-  | "anthropic"
-  | "gemini"
-  | "deepseek"
-  | "openrouter"
-  | "ollama"
-  | "openai-compatible";
-
-export type AiMode = "ask" | "agent";
-export type AiApprovalMode = "approve-all" | "read-auto" | "auto-approve" | "full-access";
-
-export interface AiProfile {
-  id: string;
-  name: string;
-  provider: AiProviderKind;
-  baseUrl?: string | null;
-  models: string[];
-  hasApiKey: boolean;
-}
-
-export interface AiSettingsConfig {
-  activeProfileId?: string | null;
-  activeModel?: string | null;
-  defaultMode: AiMode;
-  approvalMode: AiApprovalMode;
-  maxSchemaTables: number;
-  maxAgentSteps: number;
-}
-
-export interface AiToolCallRecord {
-  id: string;
-  name: string;
-  arguments: Record<string, unknown>;
-  output?: string | null;
-  error?: string | null;
-  riskLevel?: SqlRiskLevel | string | null;
-  approved?: boolean | null;
-}
-
-export interface AiUsage {
-  promptTokens?: number | null;
-  completionTokens?: number | null;
-  totalTokens?: number | null;
-}
-
-export type AiReasoningStep =
-  | { type: "reasoning"; text: string }
-  | { type: "toolCall"; call: AiToolCallRecord }
-  | { type: "text"; text: string };
-
-export interface AiChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  steps: AiReasoningStep[];
-  mentions: string[];
-  usage?: AiUsage | null;
-  createdAt: string;
-}
-
-export interface AiConversation {
-  id: string;
-  title: string;
-  connectionId: string;
-  database?: string | null;
-  schema?: string | null;
-  mode: AiMode;
-  createdAt: string;
-  updatedAt: string;
-  messages: AiChatMessage[];
-}
-
-export interface AiConversationSummary {
-  id: string;
-  title: string;
-  connectionId: string;
-  database?: string | null;
-  schema?: string | null;
-  mode: AiMode;
-  messageCount: number;
-  updatedAt: string;
-}
-
-export interface AiMentionInput {
-  kind: "table" | "view" | "query";
-  label: string;
-  schema?: string | null;
-  sql?: string | null;
-}
-
-export interface AiTurnRequest {
-  conversationId?: string | null;
-  profileId?: string | null;
-  modelOverride?: string | null;
-  mode: AiMode;
-  approvalMode: AiApprovalMode;
-  prompt: string;
-  mentions: AiMentionInput[];
-  connectionId?: string | null;
-  database?: string | null;
-  schema?: string | null;
-  activeSql?: string | null;
-  lastError?: string | null;
-  continueTurn?: boolean;
-}
-
-export interface AiTestResult {
-  ok: boolean;
-  message: string;
-  latencyMs: number;
-}
-
-export type AiStreamEvent =
-  | { type: "conversationStarted"; conversationId: string; title: string }
-  | { type: "textDelta"; delta: string }
-  | { type: "reasoningDelta"; delta: string }
-  | {
-      type: "toolStart";
-      callId: string;
-      name: string;
-      arguments: Record<string, unknown>;
-      riskLevel?: SqlRiskLevel | null;
-    }
-  | {
-      type: "approvalRequired";
-      approvalId: string;
-      callId: string;
-      toolName: string;
-      sql: string;
-      riskLevel: SqlRiskLevel;
-      riskReason: string;
-      connectionId: string;
-      database?: string | null;
-    }
-  | {
-      type: "toolResult";
-      callId: string;
-      name: string;
-      output?: string | null;
-      error?: string | null;
-      approved?: boolean | null;
-    }
-  | { type: "stepLimitReached"; conversationId: string; stepsUsed: number }
-  | { type: "usage"; usage: AiUsage }
-  | { type: "done"; conversationId: string; cancelled: boolean }
-  | { type: "error"; code: string; message: string };
 
 export function parseCellFromInput(input: string, existing?: CellValue): CellValue {
   if (existing?.type === "int" || existing?.type === "uint") {
@@ -587,11 +119,8 @@ export const nativeApi = {
   deleteGroup(id: string): boolean {
     return NavidogConfig.deleteGroup(id);
   },
-  parseUri(uri: string): { config: ConnectionConfig; password?: string | null } {
-    return JSON.parse(NavidogConfig.parseUri(uri)) as {
-      config: ConnectionConfig;
-      password?: string | null;
-    };
+  parseUri(uri: string): ParsedUriResult {
+    return JSON.parse(NavidogConfig.parseUri(uri)) as ParsedUriResult;
   },
   hasSavedPassword(connectionId: string): boolean {
     return NavidogConfig.hasSavedPassword(connectionId);

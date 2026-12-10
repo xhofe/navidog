@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::history::{SqlHistoryEntry, SqlSnippet};
 
 /// Supported relational database dialects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {
     MySql,
@@ -42,7 +43,7 @@ impl Dialect {
 }
 
 /// SSL verification mode for MySQL/PostgreSQL connections.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum SslMode {
     #[default]
@@ -54,8 +55,9 @@ pub enum SslMode {
 }
 
 /// TLS / SSL configuration for a connection.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct SslConfig {
     pub enabled: bool,
     pub mode: SslMode,
@@ -65,7 +67,7 @@ pub struct SslConfig {
 }
 
 /// SSH tunnel authentication strategy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SshAuthMethod {
     #[default]
@@ -74,8 +76,9 @@ pub enum SshAuthMethod {
 }
 
 /// SSH tunnel configuration for reaching remote databases through a bastion host.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct SshConfig {
     pub enabled: bool,
     pub host: String,
@@ -87,7 +90,7 @@ pub struct SshConfig {
 }
 
 /// Per-connection AI assistant access & data privacy policy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum AiConnectionPolicy {
     /// Full AI access (schema metadata + bounded query execution per approval mode).
@@ -100,8 +103,9 @@ pub enum AiConnectionPolicy {
 }
 
 /// Saved connection metadata (secrets live in OS keyring, never in JSON).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ConnectionConfig {
     pub id: String,
     pub name: String,
@@ -118,6 +122,7 @@ pub struct ConnectionConfig {
     pub read_timeout_secs: u32,
     pub charset: Option<String>,
     #[serde(default)]
+    #[ts(type = "Record<string, string>")]
     pub extra_params: BTreeMap<String, String>,
     #[serde(default)]
     pub ssl: SslConfig,
@@ -125,6 +130,7 @@ pub struct ConnectionConfig {
     pub ssh: SshConfig,
     pub notes: Option<String>,
     #[serde(default)]
+    #[ts(as = "Option<AiConnectionPolicy>", optional)]
     pub ai_policy: AiConnectionPolicy,
     #[serde(default)]
     pub ai_rules: Option<String>,
@@ -176,14 +182,16 @@ impl ConnectionConfig {
 }
 
 /// Logical folder grouping saved connections in the sidebar.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ConnectionGroup {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub parent_id: Option<String>,
     #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
     pub collapsed: bool,
 }
 

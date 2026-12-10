@@ -31,6 +31,7 @@ use nsh_core::prelude::*;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
 use uuid::Uuid;
 
 #[native_module("navidog-native")]
@@ -416,59 +417,72 @@ fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<String, String> {
     serde_json::to_string(value).map_err(|e| format!("JSON serialization error: {e}"))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "AppDataStore")]
 struct StoreSnapshot {
     groups: Vec<ConnectionGroup>,
     connections: Vec<ConnectionConfig>,
     snippets: Vec<SqlSnippet>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 struct ConnectionStatusResult {
     ok: bool,
     version: String,
+    #[ts(type = "number")]
     latency_ms: u64,
     dialect: Dialect,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 struct ParsedUriResult {
     config: ConnectionConfig,
     password: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "PageResult", optional_fields = nullable)]
 struct PageDatasetMeta {
+    #[ts(type = "number")]
     dataset_id: u64,
     columns: Vec<ResultColumn>,
     row_count: usize,
+    #[ts(type = "number | null")]
     total_rows: Option<u64>,
+    #[ts(type = "number")]
     elapsed_ms: u64,
     executed_sql: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "QueryResultSet", optional_fields = nullable)]
 struct QueryResultDatasetMeta {
+    #[ts(type = "number | null")]
     dataset_id: Option<u64>,
     statement: String,
     columns: Vec<ResultColumn>,
     row_count: usize,
+    #[ts(type = "number")]
     affected_rows: u64,
+    #[ts(type = "number")]
     elapsed_ms: u64,
     message: String,
     editable_table: Option<String>,
     editable_schema: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename = "QueryExecution")]
 struct QueryExecutionMeta {
     results: Vec<QueryResultDatasetMeta>,
+    #[ts(type = "number")]
     total_elapsed_ms: u64,
 }
 
@@ -2210,6 +2224,9 @@ impl NavidogSchema {
         .await
     }
 }
+
+#[cfg(test)]
+mod ts_bindings;
 
 #[cfg(test)]
 mod tests {
