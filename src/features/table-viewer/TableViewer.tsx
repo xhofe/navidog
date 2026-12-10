@@ -249,8 +249,6 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   effect(() => {
     const connected = isConnected();
     const visible = isWorkspaceTabVisible(props.tab.id);
-    // Subscribe so a warm table republishes its metrics when its connection is selected again.
-    const activeHere = activeConnectionId() === props.tab.connectionId;
     const resolvedDb = props.tab.database ?? conn()?.database ?? null;
     const p = page();
     const ps = pageSize();
@@ -281,7 +279,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     if (dbDivergedWithPending) return;
     if (needsLoad || activeDatasetId === null) {
       void loadPage();
-    } else if (lastPageMeta && activeHere) {
+    } else if (lastPageMeta) {
       // Tab switched back with a warm dataset: refresh LRU order and status bar.
       touchLiveTableDataset({
         tabId: props.tab.id,
@@ -297,6 +295,16 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         pendingChangeCount(),
       );
     }
+  });
+
+  // Republish a warm table's metrics when its connection is selected again.
+  // Kept out of the load effect so that selection does not restart an in-flight read.
+  effect(() => {
+    if (activeConnectionId() !== props.tab.connectionId) return;
+    if (!isWorkspaceTabVisible(props.tab.id)) return;
+    const meta = lastPageMeta;
+    if (!meta) return;
+    updateActiveStatus(meta.totalRows ?? meta.rowCount, meta.elapsedMs, pendingChangeCount());
   });
 
   // Keep workspace tab dirty flag and status bar synchronized (no-op guarded)

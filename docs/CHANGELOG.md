@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- Keep a table load that is already running when another connection is selected, and still remember that table for eviction.
 - Keep grid paste aligned after freezing columns, including columns with an empty name, and do not publish a finished query's row count onto a different connection.
-- After freezing, paste still targets the selected cell, and a table's row count returns to the status bar when its connection is selected again.- Tint only the active document tab's icon; inactive tabs, including Objects, stay muted.- Tighten the credential-vault unlock dialog so the prompt, password field, and actions sit together without a spare gap.- Show a hidden data-grid column again in its previous place instead of appending it.
+- After freezing, paste still targets the selected cell, and a table's row count returns to the status bar when its connection is selected again.
+- Tint only the active document tab's icon; inactive tabs, including Objects, stay muted.
+- Tighten the credential-vault unlock dialog so the prompt, password field, and actions sit together without a spare gap.
+- Show a hidden data-grid column again in its previous place instead of appending it.
 - Keep sidebar connection icons and the status bar in sync when connecting again, and reopen the main window from the Dock after it is closed.
 - Use a stronger Ask/Agent selection, SQL colors, and row selection, and draw sidebar controls as translucent washes on the frosted-glass surface.
 - Match toolbar capsule corners to the controls inside them, and keep selected states on a neutral wash instead of the accent.
