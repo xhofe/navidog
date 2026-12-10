@@ -108,13 +108,14 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::7}"
           # Numeric pre-release id `0` sorts before `nightly` and before the
           # release, so this build can update onto either selected channel.
+          # `g` keeps an all-digit SHA (`0123456`) from being a leading-zero id.
           # ponytail: two previews in the same UTC minute still fall through
           # to SHA order.
-          VERSION="${BASE}-0.${STAMP}.${SHORT_SHA}"
+          VERSION="${BASE}-0.${STAMP}.g${SHORT_SHA}"
           python3 - "$BASE" "$STAMP" "$SHORT_SHA" <<'PY'
           import sys
           base, stamp, sha = sys.argv[1:]
-          preview = f"{base}-0.{stamp}.{sha}"
+          preview = f"{base}-0.{stamp}.g{sha}"
           nightly = f"{base}-nightly.{stamp}.{sha}"
 
           def cmp_id(a, b):
@@ -144,9 +145,17 @@ jobs:
                       return c
               return (len(ap) > len(bp)) - (len(ap) < len(bp))
 
+          def numeric_ids(v):
+              _, _, pre = v.partition("-")
+              return [p for p in pre.split(".") if p.isdigit()]
+
           assert cmp_ver(preview, nightly) < 0, (preview, nightly)
           assert cmp_ver(nightly, base) < 0, (nightly, base)
           assert cmp_ver(preview, base) < 0, (preview, base)
+          assert all(p == "0" or not p.startswith("0") for p in numeric_ids(preview)), preview
+          zero = f"{base}-0.{stamp}.g0123456"
+          assert cmp_ver(zero, nightly) < 0, (zero, nightly)
+          assert all(p == "0" or not p.startswith("0") for p in numeric_ids(zero)), zero
           PY
           nsh package --target macos --app-version "$VERSION" -o dist
 

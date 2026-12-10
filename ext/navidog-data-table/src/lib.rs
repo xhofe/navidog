@@ -128,7 +128,11 @@ impl DataGridOps {
 
     /// While `suspend` is true, grids do not bind `mod+c`, so a text selection
     /// elsewhere (or a focused code editor) keeps the copy shortcut.
-    pub fn set_suspend_copy(suspend: bool) {
+    ///
+    /// `cx` makes this an op. A synchronous write panics: text-selection
+    /// callbacks arrive on the engine thread, which has no reactive runtime.
+    pub fn set_suspend_copy(suspend: bool, cx: &mut ModuleCx) {
+        let _ = cx;
         let flag = suspend_grid_copy();
         if flag.get_untracked() != suspend {
             flag.set(suspend);
