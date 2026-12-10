@@ -1,9 +1,10 @@
-import { signal, split } from "nsh";
+import { cleanup, signal, split } from "nsh";
 import {
   Editor as BaseEditor,
   type EditorDecoration,
   type EditorProps as BaseEditorProps,
 } from "nsh/base";
+import { holdGridCopyForEditor } from "../lib/gridCopy";
 import { createSqlHighlighter } from "../lib/sqlHighlight";
 
 export interface CodeEditorProps extends BaseEditorProps {}
@@ -27,6 +28,15 @@ export function CodeEditor(props: CodeEditorProps) {
   ]);
 
   const localText = signal(props.value === undefined ? (props.defaultValue ?? "") : "");
+  const editorHeld = signal(false);
+  const setEditorHeld = (focused: boolean) => {
+    if (editorHeld() === focused) return;
+    editorHeld.set(focused);
+    holdGridCopyForEditor(focused);
+  };
+  cleanup(() => {
+    if (editorHeld()) holdGridCopyForEditor(false);
+  });
   const isSql = () => (props.language ?? "").toLowerCase() === "sql";
   const highlightSql = createSqlHighlighter();
 
@@ -51,6 +61,14 @@ export function CodeEditor(props: CodeEditorProps) {
           localText.set(ev.value);
         }
         own.onChange?.(ev);
+      }}
+      onFocus={() => {
+        setEditorHeld(true);
+        rest.onFocus?.();
+      }}
+      onBlur={() => {
+        setEditorHeld(false);
+        rest.onBlur?.();
       }}
       fontSize={own.fontSize ?? 12}
       lineHeight={own.lineHeight ?? 19}

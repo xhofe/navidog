@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Copy selected text outside a data grid instead of the grid's cells.
 - Keep a table load that is already running when another connection is selected, and still remember that table for eviction.
 - Keep grid paste aligned after freezing columns, including columns with an empty name, and do not publish a finished query's row count onto a different connection.
 - After freezing, paste still targets the selected cell, and a table's row count returns to the status bar when its connection is selected again.
