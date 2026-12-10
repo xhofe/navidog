@@ -10,12 +10,32 @@ pub mod editing;
 pub mod multi_selection;
 mod window;
 
+use std::cell::Cell;
+
 use nsh_core::prelude::*;
 
 pub use data_table::{
     DataTable as NavidogDataTable, DataTableApi, DataTableClasses, DataTablePart, DataTableRows,
     DataTableStyles,
 };
+
+/// App-lifetime flag: while an editor is focused or some other view has a text
+/// selection, grids must not bind `mod+c` (a pointer selection does not move
+/// keyboard focus, so the grid would otherwise keep the shortcut).
+pub(crate) fn suspend_grid_copy() -> Signal<bool> {
+    thread_local! {
+        static FLAG: Cell<Option<Signal<bool>>> = const { Cell::new(None) };
+    }
+    FLAG.with(|slot| {
+        if let Some(flag) = slot.get() {
+            return flag;
+        }
+        // No owner: the flag outlives the component that first touches it.
+        let flag = Owner::detached().run(|| signal(false));
+        slot.set(Some(flag));
+        flag
+    })
+}
 
 #[native_module("navidog-data-table")]
 fn native(registry: &mut Registry) {
@@ -104,6 +124,15 @@ impl DataGridOps {
             serde_json::from_str(&current_json).unwrap_or_default();
         let next = cell_state::toggle_multi_sort(&cur, &column, additive);
         serde_json::to_string(&next).map_err(|e| e.to_string())
+    }
+
+    /// While `suspend` is true, grids do not bind `mod+c`, so a text selection
+    /// elsewhere (or a focused code editor) keeps the copy shortcut.
+    pub fn set_suspend_copy(suspend: bool) {
+        let flag = suspend_grid_copy();
+        if flag.get_untracked() != suspend {
+            flag.set(suspend);
+        }
     }
 
     /// Computes the next cell coordinate after committing an inline cell edit.

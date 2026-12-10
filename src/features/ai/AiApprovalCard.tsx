@@ -2,6 +2,7 @@ import { Scroll, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Badge, Button, Icon } from "../../components";
+import { textSelectionHold } from "../../lib/gridCopy";
 import { type PendingAiApproval } from "../../stores/ai";
 import { getConnectionById } from "../../stores/connections";
 
@@ -38,6 +39,7 @@ export interface AiApprovalCardProps {
 
 /** Inline approval card pausing Agent SQL execution for explicit one-time user consent. */
 export function AiApprovalCard(props: AiApprovalCardProps) {
+  const onTextSelection = textSelectionHold();
   const conn = () => getConnectionById(props.approval.connectionId);
   const isDestructive = () => props.approval.riskLevel === "destructive";
 
@@ -87,6 +89,7 @@ export function AiApprovalCard(props: AiApprovalCardProps) {
               ],
             }}
             selectable
+            onSelectionChange={(e) => onTextSelection(e.text)}
             codeBlockLanguageLabel={false}
             codeBlockScrollbar={false}
             classes={{

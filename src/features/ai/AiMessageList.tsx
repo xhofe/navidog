@@ -16,6 +16,7 @@ import {
   groupAssistantSegments,
   type AssistantThinkingStep,
 } from "../../lib/aiSegments";
+import { textSelectionHold } from "../../lib/gridCopy";
 import {
   activeAiConversation,
   aiCanRetry,
@@ -65,6 +66,7 @@ function isSqlLanguage(lang?: string): boolean {
 
 function CodeBlockCard(props: { block: TextViewCodeBlock }) {
   const copied = signal(false);
+  const onTextSelection = textSelectionHold();
   const sqlBlock = () => isSqlLanguage(props.block.language);
 
   const handleCopy = () => {
@@ -121,6 +123,7 @@ function CodeBlockCard(props: { block: TextViewCodeBlock }) {
           ],
         }}
         selectable
+        onSelectionChange={(e) => onTextSelection(e.text)}
         codeBlockLanguageLabel={false}
         classes={{
           root: "m-0 p-0",
@@ -285,6 +288,24 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
   );
 }
 
+function AssistantMarkdown(props: { markdown: string; streaming: boolean; caret: boolean }) {
+  const onTextSelection = textSelectionHold();
+  return (
+    <TextView
+      markdown={props.markdown}
+      options={{ streaming: props.streaming }}
+      selectable
+      links="open"
+      classes={AI_MARKDOWN_CLASSES}
+      onSelectionChange={(e) => onTextSelection(e.text)}
+      streamingCaret={
+        props.caret ? <View class="ml-0.5 h-3 w-1.5 rounded-sm bg-primary/80" /> : undefined
+      }
+      renderCodeBlock={(block) => <CodeBlockCard block={block} />}
+    />
+  );
+}
+
 /** Renders grouped thinking panels and visible Markdown blocks in exact chronological order. */
 function AssistantSegments(props: {
   steps: AiReasoningStep[];
@@ -303,20 +324,10 @@ function AssistantSegments(props: {
           <If
             when={seg().kind === "thinking"}
             else={
-              <TextView
-                markdown={
-                  seg().kind === "text" ? (seg() as { kind: "text"; text: string }).text : ""
-                }
-                options={{ streaming: Boolean(props.streaming && isLast()) }}
-                selectable
-                links="open"
-                classes={AI_MARKDOWN_CLASSES}
-                streamingCaret={
-                  props.streaming && isLast() && !props.approvalPending ? (
-                    <View class="ml-0.5 h-3 w-1.5 rounded-sm bg-primary/80" />
-                  ) : undefined
-                }
-                renderCodeBlock={(block) => <CodeBlockCard block={block} />}
+              <AssistantMarkdown
+                markdown={seg().kind === "text" ? (seg() as { kind: "text"; text: string }).text : ""}
+                streaming={Boolean(props.streaming && isLast())}
+                caret={Boolean(props.streaming && isLast() && !props.approvalPending)}
               />
             }
           >

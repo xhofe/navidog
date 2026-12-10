@@ -1476,6 +1476,8 @@ impl Dt {
         // (WAI-ARIA's grid: the arrows move inside, Tab moves out). Escape
         // (with nothing selected) gives up the keyboard and the focus.
         effect(move || {
+            // Read even while unfocused so a later focus sees the current flag.
+            let copy_suspended = crate::suspend_grid_copy().get();
             if !dt.focused.get() {
                 return;
             }
@@ -1547,16 +1549,19 @@ impl Dt {
                     esc.set_selection(Selection::None, true);
                 }
             });
-            let copy = dt.clone();
-            on_key_with(
-                "mod+c",
-                KeyOptions {
-                    when: When::NotEditing,
-                    repeat: false,
-                    ..Default::default()
-                },
-                move |_| copy.copy_selection(),
-            );
+            // A focused editor or a text selection elsewhere owns Cmd/Ctrl+C.
+            if !copy_suspended {
+                let copy = dt.clone();
+                on_key_with(
+                    "mod+c",
+                    KeyOptions {
+                        when: When::NotEditing,
+                        repeat: false,
+                        ..Default::default()
+                    },
+                    move |_| copy.copy_selection(),
+                );
+            }
             // Enter / Return activates the focused row (its selection's
             // row), as a list's does, unless a text input or a control
             // inside the table takes the key.
