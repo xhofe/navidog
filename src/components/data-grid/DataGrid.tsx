@@ -173,10 +173,26 @@ export function DataGrid(props: DataGridProps) {
 
   /** Visible display index of a definition index, for paste (which walks visible columns). */
   const displayIndexOf = (def: number): number => {
-    const name = modelColumns()[def]?.col.name;
-    if (!name) return 0;
-    const at = displayColumns().findIndex((entry) => entry.col.name === name);
-    return at < 0 ? 0 : at;
+    const model = modelColumns();
+    const entry = model[def];
+    if (!entry) return 0;
+    const hidden = hiddenCols();
+    // Count by index. An empty SQL name is a real column, not a missing one.
+    let visible = 0;
+    for (let i = 0; i < def; i++) {
+      const item = model[i];
+      if (item && !hidden.has(item.col.name)) visible++;
+    }
+    return hidden.has(entry.col.name) ? 0 : visible;
+  };
+
+  /** Record the order freeze just produced so unfreeze does not snap back. */
+  const rememberModelOrder = () => {
+    const names = modelColumns().map((d) => d.col.name);
+    const original = props.columns.map((c) => c.name);
+    const same =
+      names.length === original.length && names.every((name, i) => name === original[i]);
+    customOrder.set(same ? null : names);
   };
 
   const fontSize = () => settings().gridFontSize || 12;
@@ -718,6 +734,7 @@ export function DataGrid(props: DataGridProps) {
                   if (item.col.name === colName) break;
                 }
                 frozenCols.set(next);
+                rememberModelOrder();
               },
               onFreezeColumn: () => {
                 frozenCols.update((prev) => {
@@ -725,8 +742,12 @@ export function DataGrid(props: DataGridProps) {
                   next.add(colName);
                   return next;
                 });
+                rememberModelOrder();
               },
-              onUnfreezeAll: () => frozenCols.set(new Set()),
+              onUnfreezeAll: () => {
+                rememberModelOrder();
+                frozenCols.set(new Set());
+              },
               onRestoreOrder: () => {
                 customOrder.set(null);
                 frozenCols.set(new Set());
