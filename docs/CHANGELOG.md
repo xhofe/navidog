@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show icons in the command palette and quick open, and list overloaded functions by their arguments.
 - Let a preview build update to the latest stable or nightly release.
 - Show a status line while an update check is in progress.
 - Copy selected text outside a data grid instead of the grid's cells.
