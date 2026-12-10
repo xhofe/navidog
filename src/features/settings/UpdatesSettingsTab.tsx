@@ -79,6 +79,8 @@ export function UpdatesSettingsTab() {
               {(() => {
                 const s = upd();
                 switch (s.kind) {
+                  case "checking":
+                    return t("settings.update_checking");
                   case "upToDate":
                     return t("settings.update_up_to_date", { version: s.version });
                   case "available":

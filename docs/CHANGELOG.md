@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show a status line while an update check is in progress.
 - Copy selected text outside a data grid instead of the grid's cells.
 - Keep a table load that is already running when another connection is selected, and still remember that table for eviction.
 - Keep grid paste aligned after freezing columns, including columns with an empty name, and do not publish a finished query's row count onto a different connection.
