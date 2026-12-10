@@ -1103,36 +1103,12 @@ impl Session for PostgresSession {
                 Ok(row.map(|r| r.get(0)).unwrap_or_default())
             }
             ObjectKind::Table => {
+                // Reuse the shared DDL generator so object DDL and the table
+                // designer preview never drift apart (FKs, named constraints,
+                // comments included).
                 let meta = self.describe_table(database, Some(sc), name).await?;
-                let mut lines = Vec::new();
-                for col in &meta.columns {
-                    let mut def = format!(
-                        "  {} {}",
-                        quote_ident(Dialect::Postgres, &col.name),
-                        col.data_type
-                    );
-                    if !col.nullable {
-                        def.push_str(" NOT NULL");
-                    }
-                    if let Some(d) = &col.default_value {
-                        def.push_str(&format!(" DEFAULT {d}"));
-                    }
-                    lines.push(def);
-                }
-                let pks: Vec<String> = meta
-                    .columns
-                    .iter()
-                    .filter(|c| c.primary_key)
-                    .map(|c| quote_ident(Dialect::Postgres, &c.name))
-                    .collect();
-                if !pks.is_empty() {
-                    lines.push(format!("  PRIMARY KEY ({})", pks.join(", ")));
-                }
-                Ok(format!(
-                    "CREATE TABLE {} (\n{}\n);",
-                    quote_table(Dialect::Postgres, Some(sc), name),
-                    lines.join(",\n")
-                ))
+                let draft = navidog_schema::TableDraft::from_metadata(&meta);
+                Ok(navidog_schema::build_create_table_sql(&draft)?.join("\n"))
             }
             ObjectKind::Trigger => {
                 let row = client

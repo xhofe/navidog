@@ -16,6 +16,15 @@ pub struct ColumnDraft {
     pub original_name: Option<String>,
     pub name: String,
     pub data_type: String,
+    /// Structured type parts (see `ColumnInfo`); empty base falls back to `data_type`.
+    #[serde(default)]
+    pub type_base: String,
+    #[serde(default)]
+    pub type_schema: Option<String>,
+    #[serde(default)]
+    pub type_length: Option<i32>,
+    #[serde(default)]
+    pub type_scale: Option<i32>,
     pub nullable: bool,
     pub primary_key: bool,
     pub auto_increment: bool,
@@ -29,6 +38,10 @@ impl From<&ColumnInfo> for ColumnDraft {
             original_name: Some(c.name.clone()),
             name: c.name.clone(),
             data_type: c.data_type.clone(),
+            type_base: c.type_base.clone(),
+            type_schema: c.type_schema.clone(),
+            type_length: c.type_length,
+            type_scale: c.type_scale,
             nullable: c.nullable,
             primary_key: c.primary_key,
             auto_increment: c.auto_increment,
@@ -50,6 +63,8 @@ pub struct TableDraft {
     pub charset: Option<String>,
     pub collation: Option<String>,
     pub comment: Option<String>,
+    #[serde(default)]
+    pub primary_key_name: Option<String>,
     pub columns: Vec<ColumnDraft>,
     pub indexes: Vec<IndexInfo>,
     pub foreign_keys: Vec<ForeignKeyInfo>,
@@ -68,6 +83,7 @@ impl TableDraft {
             charset: meta.charset.clone(),
             collation: meta.collation.clone(),
             comment: meta.comment.clone(),
+            primary_key_name: meta.primary_key_name.clone(),
             columns: meta.columns.iter().map(ColumnDraft::from).collect(),
             indexes: meta.indexes.clone(),
             foreign_keys: meta.foreign_keys.clone(),
@@ -86,15 +102,72 @@ pub struct SchemaDiffPlan {
     pub warnings: Vec<String>,
 }
 
+/// Renders a column type from its structured parts. Bases that already carry
+/// args/schema/array markers (MySQL `enum('a','b')`, PG `text[]`) pass through.
+fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
+    let base = col.type_base.trim();
+    if base.is_empty() {
+        let dt = col.data_type.trim();
+        return if dt.is_empty() { "TEXT".to_owned() } else { dt.to_owned() };
+    }
+    if base.contains('(') || base.contains('[') {
+        return base.to_owned();
+    }
+    let head = match col.type_schema.as_deref().filter(|s| !s.is_empty()) {
+        Some(s) => format!("{}.{}", quote_ident(dialect, s), quote_ident(dialect, base)),
+        None => base.to_owned(),
+    };
+    match (col.type_length, col.type_scale) {
+        (Some(l), Some(s)) => format!("{head}({l},{s})"),
+        (Some(l), None) => format!("{head}({l})"),
+        _ => head,
+    }
+}
+
+/// Normalized comparison key for a column type: structured parts when present,
+/// otherwise the raw spelling. Both sides go through the same rendering so
+/// alias drift (e.g. `int8` vs a legacy `bigint` string) cannot false-positive
+/// when drivers populate the structured fields.
+fn type_key(
+    base: &str,
+    schema: Option<&str>,
+    length: Option<i32>,
+    scale: Option<i32>,
+    fallback: &str,
+) -> String {
+    let raw = if base.trim().is_empty() {
+        fallback.trim().to_owned()
+    } else {
+        navidog_db::join_type_text(base.trim(), schema, length, scale)
+    };
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+fn draft_type_key(col: &ColumnDraft) -> String {
+    type_key(
+        &col.type_base,
+        col.type_schema.as_deref(),
+        col.type_length,
+        col.type_scale,
+        &col.data_type,
+    )
+}
+
+fn info_type_key(col: &ColumnInfo) -> String {
+    type_key(
+        &col.type_base,
+        col.type_schema.as_deref(),
+        col.type_length,
+        col.type_scale,
+        &col.data_type,
+    )
+}
+
 fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> String {
-    let mut parts = vec![
-        quote_ident(dialect, &col.name),
-        if col.data_type.trim().is_empty() {
-            "TEXT".to_owned()
-        } else {
-            col.data_type.trim().to_owned()
-        },
-    ];
+    let mut parts = vec![quote_ident(dialect, &col.name), format_type_ref(dialect, col)];
 
     if inline_pk && col.primary_key {
         parts.push("PRIMARY KEY".to_owned());
@@ -153,7 +226,20 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
             .map(|c| quote_ident(d, &c.name))
             .collect::<Vec<_>>()
             .join(", ");
-        body.push(format!("  PRIMARY KEY ({cols})"));
+        if d == Dialect::Postgres {
+            let pk_name = draft
+                .primary_key_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{}_pkey", draft.name));
+            body.push(format!(
+                "  CONSTRAINT {} PRIMARY KEY ({cols})",
+                quote_ident(d, &pk_name)
+            ));
+        } else {
+            body.push(format!("  PRIMARY KEY ({cols})"));
+        }
     }
 
     for fk in &draft.foreign_keys {
@@ -181,11 +267,11 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
                 quote_ident(d, &fk.name)
             )
         };
-        if let Some(u) = fk.on_update.as_deref().filter(|s| !s.is_empty()) {
-            clause.push_str(&format!(" ON UPDATE {u}"));
-        }
         if let Some(del) = fk.on_delete.as_deref().filter(|s| !s.is_empty()) {
             clause.push_str(&format!(" ON DELETE {del}"));
+        }
+        if let Some(u) = fk.on_update.as_deref().filter(|s| !s.is_empty()) {
+            clause.push_str(&format!(" ON UPDATE {u}"));
         }
         body.push(clause);
     }
@@ -314,7 +400,7 @@ fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan
         for col in &after.columns {
             if let Some(orig) = &col.original_name {
                 if let Some(old_col) = old.columns.iter().find(|c| &c.name == orig) {
-                    if !old_col.data_type.eq_ignore_ascii_case(&col.data_type)
+                    if info_type_key(old_col) != draft_type_key(col)
                         || old_col.nullable != col.nullable
                         || old_col.default_value != col.default_value
                         || old_col.auto_increment != col.auto_increment
@@ -524,7 +610,7 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
             Some(orig) => {
                 if let Some(old_col) = old.columns.iter().find(|c| &c.name == orig) {
                     let changed = orig != &col.name
-                        || !old_col.data_type.eq_ignore_ascii_case(&col.data_type)
+                        || info_type_key(old_col) != draft_type_key(col)
                         || old_col.nullable != col.nullable
                         || old_col.auto_increment != col.auto_increment
                         || old_col.default_value != col.default_value
@@ -624,10 +710,10 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
                         ));
                     }
                     let col_q = quote_ident(d, &col.name);
-                    if !old_col.data_type.eq_ignore_ascii_case(&col.data_type) {
+                    if info_type_key(old_col) != draft_type_key(col) {
                         statements.push(format!(
                             "ALTER TABLE {target} ALTER COLUMN {col_q} TYPE {};",
-                            col.data_type
+                            format_type_ref(d, col)
                         ));
                     }
                     if old_col.nullable != col.nullable {
@@ -659,6 +745,38 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
                     }
                 }
             }
+        }
+    }
+
+    let old_pk = primary_key_names(&old.columns);
+    let new_pk = draft_pk_names(&after.columns);
+    if old_pk != new_pk {
+        if !old_pk.is_empty() {
+            let name = old
+                .primary_key_name
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("{}_pkey", after.name));
+            statements.push(format!(
+                "ALTER TABLE {target} DROP CONSTRAINT {};",
+                quote_ident(d, &name)
+            ));
+        }
+        if !new_pk.is_empty() {
+            let name = after
+                .primary_key_name
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("{}_pkey", after.name));
+            let cols = new_pk
+                .iter()
+                .map(|c| quote_ident(d, c))
+                .collect::<Vec<_>>()
+                .join(", ");
+            statements.push(format!(
+                "ALTER TABLE {target} ADD CONSTRAINT {} PRIMARY KEY ({cols});",
+                quote_ident(d, &name)
+            ));
         }
     }
 
@@ -783,11 +901,11 @@ fn diff_foreign_keys(
                 "ALTER TABLE {target} ADD CONSTRAINT {} FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})",
                 quote_ident(dialect, &fk.name)
             );
-            if let Some(u) = fk.on_update.as_deref().filter(|s| !s.is_empty()) {
-                sql.push_str(&format!(" ON UPDATE {u}"));
-            }
             if let Some(del) = fk.on_delete.as_deref().filter(|s| !s.is_empty()) {
                 sql.push_str(&format!(" ON DELETE {del}"));
+            }
+            if let Some(u) = fk.on_update.as_deref().filter(|s| !s.is_empty()) {
+                sql.push_str(&format!(" ON UPDATE {u}"));
             }
             sql.push(';');
             out.push(sql);
@@ -898,6 +1016,7 @@ mod tests {
         let mut after = TableDraft::from_metadata(&old);
         // Change column type of `age` from TEXT to INTEGER (triggers SQLite rebuild)
         after.columns[2].data_type = "INTEGER".into();
+        after.columns[2].type_base = "INTEGER".into();
         after.columns[2].nullable = false;
         after.columns[2].default_value = Some("0".into());
 
@@ -958,6 +1077,10 @@ mod tests {
             original_name: None,
             name: "email".into(),
             data_type: "varchar(255)".into(),
+            type_base: "varchar".into(),
+            type_schema: None,
+            type_length: Some(255),
+            type_scale: None,
             nullable: false,
             primary_key: false,
             auto_increment: false,
@@ -970,5 +1093,82 @@ mod tests {
             .statements
             .iter()
             .any(|s| s.contains("ADD COLUMN \"email\" varchar(255) NOT NULL")));
+    }
+
+    #[test]
+    fn builds_pg_dump_style_create_table() {
+        fn col(
+            name: &str,
+            base: &str,
+            schema: Option<&str>,
+            length: Option<i32>,
+            nullable: bool,
+            pk: bool,
+            default: Option<&str>,
+            comment: Option<&str>,
+        ) -> ColumnDraft {
+            ColumnDraft {
+                original_name: None,
+                name: name.into(),
+                data_type: String::new(),
+                type_base: base.into(),
+                type_schema: schema.map(str::to_owned),
+                type_length: length,
+                type_scale: None,
+                nullable,
+                primary_key: pk,
+                auto_increment: false,
+                default_value: default.map(str::to_owned),
+                comment: comment.map(str::to_owned),
+            }
+        }
+
+        let draft = TableDraft {
+            dialect: Dialect::Postgres,
+            database: Some("navidog_test".into()),
+            schema: Some("public".into()),
+            name: "addresses".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: Some("Postal addresses belonging to a user.".into()),
+            primary_key_name: Some("addresses_pkey".into()),
+            columns: vec![
+                col("address_id", "int8", None, None, false, true, Some("nextval('addresses_address_id_seq'::regclass)"), None),
+                col("user_id", "int8", None, None, false, false, None, None),
+                col("address_type", "address_kind", Some("public"), None, false, false, Some("'shipping'::address_kind"), None),
+                col("recipient", "varchar", None, Some(120), false, false, None, None),
+                col("country_code", "char", None, Some(2), false, false, None, Some("ISO 3166-1 alpha-2 country code.")),
+                col("latitude", "float8", None, None, true, false, None, Some("Geocoded latitude (double precision).")),
+                col("is_default", "bool", None, None, false, false, Some("false"), None),
+                col("created_at", "timestamptz", None, Some(6), false, false, Some("now()"), None),
+            ],
+            indexes: Vec::new(),
+            foreign_keys: vec![ForeignKeyInfo {
+                name: "addresses_user_id_fkey".into(),
+                columns: vec!["user_id".into()],
+                ref_schema: Some("public".into()),
+                ref_table: "users".into(),
+                ref_columns: vec!["user_id".into()],
+                on_update: Some("NO ACTION".into()),
+                on_delete: Some("CASCADE".into()),
+            }],
+            checks: Vec::new(),
+            triggers: Vec::new(),
+        };
+
+        let statements = build_create_table_sql(&draft).unwrap();
+        let sql = statements.join("\n");
+        assert!(sql.contains("\"address_id\" int8 NOT NULL DEFAULT nextval('addresses_address_id_seq'::regclass)"), "{sql}");
+        assert!(sql.contains("\"address_type\" \"public\".\"address_kind\" NOT NULL DEFAULT 'shipping'::address_kind"), "{sql}");
+        assert!(sql.contains("\"recipient\" varchar(120) NOT NULL"), "{sql}");
+        assert!(sql.contains("\"country_code\" char(2) NOT NULL"), "{sql}");
+        assert!(sql.contains("\"latitude\" float8"), "{sql}");
+        assert!(sql.contains("\"is_default\" bool NOT NULL DEFAULT false"), "{sql}");
+        assert!(sql.contains("\"created_at\" timestamptz(6) NOT NULL DEFAULT now()"), "{sql}");
+        assert!(sql.contains("CONSTRAINT \"addresses_pkey\" PRIMARY KEY (\"address_id\")"), "{sql}");
+        assert!(sql.contains("CONSTRAINT \"addresses_user_id_fkey\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\" (\"user_id\") ON DELETE CASCADE ON UPDATE NO ACTION"), "{sql}");
+        assert!(sql.contains("COMMENT ON TABLE \"public\".\"addresses\" IS 'Postal addresses belonging to a user.';"), "{sql}");
+        assert!(sql.contains("COMMENT ON COLUMN \"public\".\"addresses\".\"country_code\" IS 'ISO 3166-1 alpha-2 country code.';"), "{sql}");
     }
 }

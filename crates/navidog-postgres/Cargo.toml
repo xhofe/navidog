@@ -10,6 +10,7 @@ async-trait = "0.1"
 native-tls = "0.2"
 navidog-core = { path = "../navidog-core" }
 navidog-db = { path = "../navidog-db" }
+navidog-schema = { path = "../navidog-schema" }
 navidog-sql = { path = "../navidog-sql" }
 postgres-native-tls = "0.5"
 serde_json.workspace = true

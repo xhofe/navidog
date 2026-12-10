@@ -338,6 +338,14 @@ export interface ColumnDraft {
   originalName?: string | null;
   name: string;
   dataType: string;
+  /** Structured type base (pg_dump-style short name for PostgreSQL). */
+  typeBase?: string;
+  /** Schema qualifying a user-defined type (PostgreSQL enum), if any. */
+  typeSchema?: string | null;
+  /** First type argument: length or precision. */
+  typeLength?: number | null;
+  /** Second type argument: scale. */
+  typeScale?: number | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;
@@ -354,6 +362,8 @@ export interface TableDraft {
   charset?: string | null;
   collation?: string | null;
   comment?: string | null;
+  /** Real PRIMARY KEY constraint name (PostgreSQL); absent for MySQL/SQLite. */
+  primaryKeyName?: string | null;
   columns: ColumnDraft[];
   indexes: IndexInfo[];
   foreignKeys: ForeignKeyInfo[];
