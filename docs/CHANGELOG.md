@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Auto-focus the password field when opening the connection password or master-password unlock dialogs.
 - Redesign the table designer with a Navicat-style master-detail fields grid, field properties inspector, live SQL preview, and accurate PostgreSQL/MySQL/SQLite DDL diffing (short PG type names, schema-qualified enums, owner/identity/checks/indexes, and clean ALTER formatting).
 - Show icons in the command palette and quick open, and list overloaded functions by their arguments.
 - Let a preview build update to the latest stable or nightly release.
