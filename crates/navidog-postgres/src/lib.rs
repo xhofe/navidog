@@ -390,6 +390,21 @@ fn decode_pg_bytea_hex(s: &str) -> Option<Vec<u8>> {
 /// user-defined type (`timestamptz`, `numeric`, `uuid`, `inet`, `interval`, enums, arrays,
 /// ranges, PostGIS, etc.) to the server's own `typoutput` function so values are never lost
 /// to binary `FromSql` mismatches.
+/// PostgreSQL identifier quoting like `quote_ident`: bare when the name is a
+/// plain lowercase identifier, double-quoted otherwise.
+fn pg_ident(name: &str) -> String {
+    let safe = !name.is_empty()
+        && name.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_lowercase() || b == b'_' || (i > 0 && (b.is_ascii_digit() || b == b'$'))
+        });
+    // `quote_ident` in navidog-db always quotes; keep bare safe names bare.
+    if safe {
+        name.to_owned()
+    } else {
+        navidog_db::quote_ident(Dialect::Postgres, name)
+    }
+}
+
 /// Maps a `pg_constraint.conf*type` code to its referential action keyword,
 /// appending the `SET NULL`/`SET DEFAULT` column list when present.
 fn pg_fk_action(code: &str, set_cols: &[String]) -> Option<String> {
@@ -402,7 +417,11 @@ fn pg_fk_action(code: &str, set_cols: &[String]) -> Option<String> {
         _ => return None,
     };
     if matches!(action, "SET NULL" | "SET DEFAULT") && !set_cols.is_empty() {
-        Some(format!("{action} ({})", set_cols.join(", ")))
+        let quoted: Vec<String> = set_cols
+            .iter()
+            .map(|c| pg_ident(c))
+            .collect();
+        Some(format!("{action} ({})", quoted.join(", ")))
     } else {
         Some(action.to_owned())
     }
@@ -455,7 +474,8 @@ fn pg_structured_type(
     }
     // Interval typmod packs field restrictions + precision; keep the server
     // spelling (e.g. `interval day to second(2)`) instead of losing it.
-    if typname == "interval" {
+    // System types only: a user type named `interval` must stay schema-bound.
+    if typname == "interval" && pg_is_system_ns(type_ns) {
         return (formatted.to_owned(), None, None, None);
     }
     // `bpchar` aliases to `char` only with a length; unbounded stays `bpchar`.
@@ -1837,6 +1857,15 @@ mod tests {
         assert_eq!(
             pg_fk_action("n", &["author_id".into()]),
             Some("SET NULL (author_id)".into())
+        );
+        assert_eq!(
+            pg_fk_action("n", &["Author ID".into()]),
+            Some("SET NULL (\"Author ID\")".into())
+        );
+        // User-defined type named like a built-in keeps its schema.
+        assert_eq!(
+            pg_structured_type("interval", -1, "public", "public.interval", None),
+            ("interval".into(), Some("public".into()), None, None)
         );
     }
 
