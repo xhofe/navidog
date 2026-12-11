@@ -101,6 +101,20 @@ def self_check():
         raise SystemExit("Unreleased is not first")
     if got.index("## 0.2.0") >= got.index("## 0.1.0"):
         raise SystemExit("newer version is not above the older one")
+    dual = "\n".join([
+        "# Changelog",
+        "",
+        "## Unreleased",
+        "",
+        "- Fixed grid",
+        "",
+        "## 0.1.0-alpha.1 - 2026-12-06",
+        "",
+        "- Alpha notes",
+    ]) + "\n"
+    promoted = promote(dual, "0.1.0", "2026-12-20")
+    if promoted.index("## 0.1.0 -") >= promoted.index("## 0.1.0-alpha.1"):
+        raise SystemExit("promoted 0.1.0 is not above 0.1.0-alpha.1")
     empty = "\n".join([
         "# Changelog",
         "",
@@ -146,8 +160,8 @@ if [[ $# -ne 1 ]]; then
 fi
 
 version="${1#v}"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Version must be MAJOR.MINOR.PATCH (for example 0.2.0)." >&2
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+  echo "Version must be MAJOR.MINOR.PATCH with optional -prerelease (for example 0.2.0 or 0.2.0-alpha.1)." >&2
   exit 1
 fi
 
