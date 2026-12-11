@@ -155,7 +155,7 @@ python_main "$changelog" "$version" "$(date -u +%Y-%m-%d)"
 
 git -C "$root" add -- docs/CHANGELOG.md
 git -C "$root" commit -m "$(cat <<EOF
-chore(release): ${version}
+chore(release): bump version to ${version}
 
 EOF
 )"
