@@ -118,6 +118,7 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
                 type_length,
                 type_scale,
                 type_suffix,
+                identity_kind: None,
                 nullable: notnull == 0 && pk == 0,
                 primary_key: pk > 0,
                 auto_increment: false,
@@ -167,6 +168,8 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
                 unique: unique != 0,
                 primary: origin == "pk",
                 method: Some("BTREE".to_owned()),
+                predicate: None,
+                constraint_name: None,
             });
         }
     }

@@ -156,6 +156,8 @@ export interface ColumnInfo {
   typeScale?: number | null;
   /** Trailing modifier after the arguments (MySQL `unsigned`/`zerofill`). */
   typeSuffix?: string | null;
+  /** Identity generation kind for PostgreSQL identity columns ("always" / "by default"). */
+  identityKind?: string | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;
@@ -170,6 +172,10 @@ export interface IndexInfo {
   unique: boolean;
   primary: boolean;
   method?: string | null;
+  /** Partial-index predicate expression (PostgreSQL `WHERE ...`), if any. */
+  predicate?: string | null;
+  /** Constraint backed by this index (PostgreSQL unique/PK), if any. */
+  constraintName?: string | null;
 }
 
 export interface ForeignKeyInfo {
@@ -350,6 +356,8 @@ export interface ColumnDraft {
   typeScale?: number | null;
   /** Trailing modifier after the arguments (MySQL `unsigned`/`zerofill`). */
   typeSuffix?: string | null;
+  /** Identity generation kind for PostgreSQL identity columns ("always" / "by default"). */
+  identityKind?: string | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;

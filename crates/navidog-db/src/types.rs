@@ -121,6 +121,10 @@ pub struct ColumnInfo {
     /// Trailing modifier rendered after the arguments (MySQL `unsigned`/`zerofill`).
     #[serde(default)]
     pub type_suffix: Option<String>,
+    /// Identity generation kind for PostgreSQL identity columns
+    /// (`"always"` / `"by default"`); `None` for non-identity columns.
+    #[serde(default)]
+    pub identity_kind: Option<String>,
     pub nullable: bool,
     pub primary_key: bool,
     pub auto_increment: bool,
@@ -208,6 +212,12 @@ pub struct IndexInfo {
     pub unique: bool,
     pub primary: bool,
     pub method: Option<String>,
+    /// Partial-index predicate expression (PostgreSQL `WHERE ...`), if any.
+    #[serde(default)]
+    pub predicate: Option<String>,
+    /// Name of the constraint this index backs, if any (PostgreSQL unique/PK).
+    #[serde(default)]
+    pub constraint_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -563,6 +563,7 @@ impl Session for MySqlSession {
                         type_length,
                         type_scale,
                         type_suffix,
+                        identity_kind: None,
                         nullable: nullable.eq_ignore_ascii_case("YES"),
                         primary_key: key.eq_ignore_ascii_case("PRI"),
                         auto_increment: extra.to_ascii_lowercase().contains("auto_increment"),
@@ -594,6 +595,8 @@ impl Session for MySqlSession {
                 method,
                 name,
                 columns: Vec::new(),
+                predicate: None,
+                constraint_name: None,
             });
             entry.columns.push(col);
         }

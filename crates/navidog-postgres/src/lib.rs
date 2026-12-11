@@ -390,8 +390,9 @@ fn decode_pg_bytea_hex(s: &str) -> Option<Vec<u8>> {
 /// user-defined type (`timestamptz`, `numeric`, `uuid`, `inet`, `interval`, enums, arrays,
 /// ranges, PostGIS, etc.) to the server's own `typoutput` function so values are never lost
 /// to binary `FromSql` mismatches.
-/// Maps a `pg_constraint.conf*type` code to its referential action keyword.
-fn pg_fk_action(code: &str) -> Option<String> {
+/// Maps a `pg_constraint.conf*type` code to its referential action keyword,
+/// appending the `SET NULL`/`SET DEFAULT` column list when present.
+fn pg_fk_action(code: &str, set_cols: &[String]) -> Option<String> {
     let action = match code.trim() {
         "a" => "NO ACTION",
         "r" => "RESTRICT",
@@ -400,36 +401,71 @@ fn pg_fk_action(code: &str) -> Option<String> {
         "d" => "SET DEFAULT",
         _ => return None,
     };
-    Some(action.to_owned())
+    if matches!(action, "SET NULL" | "SET DEFAULT") && !set_cols.is_empty() {
+        Some(format!("{action} ({})", set_cols.join(", ")))
+    } else {
+        Some(action.to_owned())
+    }
 }
 
-/// Built-in PostgreSQL type names (`pg_type.typname`) spelled pg_dump-style.
-/// `bpchar` becomes `char` to match Navicat/pg_dump presentation.
-const PG_BUILTIN_TYPES: &[&str] = &[
-    "int2", "int4", "int8", "float4", "float8", "bool", "text", "varchar", "bpchar", "bit",
-    "varbit", "numeric", "money", "date", "time", "timetz", "timestamp", "timestamptz",
-    "interval", "uuid", "json", "jsonb", "bytea", "name", "oid", "xml", "inet", "cidr",
-    "macaddr", "macaddr8", "point", "line", "lseg", "box", "path", "polygon", "circle",
-    "regtype", "regclass", "regproc", "regprocedure", "regoper", "regoperator", "regconfig",
-    "regdictionary", "regnamespace", "regrole", "regcollation", "tsvector", "tsquery",
-];
+fn pg_is_system_ns(ns: &str) -> bool {
+    matches!(ns, "pg_catalog" | "information_schema")
+}
 
 /// Derives the structured `(base, schema, length, scale)` for a column from
-/// `pg_type`/`atttypmod`, using pg_dump short names. Array types keep the
-/// server-rendered `format_type` spelling as the base (passthrough).
+/// `pg_type`/`atttypmod`, using pg_dump short names. Built-in-ness is decided
+/// by namespace only, so a user type named like a built-in (e.g. `public.text`)
+/// keeps its schema. Types whose typmod cannot be represented structurally
+/// (arrays, intervals, the internal `"char"` type) keep the server-rendered
+/// `format_type` spelling as the base (passthrough), with user element types
+/// schema-qualified so the spelling resolves under any `search_path`.
 fn pg_structured_type(
     typname: &str,
     typmod: i32,
     type_ns: &str,
     formatted: &str,
+    elem: Option<(&str, &str)>,
 ) -> (String, Option<String>, Option<i32>, Option<i32>) {
-    if typname.starts_with('_') {
-        return (formatted.trim().to_owned(), None, None, None);
+    let formatted = formatted.trim();
+    // The internal single-byte `"char"` type is not the SQL `char` alias.
+    if typname == "char" && pg_is_system_ns(type_ns) {
+        return (formatted.to_owned(), None, None, None);
     }
-    let base = if typname == "bpchar" { "char" } else { typname }.to_owned();
-    let type_schema = if PG_BUILTIN_TYPES.contains(&typname)
-        || matches!(type_ns, "pg_catalog" | "information_schema")
-    {
+    if typname.starts_with('_') {
+        if let Some((elem_name, elem_ns)) = elem {
+            if !pg_is_system_ns(elem_ns) && !formatted.contains('(') {
+                let elem_base = if elem_name == "bpchar" && typmod > 0 {
+                    "char"
+                } else {
+                    elem_name
+                };
+                return (
+                    format!(
+                        "{}.{}[]",
+                        navidog_db::quote_ident(Dialect::Postgres, elem_ns),
+                        navidog_db::quote_ident(Dialect::Postgres, elem_base)
+                    ),
+                    None,
+                    None,
+                    None,
+                );
+            }
+        }
+        return (formatted.to_owned(), None, None, None);
+    }
+    // Interval typmod packs field restrictions + precision; keep the server
+    // spelling (e.g. `interval day to second(2)`) instead of losing it.
+    if typname == "interval" {
+        return (formatted.to_owned(), None, None, None);
+    }
+    // `bpchar` aliases to `char` only with a length; unbounded stays `bpchar`.
+    let base = if typname == "bpchar" && typmod > 0 {
+        "char"
+    } else {
+        typname
+    }
+    .to_owned();
+    let type_schema = if pg_is_system_ns(type_ns) {
         None
     } else {
         Some(type_ns.to_owned())
@@ -438,11 +474,17 @@ fn pg_structured_type(
         // typmod packs length+4 for char/varchar; bit/varbit store it directly.
         "varchar" | "char" => ((typmod > 0).then(|| typmod - 4), None),
         "bit" | "varbit" => ((typmod > 0).then_some(typmod), None),
-        // typmod packs ((precision << 16) | scale) + 4 for numeric.
+        // typmod packs ((precision << 16) | sign-extended 11-bit scale) + 4.
         "numeric" => {
             if typmod >= 4 {
                 let packed = typmod - 4;
-                (Some(packed >> 16), Some(packed & 0xffff))
+                let raw_scale = packed & 0x7ff;
+                let scale = if raw_scale & 0x400 != 0 {
+                    raw_scale - 0x800
+                } else {
+                    raw_scale
+                };
+                (Some(packed >> 16), Some(scale))
             } else {
                 (None, None)
             }
@@ -863,12 +905,16 @@ impl Session for PostgresSession {
                         a.attidentity::text, \
                         t.typname, \
                         tn.nspname, \
-                        a.atttypmod \
+                        a.atttypmod, \
+                        te.typname, \
+                        ten.nspname \
                  FROM pg_attribute a \
                  JOIN pg_class c ON c.oid = a.attrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  JOIN pg_type t ON t.oid = a.atttypid \
                  JOIN pg_namespace tn ON tn.oid = t.typnamespace \
+                 LEFT JOIN pg_type te ON te.oid = t.typelem \
+                 LEFT JOIN pg_namespace ten ON ten.oid = te.typnamespace \
                  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
                  WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped \
                  ORDER BY a.attnum",
@@ -892,8 +938,19 @@ impl Session for PostgresSession {
                 let type_ns: String = r.get(8);
                 let typmod: i32 = r.get(9);
                 let formatted: String = r.get(1);
+                let elem_name: Option<String> = r.get(10);
+                let elem_ns: Option<String> = r.get(11);
+                let elem = match (&elem_name, &elem_ns) {
+                    (Some(n), Some(ns)) => Some((n.as_str(), ns.as_str())),
+                    _ => None,
+                };
                 let (type_base, type_schema, type_length, type_scale) =
-                    pg_structured_type(&typname, typmod, &type_ns, &formatted);
+                    pg_structured_type(&typname, typmod, &type_ns, &formatted, elem);
+                let identity_kind = match identity.as_str() {
+                    "a" => Some("always".to_owned()),
+                    "d" => Some("by default".to_owned()),
+                    _ => None,
+                };
                 let data_type = navidog_db::join_type_text(
                     &type_base,
                     type_schema.as_deref(),
@@ -910,6 +967,7 @@ impl Session for PostgresSession {
                     type_length,
                     type_scale,
                     type_suffix: None,
+                    identity_kind,
                     nullable: r.get(2),
                     auto_increment,
                     default_value,
@@ -931,18 +989,24 @@ impl Session for PostgresSession {
             .await?
             .map(|r| r.get(0));
 
+        // Expression indexes are excluded: their key expressions cannot be
+        // represented as plain column lists, and emitting a column-only
+        // recreation would silently change the index definition.
         let idx_rows = client
             .query(
                 "SELECT ic.relname, i.indisunique, i.indisprimary, am.amname, \
                         ARRAY(SELECT a.attname FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) \
                               JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
-                              ORDER BY k.ord) \
+                              ORDER BY k.ord), \
+                        pg_get_expr(i.indpred, i.indrelid), \
+                        con.conname \
                  FROM pg_index i \
                  JOIN pg_class tc ON tc.oid = i.indrelid \
                  JOIN pg_namespace tn ON tn.oid = tc.relnamespace \
                  JOIN pg_class ic ON ic.oid = i.indexrelid \
                  JOIN pg_am am ON am.oid = ic.relam \
-                 WHERE tn.nspname = $1 AND tc.relname = $2 \
+                 LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.contype IN ('u', 'p') \
+                 WHERE tn.nspname = $1 AND tc.relname = $2 AND i.indexprs IS NULL \
                  ORDER BY ic.relname",
                 &[&sc, &table],
             )
@@ -956,6 +1020,8 @@ impl Session for PostgresSession {
                 primary: r.get(2),
                 method: Some(r.get(3)),
                 columns: r.get(4),
+                predicate: r.get(5),
+                constraint_name: r.get(6),
             })
             .collect();
 
@@ -971,7 +1037,8 @@ impl Session for PostgresSession {
                               JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum \
                               ORDER BY k.ord), \
                         con.confupdtype::text, \
-                        con.confdeltype::text \
+                        con.confdeltype::text, \
+                        con.confdelsetcols::text \
                  FROM pg_constraint con \
                  JOIN pg_class tc ON tc.oid = con.conrelid \
                  JOIN pg_namespace tn ON tn.oid = tc.relnamespace \
@@ -983,16 +1050,29 @@ impl Session for PostgresSession {
             )
             .await?;
 
+        let attnum_names: std::collections::HashMap<u32, String> = columns
+            .iter()
+            .map(|c| (c.ordinal, c.name.clone()))
+            .collect();
         let foreign_keys = fk_rows
             .into_iter()
-            .map(|r| ForeignKeyInfo {
-                name: r.get(0),
-                ref_schema: Some(r.get(1)),
-                ref_table: r.get(2),
-                columns: r.get(3),
-                ref_columns: r.get(4),
-                on_update: pg_fk_action(&r.get::<_, String>(5)),
-                on_delete: pg_fk_action(&r.get::<_, String>(6)),
+            .map(|r| {
+                let set_cols: Vec<String> = r
+                    .get::<_, Option<String>>(7)
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .filter_map(|tok| tok.parse::<u32>().ok())
+                    .filter_map(|attnum| attnum_names.get(&attnum).cloned())
+                    .collect();
+                ForeignKeyInfo {
+                    name: r.get(0),
+                    ref_schema: Some(r.get(1)),
+                    ref_table: r.get(2),
+                    columns: r.get(3),
+                    ref_columns: r.get(4),
+                    on_update: pg_fk_action(&r.get::<_, String>(5), &[]),
+                    on_delete: pg_fk_action(&r.get::<_, String>(6), &set_cols),
+                }
             })
             .collect();
 
@@ -1682,34 +1762,71 @@ mod tests {
     fn structured_types_use_pg_dump_short_names() {
         // addresses.address_id bigint -> int8; recipient varchar(120) typmod packs +4.
         assert_eq!(
-            pg_structured_type("int8", -1, "pg_catalog", "bigint"),
+            pg_structured_type("int8", -1, "pg_catalog", "bigint", None),
             ("int8".into(), None, None, None)
         );
         assert_eq!(
-            pg_structured_type("varchar", 124, "pg_catalog", "character varying(120)"),
+            pg_structured_type("varchar", 124, "pg_catalog", "character varying(120)", None),
             ("varchar".into(), None, Some(120), None)
         );
         assert_eq!(
-            pg_structured_type("bpchar", 6, "pg_catalog", "character(2)"),
+            pg_structured_type("bpchar", 6, "pg_catalog", "character(2)", None),
             ("char".into(), None, Some(2), None)
+        );
+        // Unbounded bpchar has typmod -1 and must not become char(1).
+        assert_eq!(
+            pg_structured_type("bpchar", -1, "pg_catalog", "character", None),
+            ("bpchar".into(), None, None, None)
+        );
+        // Internal single-byte "char" type stays quoted, distinct from SQL char.
+        assert_eq!(
+            pg_structured_type("char", -1, "pg_catalog", "\"char\"", None),
+            ("\"char\"".into(), None, None, None)
         );
         // timestamptz default precision -1 spells out as (6), pg_dump-style.
         assert_eq!(
-            pg_structured_type("timestamptz", -1, "pg_catalog", "timestamp with time zone"),
+            pg_structured_type("timestamptz", -1, "pg_catalog", "timestamp with time zone", None),
             ("timestamptz".into(), None, Some(6), None)
         );
         assert_eq!(
-            pg_structured_type("numeric", (10 << 16) | 2 + 4, "pg_catalog", "numeric(10,2)"),
+            pg_structured_type("numeric", (10 << 16) | 2 + 4, "pg_catalog", "numeric(10,2)", None),
             ("numeric".into(), None, Some(10), Some(2))
         );
-        // User-defined enum keeps its schema.
+        // Negative scale is sign-extended 11-bit: numeric(10,-2).
         assert_eq!(
-            pg_structured_type("address_kind", -1, "public", "public.address_kind"),
+            pg_structured_type("numeric", (10 << 16) | 0x7fe + 4, "pg_catalog", "numeric(10,-2)", None),
+            ("numeric".into(), None, Some(10), Some(-2))
+        );
+        // User-defined enum keeps its schema, even when named like a built-in.
+        assert_eq!(
+            pg_structured_type("address_kind", -1, "public", "public.address_kind", None),
             ("address_kind".into(), Some("public".into()), None, None)
         );
-        assert_eq!(pg_fk_action("c"), Some("CASCADE".into()));
-        assert_eq!(pg_fk_action("a"), Some("NO ACTION".into()));
-        assert_eq!(pg_fk_action("x"), None);
+        assert_eq!(
+            pg_structured_type("text", -1, "public", "public.text", None),
+            ("text".into(), Some("public".into()), None, None)
+        );
+        // Interval qualifiers/precision survive via the server spelling.
+        assert_eq!(
+            pg_structured_type("interval", 470286338, "pg_catalog", "interval day to second(2)", None),
+            ("interval day to second(2)".into(), None, None, None)
+        );
+        // Arrays of user types are schema-qualified regardless of search_path.
+        assert_eq!(
+            pg_structured_type("_address_kind", -1, "public", "address_kind[]", Some(("address_kind", "public"))),
+            ("\"public\".\"address_kind\"[]".into(), None, None, None)
+        );
+        assert_eq!(
+            pg_structured_type("_int8", -1, "pg_catalog", "bigint[]", Some(("int8", "pg_catalog"))),
+            ("bigint[]".into(), None, None, None)
+        );
+        assert_eq!(pg_fk_action("c", &[]), Some("CASCADE".into()));
+        assert_eq!(pg_fk_action("a", &[]), Some("NO ACTION".into()));
+        assert_eq!(pg_fk_action("x", &[]), None);
+        assert_eq!(
+            pg_fk_action("n", &["author_id".into()]),
+            Some("SET NULL (author_id)".into())
+        );
     }
 
     #[test]
