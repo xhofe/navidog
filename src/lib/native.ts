@@ -211,6 +211,8 @@ export interface TableMetadata {
   charset?: string | null;
   collation?: string | null;
   comment?: string | null;
+  /** Table owner role (PostgreSQL), if known. */
+  owner?: string | null;
   /** Real PRIMARY KEY constraint name (PostgreSQL); absent for MySQL/SQLite. */
   primaryKeyName?: string | null;
   columns: ColumnInfo[];
@@ -376,6 +378,8 @@ export interface TableDraft {
   charset?: string | null;
   collation?: string | null;
   comment?: string | null;
+  /** Table owner role (PostgreSQL), if known. */
+  owner?: string | null;
   /** Real PRIMARY KEY constraint name (PostgreSQL); absent for MySQL/SQLite. */
   primaryKeyName?: string | null;
   columns: ColumnDraft[];

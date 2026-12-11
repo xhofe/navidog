@@ -431,6 +431,14 @@ designer:
   col_length: 长度
   col_scale: 小数位
   col_unique: 唯一
+  col_not_null: 非空
+  col_key: 键
+  col_identity: 自增标识
+  col_identity_none: 无
+  col_identity_by_default: 默认自增
+  col_identity_always: 始终自增
+  col_unsigned: 无符号
+  col_type_schema: 类型模式
   col_type_custom: 自定义类型…
   col_type_done: 完成
   col_type_invalid: 该方言不支持此类型
@@ -441,15 +449,21 @@ designer:
   col_default: 默认值
   col_comment: 注释
   add_column: 添加字段
+  insert_column: 插入字段
+  delete_column: 删除字段
+  field_properties: 字段属性
   move_up: 上移
   move_down: 下移
   idx_name: 索引名
   idx_columns: 字段列表
   idx_unique: 唯一索引
   idx_method: 索引方法
+  idx_predicate: 部分索引条件 (WHERE)
+  idx_primary_managed: 由「字段」标签页管理
   add_index: 添加索引
   fk_name: 外键名
   fk_columns: 本表字段
+  fk_ref_schema: 关联模式
   fk_ref_table: 关联表
   fk_ref_columns: 关联字段
   fk_on_update: 更新时
@@ -467,7 +481,14 @@ designer:
   table_engine_label: 存储引擎
   table_charset_label: 字符集
   table_collation_label: 排序规则
+  table_owner_label: 所有者
   table_comment_label: 表注释
+  copy_sql: 复制 SQL
+  applied_statements: "已执行 %{count} 条 DDL 语句。"
+  empty_indexes: 暂未定义索引。
+  empty_fks: 暂未定义外键。
+  empty_checks: 暂未定义检查约束。
+  empty_triggers: 暂未定义触发器。
   no_ddl_changes: 未检测到结构变更。
   sqlite_rebuild_notice: 此变更需要通过 SQLite 事务安全重建表来执行。
   object_designer_title: "设计%{kind}：%{name}"

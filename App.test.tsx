@@ -1,4 +1,11 @@
 import { open, test } from "nsh/test";
+import {
+  formatStatementsSql,
+  isCustomTypeValidForDialect,
+  parseCustomType,
+  renderTypeText,
+  toggleUnsignedModifier,
+} from "./src/features/designer/columnTypes";
 import { groupAssistantSegments } from "./src/lib/aiSegments";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 
@@ -370,5 +377,54 @@ test("groups interleaved AI reasoning, tool calls, and visible text in chronolog
     "Final answer",
   );
   assert(fallback.length === 2 && fallback[1]!.kind === "text" && fallback[1]!.text === "Final answer", "fallback content should append after thinking steps");
+});
+
+test("table designer type helpers parse, render, and format DDL statements without duplicate semicolons", () => {
+  const formatted = formatStatementsSql([
+    'ALTER TABLE "public"."orders"\n  ALTER COLUMN "order_number" DROP NOT NULL;',
+    'COMMENT ON TABLE "public"."orders" IS \'Orders\'',
+  ]);
+  assert(!formatted.includes(";;"), `must not duplicate semicolons: ${formatted}`);
+  assert(
+    formatted ===
+      'ALTER TABLE "public"."orders"\n  ALTER COLUMN "order_number" DROP NOT NULL;\n\nCOMMENT ON TABLE "public"."orders" IS \'Orders\';',
+    `unexpected formatted SQL: ${formatted}`,
+  );
+
+  const pgEnum = parseCustomType('"public"."address_kind"');
+  assert(pgEnum.typeSchema === "public" && pgEnum.typeBase === "address_kind", "should parse schema-qualified enum");
+  assert(isCustomTypeValidForDialect("postgres", pgEnum), "schema-qualified enum valid on postgres");
+  assert(!isCustomTypeValidForDialect("mysql", pgEnum), "schema-qualified enum invalid on mysql");
+
+  const mysqlDec = parseCustomType("decimal(10, 2) unsigned");
+  assert(
+    mysqlDec.typeBase === "decimal" &&
+      mysqlDec.typeLength === 10 &&
+      mysqlDec.typeScale === 2 &&
+      mysqlDec.typeSuffix === "unsigned",
+    "should parse MySQL decimal with unsigned suffix",
+  );
+  assert(
+    toggleUnsignedModifier(mysqlDec.typeSuffix, false) === null &&
+      toggleUnsignedModifier(null, true) === "unsigned",
+    "should toggle unsigned modifier cleanly",
+  );
+
+  const rendered = renderTypeText({
+    name: "amount",
+    dataType: "",
+    typeBase: "decimal",
+    typeSchema: null,
+    typeLength: 10,
+    typeScale: 2,
+    typeSuffix: "unsigned",
+    identityKind: null,
+    nullable: false,
+    primaryKey: false,
+    autoIncrement: false,
+    defaultValue: null,
+    comment: null,
+  });
+  assert(rendered === "decimal(10,2) unsigned", `unexpected rendered type: ${rendered}`);
 });
 

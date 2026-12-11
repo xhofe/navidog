@@ -6,7 +6,7 @@ import {
   ErrorBanner,
   Icon,
   IconButton,
-  LoadingIndicator,
+  RefreshButton,
   Tabs,
   TextInput,
 } from "../../components";
@@ -22,107 +22,14 @@ import { registerGlobalActionHandlers } from "../../lib/shortcuts";
 import { connections, refreshAllObjects } from "../../stores/connections";
 import { activeTabId, updateWorkspaceTab, type WorkspaceTab } from "../../stores/workspace";
 import { ColumnsGrid } from "./ColumnsGrid";
+import { createEmptyDraft, defaultColumnType, metadataToDraft } from "./columnTypes";
 import { DesignerSubTabs } from "./DesignerSubTabs";
 
-interface StructuredTypeDefault {
-  typeBase: string;
-  typeLength: number | null;
-  dataType: string;
-}
-
-function defaultColumnType(dialect: Dialect): StructuredTypeDefault {
-  if (dialect === "sqlite") return { typeBase: "TEXT", typeLength: null, dataType: "TEXT" };
-  if (dialect === "postgres") {
-    return { typeBase: "varchar", typeLength: 255, dataType: "varchar(255)" };
-  }
-  return { typeBase: "varchar", typeLength: 255, dataType: "varchar(255)" };
-}
-
-function defaultIdType(dialect: Dialect): StructuredTypeDefault {
-  if (dialect === "sqlite") return { typeBase: "INTEGER", typeLength: null, dataType: "INTEGER" };
-  if (dialect === "postgres") return { typeBase: "int8", typeLength: null, dataType: "int8" };
-  return { typeBase: "bigint", typeLength: null, dataType: "bigint" };
-}
-
-function createEmptyDraft(
-  dialect: Dialect,
-  database?: string | null,
-  schema?: string | null,
-): TableDraft {
-  return {
-    dialect,
-    database: database ?? null,
-    schema: schema ?? null,
-    name: "new_table",
-    engine: dialect === "mysql" || dialect === "mariadb" ? "InnoDB" : null,
-    charset: dialect === "mysql" || dialect === "mariadb" ? "utf8mb4" : null,
-    collation: null,
-    comment: null,
-    primaryKeyName: null,
-    columns: [
-      {
-        originalName: null,
-        name: "id",
-        ...defaultIdType(dialect),
-        typeSchema: null,
-        typeScale: null,
-        typeSuffix: null,
-        identityKind: null,
-        nullable: false,
-        primaryKey: true,
-        autoIncrement: true,
-        defaultValue: null,
-        comment: null,
-      },
-    ],
-    indexes: [],
-    foreignKeys: [],
-    checks: [],
-    triggers: [],
-  };
-}
-
-function metadataToDraft(meta: TableMetadata): TableDraft {
-  return {
-    dialect: meta.dialect,
-    database: meta.database ?? null,
-    schema: meta.schema ?? null,
-    name: meta.name,
-    engine: meta.engine ?? null,
-    charset: meta.charset ?? null,
-    collation: meta.collation ?? null,
-    comment: meta.comment ?? null,
-    primaryKeyName: meta.primaryKeyName ?? null,
-    columns: meta.columns.map((c) => ({
-      originalName: c.name,
-      name: c.name,
-      dataType: c.dataType,
-      typeBase: c.typeBase,
-      typeSchema: c.typeSchema ?? null,
-      typeLength: c.typeLength ?? null,
-      typeScale: c.typeScale ?? null,
-      typeSuffix: c.typeSuffix ?? null,
-      identityKind: c.identityKind ?? null,
-      nullable: c.nullable,
-      primaryKey: c.primaryKey,
-      autoIncrement: c.autoIncrement,
-      defaultValue: c.defaultValue ?? null,
-      comment: c.comment ?? null,
-    })),
-    indexes: meta.indexes.map((i) => ({ ...i, columns: [...i.columns] })),
-    foreignKeys: meta.foreignKeys.map((fk) => ({
-      ...fk,
-      columns: [...fk.columns],
-      refColumns: [...fk.refColumns],
-    })),
-    checks: meta.checks.map((c) => ({ ...c })),
-    triggers: meta.triggers.map((tr) => ({ ...tr })),
-  };
-}
+type DesignerSection = "columns" | "indexes" | "fks" | "checks" | "triggers" | "options" | "sql";
 
 /**
- * Structured Table Designer with tabs for Columns, Indexes, Foreign Keys, Checks, Triggers,
- * Options, and live dialect DDL Preview (including transactional SQLite table rebuilds).
+ * Navicat-style Table Designer with tabs for Columns, Indexes, Foreign Keys, Checks,
+ * Triggers, Options, and live dialect DDL Preview.
  */
 export function TableDesigner(props: { tab: WorkspaceTab }) {
   const conn = () => connections().find((c) => c.id === props.tab.connectionId);
@@ -132,9 +39,7 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
   const draft = signal<TableDraft>(
     createEmptyDraft(dialect(), props.tab.database ?? conn()?.database, props.tab.schema),
   );
-  const activeSection = signal<
-    "columns" | "indexes" | "fks" | "checks" | "triggers" | "options" | "sql"
-  >("columns");
+  const activeSection = signal<DesignerSection>("columns");
   const loading = signal(false);
   const saving = signal(false);
   const errorMsg = signal<string | null>(null);
@@ -165,8 +70,7 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
     void loadExisting(props.tab.objectName);
   }
 
-  // Memoize native diffTable by `(beforeMeta, draft)` reference identity so multiple UI readers
-  // in a single render share one native diff call instead of repeating ~6x per edit.
+  // Memoize native diffTable by `(beforeMeta, draft)` reference identity.
   let cachedBefore: TableMetadata | null | undefined = undefined;
   let cachedDraft: TableDraft | undefined = undefined;
   let cachedPlan: SchemaDiffPlan = { statements: [], requiresRebuild: false, warnings: [] };
@@ -174,9 +78,7 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
   const diffPlan = (): SchemaDiffPlan => {
     const before = beforeMeta();
     const cur = draft();
-    if (before === cachedBefore && cur === cachedDraft) {
-      return cachedPlan;
-    }
+    if (before === cachedBefore && cur === cachedDraft) return cachedPlan;
     cachedBefore = before;
     cachedDraft = cur;
     try {
@@ -210,7 +112,9 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         draft(),
         props.tab.database ?? c.database ?? null,
       );
-      successMsg.set(`Applied ${applied.statements.length} DDL statement(s).`);
+      successMsg.set(
+        t("designer.applied_statements", { count: String(applied.statements.length) }),
+      );
       const nextName = draft().name;
       updateWorkspaceTab(props.tab.id, {
         objectName: nextName,
@@ -218,12 +122,24 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         dirty: false,
       });
       await loadExisting(nextName);
-      await refreshAllObjects(c.id, props.tab.database ?? c.database ?? null, props.tab.schema ?? null);
+      await refreshAllObjects(
+        c.id,
+        props.tab.database ?? c.database ?? null,
+        props.tab.schema ?? null,
+      );
     } catch (err) {
       errorMsg.set(err instanceof Error ? err.message : String(err));
     } finally {
       saving.set(false);
     }
+  };
+
+  const discardChanges = () => {
+    const meta = beforeMeta();
+    if (!meta) return;
+    draft.set(metadataToDraft(meta));
+    errorMsg.set(null);
+    successMsg.set(null);
   };
 
   effect(() => {
@@ -237,8 +153,6 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
     draft.update((d) => {
       const col = d.columns[idx];
       if (!col) return d;
-      // Reject a rename onto another column's name: while typing, a transient
-      // duplicate would make name-based reference rewriting hit the wrong column.
       if (
         patch.name !== undefined &&
         patch.name !== col.name &&
@@ -247,8 +161,6 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         return d;
       }
       const columns = d.columns.map((c, i) => (i === idx ? { ...c, ...patch } : c));
-      // Keep index/FK references attached to a renamed column (even through
-      // an empty intermediate name while the field is being edited).
       let { indexes, foreignKeys } = d;
       if (patch.name !== undefined && patch.name !== col.name) {
         const oldName = col.name;
@@ -256,6 +168,9 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         indexes = indexes.map((ix) => ({
           ...ix,
           columns: ix.columns.map((cn) => (cn === oldName ? newName : cn)),
+          includeColumns: (ix.includeColumns ?? []).map((cn) =>
+            cn === oldName ? newName : cn,
+          ),
         }));
         foreignKeys = foreignKeys.map((fk) => ({
           ...fk,
@@ -266,27 +181,39 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
     });
   };
 
-  const addColumn = () => {
-    draft.update((d) => ({
-      ...d,
-      columns: [
-        ...d.columns,
-        {
-          originalName: null,
-          name: `col_${d.columns.length + 1}`,
-          ...defaultColumnType(d.dialect),
-          typeSchema: null,
-          typeScale: null,
-          typeSuffix: null,
-          identityKind: null,
-          nullable: true,
-          primaryKey: false,
-          autoIncrement: false,
-          defaultValue: null,
-          comment: null,
-        },
-      ],
-    }));
+  const addColumn = (insertAfterIdx?: number) => {
+    draft.update((d) => {
+      let n = d.columns.length + 1;
+      let colName = `col_${n}`;
+      while (d.columns.some((c) => c.name === colName)) {
+        colName = `col_${++n}`;
+      }
+      const nextCol: ColumnDraft = {
+        originalName: null,
+        name: colName,
+        ...defaultColumnType(d.dialect),
+        typeSchema: null,
+        typeScale: null,
+        typeSuffix: null,
+        identityKind: null,
+        nullable: true,
+        primaryKey: false,
+        autoIncrement: false,
+        defaultValue: null,
+        comment: null,
+      };
+      const columns = [...d.columns];
+      if (
+        insertAfterIdx !== undefined &&
+        insertAfterIdx >= 0 &&
+        insertAfterIdx < columns.length
+      ) {
+        columns.splice(insertAfterIdx + 1, 0, nextCol);
+      } else {
+        columns.push(nextCol);
+      }
+      return { ...d, columns };
+    });
   };
 
   const moveColumn = (idx: number, delta: -1 | 1) => {
@@ -305,15 +232,12 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
       const col = d.columns[idx];
       if (!col || d.columns.length <= 1) return d;
       const columns = d.columns.filter((_, i) => i !== idx);
-      // Drop indexes/FKs that referenced the removed column. A composite FK
-      // reduced to a subset would mismatch refColumns arity, so drop it whole.
       const indexes = d.indexes.filter((ix) => !ix.columns.includes(col.name));
       const foreignKeys = d.foreignKeys.filter((fk) => !fk.columns.includes(col.name));
       return { ...d, columns, indexes, foreignKeys };
     });
   };
 
-  // Column-level Unique maps to a single-column unique index (no extra protocol).
   const setColumnUnique = (columnName: string, unique: boolean) => {
     draft.update((d) => {
       const at = d.indexes.findIndex(
@@ -324,7 +248,6 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         return at < 0 ? d : { ...d, indexes: d.indexes.filter((_, i) => i !== at) };
       }
       if (at >= 0) return d;
-      // MySQL caps index names at 64 chars; truncate before de-duplicating.
       const base = `uq_${d.name}_${columnName}`;
       let name = base.slice(0, 64);
       let suffix = 2;
@@ -334,55 +257,82 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
       }
       return {
         ...d,
-        indexes: [...d.indexes, { name, columns: [columnName], unique: true, primary: false, method: null }],
+        indexes: [
+          ...d.indexes,
+          {
+            name,
+            columns: [columnName],
+            unique: true,
+            primary: false,
+            method: d.dialect === "postgres" ? "btree" : null,
+            predicate: null,
+            constraintName: null,
+            includeColumns: [],
+          },
+        ],
       };
     });
   };
 
   return (
     <View class="flex-1 bg-background" testID="table-designer">
-      {/* Header toolbar */}
       <View class="flex-row items-center justify-between gap-2 border-b border-border bg-surface-subtle px-3 py-2">
         <View class="flex-row items-center gap-2">
           <Icon name="wrench" size={14} tone="primary" />
-          <Text class="text-xs font-medium text-muted-foreground">{t("designer.table_name_label")}</Text>
+          <Text class="text-xs font-medium text-muted-foreground">
+            {t("designer.table_name_label")}
+          </Text>
           <TextInput
             value={draft().name}
             onChange={(v) => draft.update((d) => ({ ...d, name: v }))}
+            accessibilityLabel={t("designer.table_name_label")}
             monospace
+            size="xs"
             class="w-48"
           />
           <Badge label={dialect().toUpperCase()} tone="neutral" />
           <If when={diffPlan().requiresRebuild}>
             <Badge label="SQLite Rebuild" tone="warning" />
           </If>
-          <If when={loading()}>
-            <LoadingIndicator label={t("app.loading")} />
-          </If>
-          <If when={saving()}>
-            <LoadingIndicator label={t("app.saving")} />
-          </If>
         </View>
 
         <View class="flex-row items-center gap-1.5">
-          <Button
-            size="xs"
-            variant="ghost"
-            label={t("designer.tab_sql_preview")}
-            onPress={() => activeSection.set("sql")}
-          />
+          <If when={beforeMeta() != null}>
+            <RefreshButton
+              size="xs"
+              loading={loading()}
+              tooltip={t("common.refresh")}
+              accessibilityLabel={t("common.refresh")}
+              onPress={() => {
+                const name = beforeMeta()?.name;
+                if (name) void loadExisting(name);
+              }}
+            />
+          </If>
+          <If when={beforeMeta() != null && hasChanges()}>
+            <Button
+              size="xs"
+              variant="ghost"
+              label={t("common.discard")}
+              onPress={discardChanges}
+            />
+          </If>
           <Button
             size="xs"
             variant="primary"
+            icon="save"
             busy={saving()}
             disabled={!hasChanges() || loading()}
-            label={t("common.apply")}
+            label={
+              hasChanges()
+                ? `${t("common.save")} (${diffPlan().statements.length})`
+                : t("common.save")
+            }
             onPress={() => void applyDraft()}
           />
         </View>
       </View>
 
-      {/* Banners */}
       <If when={diffPlan().requiresRebuild}>
         <View class="flex-row items-center gap-1.5 border-b border-warning/30 bg-warning/10 px-3 py-1.5">
           <Icon name="alert-triangle" size={13} tone="warning" />
@@ -390,20 +340,22 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         </View>
       </If>
       <If when={errorMsg()}>
-        {(err) => (
-          <ErrorBanner message={err()} mono onDismiss={() => errorMsg.set(null)} />
-        )}
+        {(err) => <ErrorBanner message={err()} mono onDismiss={() => errorMsg.set(null)} />}
       </If>
       <If when={successMsg()}>
         {(msg) => (
           <View class="flex-row items-center justify-between border-b border-success/30 bg-success/10 px-3 py-1.5">
             <Text class="flex-1 text-xs text-success">{msg()}</Text>
-            <IconButton icon="x" size="xs" accessibilityLabel={t("common.close")} onPress={() => successMsg.set(null)} />
+            <IconButton
+              icon="x"
+              size="xs"
+              accessibilityLabel={t("common.close")}
+              onPress={() => successMsg.set(null)}
+            />
           </View>
         )}
       </If>
 
-      {/* Section tabs */}
       <View class="border-b border-border bg-surface-subtle/60 px-3">
         <Tabs
           variant="underline"
@@ -421,15 +373,10 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
               badge: hasChanges() ? String(diffPlan().statements.length) : undefined,
             },
           ]}
-          onChange={(id) =>
-            activeSection.set(
-              id as "columns" | "indexes" | "fks" | "checks" | "triggers" | "options" | "sql",
-            )
-          }
+          onChange={(id) => activeSection.set(id as DesignerSection)}
         />
       </View>
 
-      {/* COLUMNS TAB */}
       <If when={activeSection() === "columns"}>
         <ColumnsGrid
           dialect={dialect()}
@@ -439,7 +386,6 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
           onMoveColumn={moveColumn}
           onRemoveColumn={removeColumn}
           onSetColumnUnique={setColumnUnique}
-          onPatchDraft={(patch) => draft.update((d) => ({ ...d, ...patch }))}
         />
       </If>
 
