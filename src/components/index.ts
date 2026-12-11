@@ -65,7 +65,14 @@ export {
 export { NavTree, type NavTreeProps } from "./Tree";
 export { CodeEditor, type CodeEditorProps } from "./CodeEditor";
 export { DockWorkspace, type DockWorkspaceProps } from "./DockWorkspace";
-export { CommandDialog, type CommandDialogProps } from "./CommandDialog";
+export {
+  CommandDialog,
+  CommandPopoverList,
+  type CommandDialogProps,
+  type CommandItem,
+  type CommandPopoverListProps,
+  type CommandRef,
+} from "./CommandDialog";
 export {
   DataGrid,
   type CopyFormat,

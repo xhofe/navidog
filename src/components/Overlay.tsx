@@ -3,6 +3,7 @@ import {
   Popover as BasePopover,
   Sheet as BaseSheet,
   Tooltip as BaseTooltip,
+  type OpenChangeReason,
 } from "nsh/base";
 import { IconButton } from "./Button";
 
@@ -38,8 +39,10 @@ export function AppTooltip(props: AppTooltipProps) {
 
 export interface AppPopoverProps {
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange?: (open: boolean, reason: OpenChangeReason) => void;
   onOpen?: () => void;
+  onClose?: () => void;
+  closeOnEscape?: boolean;
   trigger: JSX.Element;
   children?: JSX.Element;
   placement?: "top" | "bottom" | "left" | "right";
@@ -52,8 +55,10 @@ export function Popover(props: AppPopoverProps) {
   return (
     <BasePopover
       open={props.open}
-      onOpenChange={({ open }) => props.onOpenChange?.(open)}
+      onOpenChange={({ open, reason }) => props.onOpenChange?.(open, reason)}
       onOpen={props.onOpen}
+      onClose={props.onClose}
+      closeOnEscape={props.closeOnEscape}
       trigger={props.trigger}
       placement={props.placement}
       align={props.align ?? "start"}

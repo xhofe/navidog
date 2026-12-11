@@ -339,11 +339,17 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
   await app.press("id:ai-history-btn");
   await app.waitUntil(() => !app.texts().includes("Conversation History"));
 
-  // Mention popover opens reliably on single press and shows search input
+  // Mention popover opens reliably on single press, dismisses on Escape, and auto-opens on `@`
   await app.press("id:ai-mention-btn");
   await app.waitFor("id:ai-mention-search-input");
-  await app.press("id:ai-mention-btn");
+  await app.keyboard.press("escape");
   await app.waitUntil(() => app.layout("id:ai-mention-search-input") === null);
+
+  await app.type("id:ai-prompt-input", "@");
+  await app.waitFor("id:ai-mention-search-input");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.layout("id:ai-mention-search-input") === null);
+  await app.clear("id:ai-prompt-input");
 
   // Switch Ask/Agent mode cleanly
   await app.press("id:ai-mode-ask");
