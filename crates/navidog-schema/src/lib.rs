@@ -371,6 +371,123 @@ fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> St
     parts.join(" ")
 }
 
+fn format_fk_clause(dialect: Dialect, fk: &ForeignKeyInfo) -> Option<String> {
+    if fk.columns.is_empty() || fk.ref_table.trim().is_empty() || fk.ref_columns.is_empty() {
+        return None;
+    }
+    let cols = fk
+        .columns
+        .iter()
+        .map(|c| quote_ident(dialect, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ref_cols = fk
+        .ref_columns
+        .iter()
+        .map(|c| quote_ident(dialect, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ref_tbl = quote_table(dialect, fk.ref_schema.as_deref(), &fk.ref_table);
+    let mut clause = if fk.name.trim().is_empty() {
+        format!("FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})")
+    } else {
+        format!(
+            "CONSTRAINT {} FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})",
+            quote_ident(dialect, &fk.name)
+        )
+    };
+    if let Some(del) = fk.on_delete.as_deref().filter(|s| !s.is_empty()) {
+        clause.push_str(&format!(" ON DELETE {del}"));
+    }
+    if let Some(u) = fk.on_update.as_deref().filter(|s| !s.is_empty()) {
+        clause.push_str(&format!(" ON UPDATE {u}"));
+    }
+    Some(clause)
+}
+
+fn format_create_index_sql(
+    dialect: Dialect,
+    schema: Option<&str>,
+    table: &str,
+    idx: &IndexInfo,
+) -> Option<String> {
+    if idx.primary
+        || idx.columns.is_empty()
+        || idx.name.trim().is_empty()
+        || (dialect == Dialect::Sqlite && idx.name.starts_with("sqlite_autoindex_"))
+    {
+        return None;
+    }
+    let unique = if idx.unique { "UNIQUE " } else { "" };
+    let cols = idx
+        .columns
+        .iter()
+        .map(|c| quote_ident(dialect, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (idx_name, on_target) = if dialect == Dialect::Sqlite {
+        (quote_table(dialect, schema, &idx.name), quote_ident(dialect, table))
+    } else {
+        (quote_ident(dialect, &idx.name), quote_table(dialect, schema, table))
+    };
+    let using = using_method_clause(dialect, idx.method.as_deref());
+    let predicate = match idx.predicate.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(p) => format!(" WHERE {p}"),
+        None => String::new(),
+    };
+    let include = include_clause(dialect, idx);
+    Some(format!(
+        "CREATE {unique}INDEX {idx_name} ON {on_target}{using} ({cols}){include}{predicate};"
+    ))
+}
+
+fn format_create_trigger_sql(
+    dialect: Dialect,
+    schema: Option<&str>,
+    table: &str,
+    trig: &TriggerInfo,
+) -> Option<String> {
+    let body = trig.body.trim();
+    if body.is_empty() {
+        return None;
+    }
+    // Drivers like PostgreSQL (`pg_get_triggerdef`) and SQLite (`sqlite_master.sql`)
+    // already store the full `CREATE TRIGGER ...` DDL as `body`.
+    let upper = body.to_ascii_uppercase();
+    if upper.starts_with("CREATE ") || upper.starts_with("CREATE\n") || upper.starts_with("CREATE\t")
+    {
+        return Some(if body.ends_with(';') {
+            body.to_owned()
+        } else {
+            format!("{body};")
+        });
+    }
+    if trig.name.trim().is_empty() {
+        return None;
+    }
+    let timing = if trig.timing.trim().is_empty() {
+        "AFTER"
+    } else {
+        trig.timing.trim()
+    };
+    let event = if trig.event.trim().is_empty() {
+        "INSERT"
+    } else {
+        trig.event.trim()
+    };
+    let target = quote_table(dialect, schema, table);
+    let trig_name = match dialect {
+        Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => {
+            quote_table(dialect, schema, &trig.name)
+        }
+        Dialect::Postgres => quote_ident(dialect, &trig.name),
+    };
+    let body_clean = body.trim_end_matches(';');
+    Some(format!(
+        "CREATE TRIGGER {trig_name} {timing} {event} ON {target}\n  FOR EACH ROW\n  {body_clean};"
+    ))
+}
+
 fn format_check_clause(dialect: Dialect, chk: &CheckConstraintInfo) -> Option<String> {
     let expr = chk.expression.trim();
     if expr.is_empty() {
@@ -435,37 +552,9 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
     }
 
     for fk in &draft.foreign_keys {
-        if fk.columns.is_empty() || fk.ref_table.is_empty() || fk.ref_columns.is_empty() {
-            continue;
+        if let Some(clause) = format_fk_clause(d, fk) {
+            body.push(format!("  {clause}"));
         }
-        let cols = fk
-            .columns
-            .iter()
-            .map(|c| quote_ident(d, c))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let ref_cols = fk
-            .ref_columns
-            .iter()
-            .map(|c| quote_ident(d, c))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let ref_tbl = quote_table(d, fk.ref_schema.as_deref(), &fk.ref_table);
-        let mut clause = if fk.name.trim().is_empty() {
-            format!("  FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})")
-        } else {
-            format!(
-                "  CONSTRAINT {} FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})",
-                quote_ident(d, &fk.name)
-            )
-        };
-        if let Some(del) = fk.on_delete.as_deref().filter(|s| !s.is_empty()) {
-            clause.push_str(&format!(" ON DELETE {del}"));
-        }
-        if let Some(u) = fk.on_update.as_deref().filter(|s| !s.is_empty()) {
-            clause.push_str(&format!(" ON UPDATE {u}"));
-        }
-        body.push(clause);
     }
 
     for chk in &draft.checks {
@@ -526,9 +615,6 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
     }
 
     for idx in &draft.indexes {
-        if idx.primary || idx.columns.is_empty() || idx.name.is_empty() {
-            continue;
-        }
         if idx
             .constraint_name
             .as_deref()
@@ -538,27 +624,9 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
         {
             continue;
         }
-        let unique = if idx.unique { "UNIQUE " } else { "" };
-        let cols = idx
-            .columns
-            .iter()
-            .map(|c| quote_ident(d, c))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let (idx_name, on_target) = if d == Dialect::Sqlite {
-            (quote_table(d, sc, &idx.name), quote_ident(d, &draft.name))
-        } else {
-            (quote_ident(d, &idx.name), target.clone())
-        };
-        let using = using_method_clause(d, idx.method.as_deref());
-        let predicate = match idx.predicate.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(p) => format!(" WHERE {p}"),
-            None => String::new(),
-        };
-        let include = include_clause(d, idx);
-        statements.push(format!(
-            "CREATE {unique}INDEX {idx_name} ON {on_target}{using} ({cols}){include}{predicate};"
-        ));
+        if let Some(sql) = format_create_index_sql(d, sc, &draft.name, idx) {
+            statements.push(sql);
+        }
     }
 
     if d == Dialect::Postgres {
@@ -580,13 +648,8 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
     }
 
     for trig in &draft.triggers {
-        let body = trig.body.trim();
-        if !body.is_empty() {
-            if body.ends_with(';') {
-                statements.push(body.to_owned());
-            } else {
-                statements.push(format!("{body};"));
-            }
+        if let Some(sql) = format_create_trigger_sql(d, sc, &draft.name, trig) {
+            statements.push(sql);
         }
     }
 
@@ -638,9 +701,32 @@ fn remap_column_list(cols: &[String], renames: &HashMap<&str, &str>) -> Vec<Stri
         .collect()
 }
 
+fn remap_indexes(indexes: &[IndexInfo], renames: &HashMap<&str, &str>) -> Vec<IndexInfo> {
+    indexes
+        .iter()
+        .map(|ix| {
+            let mut copy = ix.clone();
+            copy.columns = remap_column_list(&ix.columns, renames);
+            copy.include_columns = remap_column_list(&ix.include_columns, renames);
+            copy
+        })
+        .collect()
+}
+
+fn remap_fks(fks: &[ForeignKeyInfo], renames: &HashMap<&str, &str>) -> Vec<ForeignKeyInfo> {
+    fks.iter()
+        .map(|fk| {
+            let mut copy = fk.clone();
+            copy.columns = remap_column_list(&fk.columns, renames);
+            copy
+        })
+        .collect()
+}
+
 fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan> {
     let sc = after.schema.as_deref().or(old.schema.as_deref());
     let target = quote_table(Dialect::Sqlite, sc, &old.name);
+    let renames = column_rename_map(&after.columns);
 
     // Check if every change is expressible via lightweight ALTER TABLE or needs full rebuild.
     let old_pk = primary_key_names(&old.columns);
@@ -650,7 +736,8 @@ fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan
         .filter(|c| c.primary_key)
         .map(|c| c.original_name.clone().unwrap_or_else(|| c.name.clone()))
         .collect();
-    let mut needs_rebuild = old.foreign_keys != after.foreign_keys
+    let remapped_fks = remap_fks(&old.foreign_keys, &renames);
+    let mut needs_rebuild = remapped_fks != after.foreign_keys
         || old.checks != after.checks
         || old_pk != new_pk_mapped;
 
@@ -724,22 +811,21 @@ fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan
         }
     }
 
-    let renames = column_rename_map(&after.columns);
-    let remapped_indexes: Vec<IndexInfo> = old
-        .indexes
-        .iter()
-        .map(|ix| {
-            let mut copy = ix.clone();
-            copy.columns = remap_column_list(&ix.columns, &renames);
-            copy
-        })
-        .collect();
+    let remapped_indexes = remap_indexes(&old.indexes, &renames);
     diff_indexes(
         Dialect::Sqlite,
         sc,
         &after.name,
         &remapped_indexes,
         &after.indexes,
+        &mut statements,
+    );
+    diff_triggers(
+        Dialect::Sqlite,
+        sc,
+        &after.name,
+        &old.triggers,
+        &after.triggers,
         &mut statements,
     );
 
@@ -803,36 +889,15 @@ fn build_sqlite_rebuild_plan(old: &TableMetadata, after: &TableDraft) -> Result<
         quote_ident(Dialect::Sqlite, &after.name)
     ));
 
-    let final_table = quote_ident(Dialect::Sqlite, &after.name);
     for idx in &after.indexes {
-        if idx.primary
-            || idx.columns.is_empty()
-            || idx.name.is_empty()
-            || idx.name.starts_with("sqlite_autoindex_")
-        {
-            continue;
+        if let Some(sql) = format_create_index_sql(Dialect::Sqlite, sc, &after.name, idx) {
+            statements.push(sql);
         }
-        let unique = if idx.unique { "UNIQUE " } else { "" };
-        let cols = idx
-            .columns
-            .iter()
-            .map(|c| quote_ident(Dialect::Sqlite, c))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let idx_name = quote_table(Dialect::Sqlite, sc, &idx.name);
-        statements.push(format!(
-            "CREATE {unique}INDEX {idx_name} ON {final_table} ({cols});"
-        ));
     }
 
     for trig in &after.triggers {
-        let body = trig.body.trim();
-        if !body.is_empty() {
-            if body.ends_with(';') {
-                statements.push(body.to_owned());
-            } else {
-                statements.push(format!("{body};"));
-            }
+        if let Some(sql) = format_create_trigger_sql(Dialect::Sqlite, sc, &after.name, trig) {
+            statements.push(sql);
         }
     }
 
@@ -949,24 +1014,8 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
     }
 
     let renames = column_rename_map(&after.columns);
-    let remapped_indexes: Vec<IndexInfo> = old
-        .indexes
-        .iter()
-        .map(|ix| {
-            let mut copy = ix.clone();
-            copy.columns = remap_column_list(&ix.columns, &renames);
-            copy
-        })
-        .collect();
-    let remapped_fks: Vec<ForeignKeyInfo> = old
-        .foreign_keys
-        .iter()
-        .map(|fk| {
-            let mut copy = fk.clone();
-            copy.columns = remap_column_list(&fk.columns, &renames);
-            copy
-        })
-        .collect();
+    let remapped_indexes = remap_indexes(&old.indexes, &renames);
+    let remapped_fks = remap_fks(&old.foreign_keys, &renames);
 
     diff_indexes(
         d,
@@ -978,6 +1027,7 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
     );
     diff_foreign_keys(d, &target, &remapped_fks, &after.foreign_keys, &mut statements);
     diff_checks(d, &target, &old.checks, &after.checks, false, &mut statements);
+    diff_triggers(d, sc, &after.name, &old.triggers, &after.triggers, &mut statements);
 
     if old.engine != after.engine {
         if let Some(eng) = after.engine.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1210,7 +1260,7 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
     // with DROP COLUMN above; emitting DROP CONSTRAINT for them would fail.
     // Remap surviving references through `renames` so renaming a column does
     // not spuriously drop and recreate its indexes or foreign keys.
-    let old_indexes: Vec<IndexInfo> = old
+    let surviving_indexes: Vec<IndexInfo> = old
         .indexes
         .iter()
         .filter(|ix| {
@@ -1223,24 +1273,17 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
             !(constraint_backed
                 && ix.columns.iter().any(|c| dropped_cols.contains(c.as_str())))
         })
-        .map(|ix| {
-            let mut copy = ix.clone();
-            copy.columns = remap_column_list(&ix.columns, &renames);
-            copy.include_columns = remap_column_list(&ix.include_columns, &renames);
-            copy
-        })
+        .cloned()
         .collect();
+    let old_indexes = remap_indexes(&surviving_indexes, &renames);
 
-    let old_fks: Vec<ForeignKeyInfo> = old
+    let surviving_fks: Vec<ForeignKeyInfo> = old
         .foreign_keys
         .iter()
         .filter(|fk| !fk.columns.iter().any(|c| dropped_cols.contains(c.as_str())))
-        .map(|fk| {
-            let mut copy = fk.clone();
-            copy.columns = remap_column_list(&fk.columns, &renames);
-            copy
-        })
+        .cloned()
         .collect();
+    let old_fks = remap_fks(&surviving_fks, &renames);
 
     diff_indexes(d, sc, &after.name, &old_indexes, &after.indexes, &mut statements);
     diff_foreign_keys(d, &target, &old_fks, &after.foreign_keys, &mut statements);
@@ -1252,6 +1295,7 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
         !dropped_cols.is_empty(),
         &mut statements,
     );
+    diff_triggers(d, sc, &after.name, &old.triggers, &after.triggers, &mut statements);
 
     if pk_changed {
         let new_pk = draft_pk_names(&after.columns);
@@ -1362,12 +1406,6 @@ fn diff_indexes(
     {
         let unchanged = old.iter().any(|o| same_index(o, idx));
         if !unchanged {
-            let cols = idx
-                .columns
-                .iter()
-                .map(|c| quote_ident(dialect, c))
-                .collect::<Vec<_>>()
-                .join(", ");
             if dialect == Dialect::Postgres {
                 if let Some(cname) = idx
                     .constraint_name
@@ -1375,6 +1413,12 @@ fn diff_indexes(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
+                    let cols = idx
+                        .columns
+                        .iter()
+                        .map(|c| quote_ident(dialect, c))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     let unique = if idx.unique { "UNIQUE " } else { "" };
                     let include = include_clause(dialect, idx);
                     out.push(format!(
@@ -1384,21 +1428,9 @@ fn diff_indexes(
                     continue;
                 }
             }
-            let unique = if idx.unique { "UNIQUE " } else { "" };
-            let (idx_name, on_target) = if dialect == Dialect::Sqlite {
-                (quote_table(dialect, schema, &idx.name), quote_ident(dialect, table))
-            } else {
-                (quote_ident(dialect, &idx.name), target.clone())
-            };
-            let using = using_method_clause(dialect, idx.method.as_deref());
-            let predicate = match idx.predicate.as_deref().filter(|s| !s.trim().is_empty()) {
-                Some(p) => format!(" WHERE {p}"),
-                None => String::new(),
-            };
-            let include = include_clause(dialect, idx);
-            out.push(format!(
-                "CREATE {unique}INDEX {idx_name} ON {on_target}{using} ({cols}){include}{predicate};"
-            ));
+            if let Some(sql) = format_create_index_sql(dialect, schema, table, idx) {
+                out.push(sql);
+            }
         }
     }
 }
@@ -1431,38 +1463,47 @@ fn diff_foreign_keys(
     }
 
     for fk in new {
-        if !old.contains(fk) && !fk.columns.is_empty() && !fk.ref_table.is_empty() {
-            let cols = fk
-                .columns
-                .iter()
-                .map(|c| quote_ident(dialect, c))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let ref_cols = fk
-                .ref_columns
-                .iter()
-                .map(|c| quote_ident(dialect, c))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let ref_tbl = quote_table(dialect, fk.ref_schema.as_deref(), &fk.ref_table);
-            let mut sql = if fk.name.trim().is_empty() {
-                format!(
-                    "ALTER TABLE {target}\n  ADD FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})"
-                )
-            } else {
-                format!(
-                    "ALTER TABLE {target}\n  ADD CONSTRAINT {} FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})",
-                    quote_ident(dialect, &fk.name)
-                )
-            };
-            if let Some(del) = fk.on_delete.as_deref().filter(|s| !s.is_empty()) {
-                sql.push_str(&format!(" ON DELETE {del}"));
+        if !old.contains(fk) {
+            if let Some(clause) = format_fk_clause(dialect, fk) {
+                out.push(format!("ALTER TABLE {target}\n  ADD {clause};"));
             }
-            if let Some(u) = fk.on_update.as_deref().filter(|s| !s.is_empty()) {
-                sql.push_str(&format!(" ON UPDATE {u}"));
+        }
+    }
+}
+
+fn diff_triggers(
+    dialect: Dialect,
+    schema: Option<&str>,
+    table: &str,
+    old: &[TriggerInfo],
+    new: &[TriggerInfo],
+    out: &mut Vec<String>,
+) {
+    let target = quote_table(dialect, schema, table);
+    for trig in old {
+        if !new.contains(trig) && !trig.name.trim().is_empty() {
+            match dialect {
+                Dialect::Postgres => {
+                    out.push(format!(
+                        "DROP TRIGGER IF EXISTS {} ON {target};",
+                        quote_ident(dialect, &trig.name)
+                    ));
+                }
+                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => {
+                    out.push(format!(
+                        "DROP TRIGGER IF EXISTS {};",
+                        quote_table(dialect, schema, &trig.name)
+                    ));
+                }
             }
-            sql.push(';');
-            out.push(sql);
+        }
+    }
+
+    for trig in new {
+        if !old.contains(trig) {
+            if let Some(sql) = format_create_trigger_sql(dialect, schema, table, trig) {
+                out.push(sql);
+            }
         }
     }
 }
@@ -2106,6 +2147,62 @@ mod tests {
         assert_ne!(
             normalize_type_key("public.\"Size\""),
             normalize_type_key("public.\"size\"")
+        );
+    }
+
+    #[test]
+    fn diffs_triggers_and_skips_incomplete_fks() {
+        let mut id = info_col("id", "int8", 1);
+        id.primary_key = true;
+        id.nullable = false;
+        let old = TableMetadata {
+            dialect: Dialect::Postgres,
+            database: Some("app".into()),
+            schema: Some("public".into()),
+            name: "orders".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            owner: None,
+            primary_key_name: Some("orders_pkey".into()),
+            columns: vec![id],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+            triggers: vec![TriggerInfo {
+                name: "trg_old".into(),
+                timing: String::new(),
+                event: String::new(),
+                body: "CREATE TRIGGER trg_old AFTER INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION fn_old()".into(),
+            }],
+        };
+
+        let mut after = TableDraft::from_metadata(&old);
+        after.triggers = vec![TriggerInfo {
+            name: "trg_new".into(),
+            timing: "AFTER".into(),
+            event: "UPDATE".into(),
+            body: "EXECUTE FUNCTION fn_new()".into(),
+        }];
+        // Incomplete FK (empty ref_columns) must not emit invalid SQL.
+        after.foreign_keys.push(ForeignKeyInfo {
+            name: "fk_incomplete".into(),
+            columns: vec!["id".into()],
+            ref_schema: Some("public".into()),
+            ref_table: "users".into(),
+            ref_columns: Vec::new(),
+            on_update: None,
+            on_delete: None,
+        });
+
+        let plan = diff_table_draft(Some(&old), &after).unwrap();
+        assert_eq!(
+            plan.statements,
+            vec![
+                "DROP TRIGGER IF EXISTS \"trg_old\" ON \"public\".\"orders\";",
+                "CREATE TRIGGER \"trg_new\" AFTER UPDATE ON \"public\".\"orders\"\n  FOR EACH ROW\n  EXECUTE FUNCTION fn_new();",
+            ]
         );
     }
 }
