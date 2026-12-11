@@ -1171,15 +1171,16 @@ impl Session for PostgresSession {
             })
             .collect();
 
-        let comment: Option<String> = client
+        let (comment, owner): (Option<String>, Option<String>) = client
             .query_opt(
-                "SELECT obj_description(c.oid, 'pg_class') \
+                "SELECT obj_description(c.oid, 'pg_class'), pg_get_userbyid(c.relowner) \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE n.nspname = $1 AND c.relname = $2",
                 &[&sc, &table],
             )
             .await?
-            .and_then(|r| r.get(0));
+            .map(|r| (r.get(0), r.get(1)))
+            .unwrap_or((None, None));
 
         Ok(TableMetadata {
             dialect: Dialect::Postgres,
@@ -1190,6 +1191,7 @@ impl Session for PostgresSession {
             charset: Some("UTF8".to_owned()),
             collation: None,
             comment,
+            owner,
             primary_key_name: pk_name,
             columns,
             indexes,
@@ -1242,10 +1244,10 @@ impl Session for PostgresSession {
             ObjectKind::Table => {
                 // Reuse the shared DDL generator so object DDL and the table
                 // designer preview never drift apart (FKs, named constraints,
-                // comments included).
+                // owner, comments included).
                 let meta = self.describe_table(database, Some(sc), name).await?;
                 let draft = navidog_schema::TableDraft::from_metadata(&meta);
-                Ok(navidog_schema::build_create_table_sql(&draft)?.join("\n"))
+                Ok(navidog_schema::build_create_table_sql(&draft)?.join("\n\n"))
             }
             ObjectKind::Trigger => {
                 let row = client

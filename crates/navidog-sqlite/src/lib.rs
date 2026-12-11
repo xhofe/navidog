@@ -232,6 +232,7 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
         charset: Some("UTF-8".to_owned()),
         collation: None,
         comment: None,
+        owner: None,
         primary_key_name: None,
         columns,
         indexes,

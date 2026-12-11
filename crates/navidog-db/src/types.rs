@@ -286,6 +286,9 @@ pub struct TableMetadata {
     pub charset: Option<String>,
     pub collation: Option<String>,
     pub comment: Option<String>,
+    /// Table owner role (PostgreSQL), if known.
+    #[serde(default)]
+    pub owner: Option<String>,
     /// Real PRIMARY KEY constraint name when the dialect names it
     /// (PostgreSQL); `None` for unnamed dialect PKs (MySQL/SQLite).
     #[serde(default)]

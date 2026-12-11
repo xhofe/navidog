@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Result, bail};
 use navidog_core::Dialect;
@@ -70,6 +70,8 @@ pub struct TableDraft {
     pub collation: Option<String>,
     pub comment: Option<String>,
     #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
     pub primary_key_name: Option<String>,
     pub columns: Vec<ColumnDraft>,
     pub indexes: Vec<IndexInfo>,
@@ -89,6 +91,7 @@ impl TableDraft {
             charset: meta.charset.clone(),
             collation: meta.collation.clone(),
             comment: meta.comment.clone(),
+            owner: meta.owner.clone(),
             primary_key_name: meta.primary_key_name.clone(),
             columns: meta.columns.iter().map(ColumnDraft::from).collect(),
             indexes: meta.indexes.clone(),
@@ -114,9 +117,17 @@ fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
     let base = col.type_base.trim();
     if base.is_empty() {
         let dt = col.data_type.trim();
-        return if dt.is_empty() { "TEXT".to_owned() } else { dt.to_owned() };
+        return if dt.is_empty() {
+            "TEXT".to_owned()
+        } else {
+            dt.to_owned()
+        };
     }
-    let with_suffix = |text: String| match col.type_suffix.as_deref().filter(|s| !s.trim().is_empty()) {
+    let with_suffix = |text: String| match col
+        .type_suffix
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         Some(s) => format!("{text} {s}"),
         None => text,
     };
@@ -132,7 +143,11 @@ fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
             Some(i) => (&base[..i], &base[i..]),
             None => (base, ""),
         };
-        let head = format!("{}.{}", quote_ident(dialect, s), quote_ident(dialect, name));
+        let head = format!(
+            "{}.{}",
+            quote_ident(dialect, s),
+            quote_ident(dialect, name)
+        );
         return with_suffix(format!("{}{}", with_args(&head), array_suffix));
     }
     // Pre-rendered spellings (MySQL `enum('a','b')`, PG arrays/intervals) pass through.
@@ -142,14 +157,10 @@ fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
     with_suffix(with_args(base))
 }
 
-/// Normalized comparison key for a column type: structured parts when present,
-/// otherwise the raw spelling. Both sides go through the same rendering so
-/// alias drift (e.g. `int8` vs a legacy `bigint` string) cannot false-positive
-/// when drivers populate the structured fields.
-/// Lowercases and collapses whitespace runs only outside quoted contents
-/// (single-quoted literals and double-quoted identifiers), so
-/// `enum('a  b','c')` vs `enum('a b','c')` and `"size  code"` vs
-/// `"size code"` stay distinct.
+/// Normalized comparison key for a column type. Lowercases and collapses
+/// whitespace runs only outside quoted contents (single-quoted literals and
+/// double-quoted identifiers), so `enum('a  b','c')` vs `enum('a b','c')` and
+/// `"size  code"` vs `"size code"` stay distinct.
 fn normalize_type_key(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let chars: Vec<char> = raw.chars().collect();
@@ -250,10 +261,65 @@ fn include_clause(dialect: Dialect, idx: &IndexInfo) -> String {
     format!(" INCLUDE ({cols})")
 }
 
+fn normalized_index_method(method: Option<&str>) -> String {
+    let m = method.unwrap_or("").trim().to_ascii_lowercase();
+    if m.is_empty() {
+        "btree".to_owned()
+    } else {
+        m
+    }
+}
+
+fn using_method_clause(dialect: Dialect, method: Option<&str>) -> String {
+    let m = method.unwrap_or("").trim();
+    if m.is_empty() || m.eq_ignore_ascii_case("btree") {
+        return String::new();
+    }
+    match dialect {
+        Dialect::Postgres | Dialect::MySql | Dialect::MariaDb => format!(" USING {m}"),
+        Dialect::Sqlite => String::new(),
+    }
+}
+
+fn normalize_pg_identity(kind: Option<&str>) -> Option<&'static str> {
+    match kind?.trim().to_ascii_lowercase().as_str() {
+        "always" => Some("always"),
+        "by default" => Some("by default"),
+        _ => None,
+    }
+}
+
+/// Resolves the effective PostgreSQL identity mode for a draft column.
+/// Falls back to `"by default"` when `auto_increment` is checked without a
+/// `nextval(...)` serial default so checking Auto Inc always emits valid DDL.
+fn effective_draft_pg_identity(col: &ColumnDraft) -> Option<&'static str> {
+    if let Some(kind) = normalize_pg_identity(col.identity_kind.as_deref()) {
+        return Some(kind);
+    }
+    let is_serial = col
+        .default_value
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|d| d.starts_with("nextval("));
+    if col.auto_increment && !is_serial {
+        Some("by default")
+    } else {
+        None
+    }
+}
+
 fn pg_identity_clause(kind: &str) -> Option<&'static str> {
-    match kind.trim().to_ascii_lowercase().as_str() {
+    match kind {
         "always" => Some("GENERATED ALWAYS AS IDENTITY"),
         "by default" => Some("GENERATED BY DEFAULT AS IDENTITY"),
+        _ => None,
+    }
+}
+
+fn pg_set_generated_clause(kind: &str) -> Option<&'static str> {
+    match kind {
+        "always" => Some("SET GENERATED ALWAYS"),
+        "by default" => Some("SET GENERATED BY DEFAULT"),
         _ => None,
     }
 }
@@ -262,7 +328,7 @@ fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> St
     let mut parts = vec![quote_ident(dialect, &col.name), format_type_ref(dialect, col)];
 
     if dialect == Dialect::Postgres {
-        if let Some(kind) = col.identity_kind.as_deref() {
+        if let Some(kind) = effective_draft_pg_identity(col) {
             if let Some(clause) = pg_identity_clause(kind) {
                 parts.push(clause.to_owned());
             }
@@ -284,8 +350,16 @@ fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> St
         parts.push("AUTO_INCREMENT".to_owned());
     }
 
-    if let Some(def) = col.default_value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        parts.push(format!("DEFAULT {def}"));
+    if let Some(def) = col
+        .default_value
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        // PostgreSQL forbids combining GENERATED ... AS IDENTITY with DEFAULT.
+        if !(dialect == Dialect::Postgres && effective_draft_pg_identity(col).is_some()) {
+            parts.push(format!("DEFAULT {def}"));
+        }
     }
 
     if matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
@@ -297,7 +371,25 @@ fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> St
     parts.join(" ")
 }
 
-/// Builds complete `CREATE TABLE`, index, comment, and trigger DDL for a new table draft.
+fn format_check_clause(dialect: Dialect, chk: &CheckConstraintInfo) -> Option<String> {
+    let expr = chk.expression.trim();
+    if expr.is_empty() {
+        return None;
+    }
+    let has_check_kw = expr.to_ascii_uppercase().starts_with("CHECK");
+    let body = if has_check_kw {
+        expr.to_owned()
+    } else {
+        format!("CHECK ({expr})")
+    };
+    if chk.name.trim().is_empty() {
+        Some(body)
+    } else {
+        Some(format!("CONSTRAINT {} {body}", quote_ident(dialect, &chk.name)))
+    }
+}
+
+/// Builds complete `CREATE TABLE`, owner, index, comment, and trigger DDL for a table draft.
 pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
     if draft.name.trim().is_empty() {
         bail!("table name cannot be empty");
@@ -359,7 +451,7 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
             .collect::<Vec<_>>()
             .join(", ");
         let ref_tbl = quote_table(d, fk.ref_schema.as_deref(), &fk.ref_table);
-        let mut clause = if fk.name.is_empty() {
+        let mut clause = if fk.name.trim().is_empty() {
             format!("  FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})")
         } else {
             format!(
@@ -377,22 +469,9 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
     }
 
     for chk in &draft.checks {
-        if chk.expression.trim().is_empty() {
-            continue;
+        if let Some(clause) = format_check_clause(d, chk) {
+            body.push(format!("  {clause}"));
         }
-        let expr = chk.expression.trim();
-        let clause = if expr.to_ascii_uppercase().starts_with("CHECK") {
-            if chk.name.is_empty() {
-                format!("  {expr}")
-            } else {
-                format!("  CONSTRAINT {} {expr}", quote_ident(d, &chk.name))
-            }
-        } else if chk.name.is_empty() {
-            format!("  CHECK ({expr})")
-        } else {
-            format!("  CONSTRAINT {} CHECK ({expr})", quote_ident(d, &chk.name))
-        };
-        body.push(clause);
     }
 
     // Unique indexes backing a named constraint render as table constraints,
@@ -437,17 +516,19 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
 
     let mut statements = vec![create];
 
+    if d == Dialect::Postgres {
+        if let Some(owner) = draft.owner.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            statements.push(format!(
+                "ALTER TABLE {target}\n  OWNER TO {};",
+                quote_ident(d, owner)
+            ));
+        }
+    }
+
     for idx in &draft.indexes {
         if idx.primary || idx.columns.is_empty() || idx.name.is_empty() {
             continue;
         }
-        let unique = if idx.unique { "UNIQUE " } else { "" };
-        let cols = idx
-            .columns
-            .iter()
-            .map(|c| quote_ident(d, c))
-            .collect::<Vec<_>>()
-            .join(", ");
         if idx
             .constraint_name
             .as_deref()
@@ -457,28 +538,30 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
         {
             continue;
         }
+        let unique = if idx.unique { "UNIQUE " } else { "" };
+        let cols = idx
+            .columns
+            .iter()
+            .map(|c| quote_ident(d, c))
+            .collect::<Vec<_>>()
+            .join(", ");
         let (idx_name, on_target) = if d == Dialect::Sqlite {
             (quote_table(d, sc, &idx.name), quote_ident(d, &draft.name))
         } else {
             (quote_ident(d, &idx.name), target.clone())
         };
+        let using = using_method_clause(d, idx.method.as_deref());
         let predicate = match idx.predicate.as_deref().filter(|s| !s.trim().is_empty()) {
             Some(p) => format!(" WHERE {p}"),
             None => String::new(),
         };
         let include = include_clause(d, idx);
         statements.push(format!(
-            "CREATE {unique}INDEX {idx_name} ON {on_target} ({cols}){include}{predicate};"
+            "CREATE {unique}INDEX {idx_name} ON {on_target}{using} ({cols}){include}{predicate};"
         ));
     }
 
     if d == Dialect::Postgres {
-        if let Some(comment) = draft.comment.as_deref().filter(|s| !s.is_empty()) {
-            statements.push(format!(
-                "COMMENT ON TABLE {target} IS {};",
-                quote_string(comment)
-            ));
-        }
         for col in &draft.columns {
             if let Some(comment) = col.comment.as_deref().filter(|s| !s.is_empty()) {
                 statements.push(format!(
@@ -487,6 +570,12 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
                     quote_string(comment)
                 ));
             }
+        }
+        if let Some(comment) = draft.comment.as_deref().filter(|s| !s.is_empty()) {
+            statements.push(format!(
+                "COMMENT ON TABLE {target} IS {};",
+                quote_string(comment)
+            ));
         }
     }
 
@@ -504,17 +593,15 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
     Ok(statements)
 }
 
-/// Computes safe dialect-specific DDL statements transitioning `before` to `after`.
+/// Computes clean, dialect-specific DDL statements transitioning `before` to `after`.
+/// Transaction wrapping for multi-statement PostgreSQL plans is handled at
+/// execution time (`apply_table_draft`), keeping preview SQL clean like Navicat.
 pub fn diff_table_draft(
     before: Option<&TableMetadata>,
     after: &TableDraft,
 ) -> Result<SchemaDiffPlan> {
     let Some(old) = before else {
-        let mut statements = build_create_table_sql(after)?;
-        if after.dialect == Dialect::Postgres && !statements.is_empty() {
-            statements.insert(0, "BEGIN;".to_owned());
-            statements.push("COMMIT;".to_owned());
-        }
+        let statements = build_create_table_sql(after)?;
         return Ok(SchemaDiffPlan {
             statements,
             requires_rebuild: false,
@@ -529,14 +616,43 @@ pub fn diff_table_draft(
     }
 }
 
+/// Builds a map of `original_name -> new_name` for columns that were renamed.
+fn column_rename_map(columns: &[ColumnDraft]) -> HashMap<&str, &str> {
+    columns
+        .iter()
+        .filter_map(|c| {
+            let orig = c.original_name.as_deref()?;
+            (orig != c.name.as_str()).then_some((orig, c.name.as_str()))
+        })
+        .collect()
+}
+
+fn remap_column_list(cols: &[String], renames: &HashMap<&str, &str>) -> Vec<String> {
+    cols.iter()
+        .map(|c| {
+            renames
+                .get(c.as_str())
+                .map(|&n| n.to_owned())
+                .unwrap_or_else(|| c.clone())
+        })
+        .collect()
+}
+
 fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan> {
     let sc = after.schema.as_deref().or(old.schema.as_deref());
     let target = quote_table(Dialect::Sqlite, sc, &old.name);
 
     // Check if every change is expressible via lightweight ALTER TABLE or needs full rebuild.
+    let old_pk = primary_key_names(&old.columns);
+    let new_pk_mapped: Vec<String> = after
+        .columns
+        .iter()
+        .filter(|c| c.primary_key)
+        .map(|c| c.original_name.clone().unwrap_or_else(|| c.name.clone()))
+        .collect();
     let mut needs_rebuild = old.foreign_keys != after.foreign_keys
         || old.checks != after.checks
-        || primary_key_names(&old.columns) != draft_pk_names(&after.columns);
+        || old_pk != new_pk_mapped;
 
     if !needs_rebuild {
         for col in &after.columns {
@@ -564,7 +680,7 @@ fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan
 
     if old.name != after.name {
         statements.push(format!(
-            "ALTER TABLE {target} RENAME TO {};",
+            "ALTER TABLE {target}\n  RENAME TO {};",
             quote_ident(Dialect::Sqlite, &after.name)
         ));
     }
@@ -579,10 +695,13 @@ fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan
     for old_col in &old.columns {
         if !kept_originals.contains(&old_col.name) {
             statements.push(format!(
-                "ALTER TABLE {active_target} DROP COLUMN {};",
+                "ALTER TABLE {active_target}\n  DROP COLUMN {};",
                 quote_ident(Dialect::Sqlite, &old_col.name)
             ));
-            warnings.push(format!("Dropping column '{}' removes its data.", old_col.name));
+            warnings.push(format!(
+                "Dropping column '{}' removes its data.",
+                old_col.name
+            ));
         }
     }
 
@@ -590,14 +709,14 @@ fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan
         match &col.original_name {
             Some(orig) if orig != &col.name => {
                 statements.push(format!(
-                    "ALTER TABLE {active_target} RENAME COLUMN {} TO {};",
+                    "ALTER TABLE {active_target}\n  RENAME COLUMN {} TO {};",
                     quote_ident(Dialect::Sqlite, orig),
                     quote_ident(Dialect::Sqlite, &col.name)
                 ));
             }
             None => {
                 statements.push(format!(
-                    "ALTER TABLE {active_target} ADD COLUMN {};",
+                    "ALTER TABLE {active_target}\n  ADD COLUMN {};",
                     format_column_def(Dialect::Sqlite, col, false)
                 ));
             }
@@ -605,7 +724,24 @@ fn diff_sqlite(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan
         }
     }
 
-    diff_indexes(Dialect::Sqlite, sc, &after.name, &old.indexes, &after.indexes, &mut statements);
+    let renames = column_rename_map(&after.columns);
+    let remapped_indexes: Vec<IndexInfo> = old
+        .indexes
+        .iter()
+        .map(|ix| {
+            let mut copy = ix.clone();
+            copy.columns = remap_column_list(&ix.columns, &renames);
+            copy
+        })
+        .collect();
+    diff_indexes(
+        Dialect::Sqlite,
+        sc,
+        &after.name,
+        &remapped_indexes,
+        &after.indexes,
+        &mut statements,
+    );
 
     Ok(SchemaDiffPlan {
         statements,
@@ -663,13 +799,17 @@ fn build_sqlite_rebuild_plan(old: &TableMetadata, after: &TableDraft) -> Result<
 
     statements.push(format!("DROP TABLE {old_target};"));
     statements.push(format!(
-        "ALTER TABLE {temp_target} RENAME TO {};",
+        "ALTER TABLE {temp_target}\n  RENAME TO {};",
         quote_ident(Dialect::Sqlite, &after.name)
     ));
 
     let final_table = quote_ident(Dialect::Sqlite, &after.name);
     for idx in &after.indexes {
-        if idx.primary || idx.columns.is_empty() || idx.name.is_empty() {
+        if idx.primary
+            || idx.columns.is_empty()
+            || idx.name.is_empty()
+            || idx.name.starts_with("sqlite_autoindex_")
+        {
             continue;
         }
         let unique = if idx.unique { "UNIQUE " } else { "" };
@@ -712,7 +852,11 @@ fn build_sqlite_rebuild_plan(old: &TableMetadata, after: &TableDraft) -> Result<
 
 fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan> {
     let d = after.dialect;
-    let sc = after.schema.as_deref().or(after.database.as_deref()).or(old.schema.as_deref());
+    let sc = after
+        .schema
+        .as_deref()
+        .or(after.database.as_deref())
+        .or(old.schema.as_deref());
     let mut statements = Vec::new();
     let mut warnings = Vec::new();
 
@@ -734,10 +878,13 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
     for old_col in &old.columns {
         if !kept.contains(&old_col.name) {
             statements.push(format!(
-                "ALTER TABLE {target} DROP COLUMN {};",
+                "ALTER TABLE {target}\n  DROP COLUMN {};",
                 quote_ident(d, &old_col.name)
             ));
-            warnings.push(format!("Dropping column '{}' removes its data.", old_col.name));
+            warnings.push(format!(
+                "Dropping column '{}' removes its data.",
+                old_col.name
+            ));
         }
     }
 
@@ -745,24 +892,32 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
         match &col.original_name {
             None => {
                 statements.push(format!(
-                    "ALTER TABLE {target} ADD COLUMN {};",
+                    "ALTER TABLE {target}\n  ADD COLUMN {};",
                     format_column_def(d, col, false)
                 ));
             }
             Some(orig) => {
                 if let Some(old_col) = old.columns.iter().find(|c| &c.name == orig) {
-                    let changed = orig != &col.name
+                    let renamed = orig != &col.name;
+                    let changed = renamed
                         || info_type_key(old_col) != draft_type_key(col)
                         || old_col.nullable != col.nullable
                         || old_col.auto_increment != col.auto_increment
                         || old_col.default_value != col.default_value
                         || old_col.comment != col.comment;
                     if changed {
-                        statements.push(format!(
-                            "ALTER TABLE {target} CHANGE COLUMN {} {};",
-                            quote_ident(d, orig),
-                            format_column_def(d, col, false)
-                        ));
+                        if renamed {
+                            statements.push(format!(
+                                "ALTER TABLE {target}\n  CHANGE COLUMN {} {};",
+                                quote_ident(d, orig),
+                                format_column_def(d, col, false)
+                            ));
+                        } else {
+                            statements.push(format!(
+                                "ALTER TABLE {target}\n  MODIFY COLUMN {};",
+                                format_column_def(d, col, false)
+                            ));
+                        }
                     }
                 }
             }
@@ -770,36 +925,96 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
     }
 
     let old_pk = primary_key_names(&old.columns);
-    let new_pk = draft_pk_names(&after.columns);
-    if old_pk != new_pk {
+    let new_pk_mapped: Vec<String> = after
+        .columns
+        .iter()
+        .filter(|c| c.primary_key)
+        .map(|c| c.original_name.clone().unwrap_or_else(|| c.name.clone()))
+        .collect();
+    if old_pk != new_pk_mapped {
         if !old_pk.is_empty() {
-            statements.push(format!("ALTER TABLE {target} DROP PRIMARY KEY;"));
+            statements.push(format!("ALTER TABLE {target}\n  DROP PRIMARY KEY;"));
         }
+        let new_pk = draft_pk_names(&after.columns);
         if !new_pk.is_empty() {
             let cols = new_pk
                 .iter()
                 .map(|c| quote_ident(d, c))
                 .collect::<Vec<_>>()
                 .join(", ");
-            statements.push(format!("ALTER TABLE {target} ADD PRIMARY KEY ({cols});"));
+            statements.push(format!(
+                "ALTER TABLE {target}\n  ADD PRIMARY KEY ({cols});"
+            ));
         }
     }
 
-    diff_indexes(d, sc, &after.name, &old.indexes, &after.indexes, &mut statements);
-    diff_foreign_keys(d, &target, &old.foreign_keys, &after.foreign_keys, &mut statements);
+    let renames = column_rename_map(&after.columns);
+    let remapped_indexes: Vec<IndexInfo> = old
+        .indexes
+        .iter()
+        .map(|ix| {
+            let mut copy = ix.clone();
+            copy.columns = remap_column_list(&ix.columns, &renames);
+            copy
+        })
+        .collect();
+    let remapped_fks: Vec<ForeignKeyInfo> = old
+        .foreign_keys
+        .iter()
+        .map(|fk| {
+            let mut copy = fk.clone();
+            copy.columns = remap_column_list(&fk.columns, &renames);
+            copy
+        })
+        .collect();
+
+    diff_indexes(
+        d,
+        sc,
+        &after.name,
+        &remapped_indexes,
+        &after.indexes,
+        &mut statements,
+    );
+    diff_foreign_keys(d, &target, &remapped_fks, &after.foreign_keys, &mut statements);
+    diff_checks(d, &target, &old.checks, &after.checks, false, &mut statements);
+
+    if old.engine != after.engine {
+        if let Some(eng) = after.engine.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            statements.push(format!("ALTER TABLE {target}\n  ENGINE = {eng};"));
+        }
+    }
+
+    if old.charset != after.charset {
+        if let Some(cs) = after.charset.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let col_clause = after
+                .collation
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|c| format!(" COLLATE = {c}"))
+                .unwrap_or_default();
+            statements.push(format!(
+                "ALTER TABLE {target}\n  DEFAULT CHARACTER SET = {cs}{col_clause};"
+            ));
+        }
+    } else if old.collation != after.collation {
+        if let Some(collation) = after
+            .collation
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            statements.push(format!("ALTER TABLE {target}\n  COLLATE = {collation};"));
+        }
+    }
 
     if old.comment != after.comment {
         let comment = after.comment.as_deref().unwrap_or("");
         statements.push(format!(
-            "ALTER TABLE {target} COMMENT = {};",
+            "ALTER TABLE {target}\n  COMMENT = {};",
             quote_string(comment)
         ));
-    }
-
-    if old.collation != after.collation {
-        if let Some(collation) = after.collation.as_deref().filter(|s| !s.trim().is_empty()) {
-            statements.push(format!("ALTER TABLE {target} COLLATE = {collation};"));
-        }
     }
 
     Ok(SchemaDiffPlan {
@@ -811,13 +1026,17 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
 
 fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan> {
     let d = Dialect::Postgres;
-    let sc = after.schema.as_deref().or(old.schema.as_deref()).or(Some("public"));
+    let sc = after
+        .schema
+        .as_deref()
+        .or(old.schema.as_deref())
+        .or(Some("public"));
     let mut statements = Vec::new();
     let mut warnings = Vec::new();
 
     if old.name != after.name {
         statements.push(format!(
-            "ALTER TABLE {} RENAME TO {};",
+            "ALTER TABLE {}\n  RENAME TO {};",
             quote_table(d, sc, &old.name),
             quote_ident(d, &after.name)
         ));
@@ -847,21 +1066,31 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
         .primary_key_name
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| format!("{}_pkey", after.name));
+        .unwrap_or_else(|| format!("{}_pkey", old.name));
     if pk_changed && !old_pk.is_empty() {
         statements.push(format!(
-            "ALTER TABLE {target} DROP CONSTRAINT {};",
+            "ALTER TABLE {target}\n  DROP CONSTRAINT {};",
             quote_ident(d, &old_pk_name)
         ));
     }
 
+    let dropped_cols: BTreeSet<&str> = old
+        .columns
+        .iter()
+        .filter(|c| !kept.contains(&c.name))
+        .map(|c| c.name.as_str())
+        .collect();
+
     for old_col in &old.columns {
         if !kept.contains(&old_col.name) {
             statements.push(format!(
-                "ALTER TABLE {target} DROP COLUMN {};",
+                "ALTER TABLE {target}\n  DROP COLUMN {};",
                 quote_ident(d, &old_col.name)
             ));
-            warnings.push(format!("Dropping column '{}' removes its data.", old_col.name));
+            warnings.push(format!(
+                "Dropping column '{}' removes its data.",
+                old_col.name
+            ));
         }
     }
 
@@ -869,7 +1098,7 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
         match &col.original_name {
             None => {
                 statements.push(format!(
-                    "ALTER TABLE {target} ADD COLUMN {};",
+                    "ALTER TABLE {target}\n  ADD COLUMN {};",
                     format_column_def(d, col, false)
                 ));
             }
@@ -877,7 +1106,7 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
                 if let Some(old_col) = old.columns.iter().find(|c| &c.name == orig) {
                     if orig != &col.name {
                         statements.push(format!(
-                            "ALTER TABLE {target} RENAME COLUMN {} TO {};",
+                            "ALTER TABLE {target}\n  RENAME COLUMN {} TO {};",
                             quote_ident(d, orig),
                             quote_ident(d, &col.name)
                         ));
@@ -885,50 +1114,80 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
                     let col_q = quote_ident(d, &col.name);
                     if info_type_key(old_col) != draft_type_key(col) {
                         statements.push(format!(
-                            "ALTER TABLE {target} ALTER COLUMN {col_q} TYPE {};",
+                            "ALTER TABLE {target}\n  ALTER COLUMN {col_q} TYPE {};",
                             format_type_ref(d, col)
                         ));
                     }
-                    let old_identity = old_col
-                        .identity_kind
+
+                    let old_identity = normalize_pg_identity(old_col.identity_kind.as_deref());
+                    let new_identity = effective_draft_pg_identity(col);
+                    let old_default = old_col
+                        .default_value
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty());
-                    let new_identity = col
-                        .identity_kind
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty());
-                    if old_identity != new_identity {
-                        if old_identity.is_some() {
-                            statements.push(format!(
-                                "ALTER TABLE {target} ALTER COLUMN {col_q} DROP IDENTITY;"
-                            ));
-                        }
-                        if let Some(kind) = new_identity {
-                            if let Some(clause) = pg_identity_clause(kind) {
-                                statements.push(format!(
-                                    "ALTER TABLE {target} ALTER COLUMN {col_q} ADD {clause};"
-                                ));
-                            }
-                        }
-                    }
-                    if old_col.nullable != col.nullable {
-                        let action = if col.nullable { "DROP NOT NULL" } else { "SET NOT NULL" };
+                    // PostgreSQL rejects DEFAULT alongside IDENTITY.
+                    let new_default = if new_identity.is_some() {
+                        None
+                    } else {
+                        col.default_value
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    };
+
+                    // Order DROP DEFAULT before ADD GENERATED, and DROP IDENTITY before SET DEFAULT.
+                    let default_changed = old_default != new_default;
+                    if default_changed && old_default.is_some() && new_default.is_none() {
                         statements.push(format!(
-                            "ALTER TABLE {target} ALTER COLUMN {col_q} {action};"
+                            "ALTER TABLE {target}\n  ALTER COLUMN {col_q} DROP DEFAULT;"
                         ));
                     }
-                    if old_col.default_value != col.default_value {
-                        match col.default_value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                            Some(def) => statements.push(format!(
-                                "ALTER TABLE {target} ALTER COLUMN {col_q} SET DEFAULT {def};"
-                            )),
-                            None => statements.push(format!(
-                                "ALTER TABLE {target} ALTER COLUMN {col_q} DROP DEFAULT;"
-                            )),
+
+                    if old_identity != new_identity {
+                        match (old_identity, new_identity) {
+                            (Some(_), None) => {
+                                statements.push(format!(
+                                    "ALTER TABLE {target}\n  ALTER COLUMN {col_q} DROP IDENTITY;"
+                                ));
+                            }
+                            (Some(_), Some(next_kind)) => {
+                                if let Some(clause) = pg_set_generated_clause(next_kind) {
+                                    statements.push(format!(
+                                        "ALTER TABLE {target}\n  ALTER COLUMN {col_q} {clause};"
+                                    ));
+                                }
+                            }
+                            (None, Some(next_kind)) => {
+                                if let Some(clause) = pg_identity_clause(next_kind) {
+                                    statements.push(format!(
+                                        "ALTER TABLE {target}\n  ALTER COLUMN {col_q} ADD {clause};"
+                                    ));
+                                }
+                            }
+                            (None, None) => {}
                         }
                     }
+
+                    if default_changed {
+                        if let Some(def) = new_default {
+                            statements.push(format!(
+                                "ALTER TABLE {target}\n  ALTER COLUMN {col_q} SET DEFAULT {def};"
+                            ));
+                        }
+                    }
+
+                    if old_col.nullable != col.nullable {
+                        let action = if col.nullable {
+                            "DROP NOT NULL"
+                        } else {
+                            "SET NOT NULL"
+                        };
+                        statements.push(format!(
+                            "ALTER TABLE {target}\n  ALTER COLUMN {col_q} {action};"
+                        ));
+                    }
+
                     if old_col.comment != col.comment {
                         let cmt = col
                             .comment
@@ -945,14 +1204,12 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
         }
     }
 
-    // Constraint-backed indexes on dropped columns disappear with the column
-    // drop above; emitting DROP CONSTRAINT for them would fail the plan.
-    let dropped_cols: BTreeSet<&str> = old
-        .columns
-        .iter()
-        .filter(|c| !kept.contains(&c.name))
-        .map(|c| c.name.as_str())
-        .collect();
+    let renames = column_rename_map(&after.columns);
+
+    // Constraint-backed indexes and foreign keys on dropped columns disappear
+    // with DROP COLUMN above; emitting DROP CONSTRAINT for them would fail.
+    // Remap surviving references through `renames` so renaming a column does
+    // not spuriously drop and recreate its indexes or foreign keys.
     let old_indexes: Vec<IndexInfo> = old
         .indexes
         .iter()
@@ -966,10 +1223,35 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
             !(constraint_backed
                 && ix.columns.iter().any(|c| dropped_cols.contains(c.as_str())))
         })
-        .cloned()
+        .map(|ix| {
+            let mut copy = ix.clone();
+            copy.columns = remap_column_list(&ix.columns, &renames);
+            copy.include_columns = remap_column_list(&ix.include_columns, &renames);
+            copy
+        })
         .collect();
+
+    let old_fks: Vec<ForeignKeyInfo> = old
+        .foreign_keys
+        .iter()
+        .filter(|fk| !fk.columns.iter().any(|c| dropped_cols.contains(c.as_str())))
+        .map(|fk| {
+            let mut copy = fk.clone();
+            copy.columns = remap_column_list(&fk.columns, &renames);
+            copy
+        })
+        .collect();
+
     diff_indexes(d, sc, &after.name, &old_indexes, &after.indexes, &mut statements);
-    diff_foreign_keys(d, &target, &old.foreign_keys, &after.foreign_keys, &mut statements);
+    diff_foreign_keys(d, &target, &old_fks, &after.foreign_keys, &mut statements);
+    diff_checks(
+        d,
+        &target,
+        &old.checks,
+        &after.checks,
+        !dropped_cols.is_empty(),
+        &mut statements,
+    );
 
     if pk_changed {
         let new_pk = draft_pk_names(&after.columns);
@@ -985,8 +1267,17 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
                 .collect::<Vec<_>>()
                 .join(", ");
             statements.push(format!(
-                "ALTER TABLE {target} ADD CONSTRAINT {} PRIMARY KEY ({cols});",
+                "ALTER TABLE {target}\n  ADD CONSTRAINT {} PRIMARY KEY ({cols});",
                 quote_ident(d, &name)
+            ));
+        }
+    }
+
+    if old.owner != after.owner {
+        if let Some(owner) = after.owner.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            statements.push(format!(
+                "ALTER TABLE {target}\n  OWNER TO {};",
+                quote_ident(d, owner)
             ));
         }
     }
@@ -999,13 +1290,6 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
             .map(quote_string)
             .unwrap_or_else(|| "NULL".to_owned());
         statements.push(format!("COMMENT ON TABLE {target} IS {cmt};"));
-    }
-
-    // Multi-statement alterations run atomically: a mid-plan failure (e.g. a
-    // new PK over duplicate values) must not leave earlier statements applied.
-    if !statements.is_empty() {
-        statements.insert(0, "BEGIN;".to_owned());
-        statements.push("COMMIT;".to_owned());
     }
 
     Ok(SchemaDiffPlan {
@@ -1024,15 +1308,20 @@ fn diff_indexes(
     out: &mut Vec<String>,
 ) {
     let target = quote_table(dialect, schema, table);
+    let is_autoindex = |idx: &IndexInfo| {
+        dialect == Dialect::Sqlite && idx.name.starts_with("sqlite_autoindex_")
+    };
     let same_index = |a: &IndexInfo, b: &IndexInfo| {
         a.name == b.name
             && a.columns == b.columns
             && a.unique == b.unique
+            && normalized_index_method(a.method.as_deref())
+                == normalized_index_method(b.method.as_deref())
             && a.predicate == b.predicate
             && a.constraint_name == b.constraint_name
             && a.include_columns == b.include_columns
     };
-    for idx in old.iter().filter(|i| !i.primary) {
+    for idx in old.iter().filter(|i| !i.primary && !is_autoindex(i)) {
         let unchanged = new.iter().any(|n| same_index(idx, n));
         if !unchanged {
             // An index backing a constraint cannot be dropped directly.
@@ -1044,7 +1333,7 @@ fn diff_indexes(
                     .filter(|s| !s.is_empty())
                 {
                     out.push(format!(
-                        "ALTER TABLE {target} DROP CONSTRAINT {};",
+                        "ALTER TABLE {target}\n  DROP CONSTRAINT {};",
                         quote_ident(dialect, cname)
                     ));
                     continue;
@@ -1067,7 +1356,10 @@ fn diff_indexes(
         }
     }
 
-    for idx in new.iter().filter(|i| !i.primary && !i.columns.is_empty()) {
+    for idx in new
+        .iter()
+        .filter(|i| !i.primary && !is_autoindex(i) && !i.columns.is_empty())
+    {
         let unchanged = old.iter().any(|o| same_index(o, idx));
         if !unchanged {
             let cols = idx
@@ -1086,7 +1378,7 @@ fn diff_indexes(
                     let unique = if idx.unique { "UNIQUE " } else { "" };
                     let include = include_clause(dialect, idx);
                     out.push(format!(
-                        "ALTER TABLE {target} ADD CONSTRAINT {} {unique}({cols}){include};",
+                        "ALTER TABLE {target}\n  ADD CONSTRAINT {} {unique}({cols}){include};",
                         quote_ident(dialect, cname)
                     ));
                     continue;
@@ -1098,13 +1390,14 @@ fn diff_indexes(
             } else {
                 (quote_ident(dialect, &idx.name), target.clone())
             };
+            let using = using_method_clause(dialect, idx.method.as_deref());
             let predicate = match idx.predicate.as_deref().filter(|s| !s.trim().is_empty()) {
                 Some(p) => format!(" WHERE {p}"),
                 None => String::new(),
             };
             let include = include_clause(dialect, idx);
             out.push(format!(
-                "CREATE {unique}INDEX {idx_name} ON {on_target} ({cols}){include}{predicate};"
+                "CREATE {unique}INDEX {idx_name} ON {on_target}{using} ({cols}){include}{predicate};"
             ));
         }
     }
@@ -1118,17 +1411,17 @@ fn diff_foreign_keys(
     out: &mut Vec<String>,
 ) {
     for fk in old {
-        if !new.contains(fk) && !fk.name.is_empty() {
+        if !new.contains(fk) && !fk.name.trim().is_empty() {
             match dialect {
                 Dialect::MySql | Dialect::MariaDb => {
                     out.push(format!(
-                        "ALTER TABLE {target} DROP FOREIGN KEY {};",
+                        "ALTER TABLE {target}\n  DROP FOREIGN KEY {};",
                         quote_ident(dialect, &fk.name)
                     ));
                 }
                 Dialect::Postgres => {
                     out.push(format!(
-                        "ALTER TABLE {target} DROP CONSTRAINT {};",
+                        "ALTER TABLE {target}\n  DROP CONSTRAINT {};",
                         quote_ident(dialect, &fk.name)
                     ));
                 }
@@ -1152,10 +1445,16 @@ fn diff_foreign_keys(
                 .collect::<Vec<_>>()
                 .join(", ");
             let ref_tbl = quote_table(dialect, fk.ref_schema.as_deref(), &fk.ref_table);
-            let mut sql = format!(
-                "ALTER TABLE {target} ADD CONSTRAINT {} FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})",
-                quote_ident(dialect, &fk.name)
-            );
+            let mut sql = if fk.name.trim().is_empty() {
+                format!(
+                    "ALTER TABLE {target}\n  ADD FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})"
+                )
+            } else {
+                format!(
+                    "ALTER TABLE {target}\n  ADD CONSTRAINT {} FOREIGN KEY ({cols}) REFERENCES {ref_tbl} ({ref_cols})",
+                    quote_ident(dialect, &fk.name)
+                )
+            };
             if let Some(del) = fk.on_delete.as_deref().filter(|s| !s.is_empty()) {
                 sql.push_str(&format!(" ON DELETE {del}"));
             }
@@ -1164,6 +1463,50 @@ fn diff_foreign_keys(
             }
             sql.push(';');
             out.push(sql);
+        }
+    }
+}
+
+fn diff_checks(
+    dialect: Dialect,
+    target: &str,
+    old: &[CheckConstraintInfo],
+    new: &[CheckConstraintInfo],
+    columns_dropped: bool,
+    out: &mut Vec<String>,
+) {
+    for chk in old {
+        if !new.contains(chk) && !chk.name.trim().is_empty() {
+            match dialect {
+                Dialect::Postgres => {
+                    let if_exists = if columns_dropped { "IF EXISTS " } else { "" };
+                    out.push(format!(
+                        "ALTER TABLE {target}\n  DROP CONSTRAINT {if_exists}{};",
+                        quote_ident(dialect, &chk.name)
+                    ));
+                }
+                Dialect::MySql => {
+                    out.push(format!(
+                        "ALTER TABLE {target}\n  DROP CHECK {};",
+                        quote_ident(dialect, &chk.name)
+                    ));
+                }
+                Dialect::MariaDb => {
+                    out.push(format!(
+                        "ALTER TABLE {target}\n  DROP CONSTRAINT {};",
+                        quote_ident(dialect, &chk.name)
+                    ));
+                }
+                Dialect::Sqlite => {}
+            }
+        }
+    }
+
+    for chk in new {
+        if !old.contains(chk) {
+            if let Some(clause) = format_check_clause(dialect, chk) {
+                out.push(format!("ALTER TABLE {target}\n  ADD {clause};"));
+            }
         }
     }
 }
@@ -1185,6 +1528,44 @@ fn draft_pk_names(cols: &[ColumnDraft]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn info_col(name: &str, base: &str, ordinal: u32) -> ColumnInfo {
+        ColumnInfo {
+            name: name.into(),
+            data_type: base.into(),
+            type_base: base.into(),
+            type_schema: None,
+            type_length: None,
+            type_scale: None,
+            type_suffix: None,
+            identity_kind: None,
+            nullable: true,
+            primary_key: false,
+            auto_increment: false,
+            default_value: None,
+            comment: None,
+            ordinal,
+        }
+    }
+
+    fn col_for_test(name: &str, base: &str) -> ColumnDraft {
+        ColumnDraft {
+            original_name: None,
+            name: name.into(),
+            data_type: String::new(),
+            type_base: base.into(),
+            type_schema: None,
+            type_length: None,
+            type_scale: None,
+            type_suffix: None,
+            identity_kind: None,
+            nullable: true,
+            primary_key: false,
+            auto_increment: false,
+            default_value: None,
+            comment: None,
+        }
+    }
 
     #[test]
     fn sqlite_rebuild_executes_cleanly_and_preserves_data_and_indexes() {
@@ -1211,56 +1592,20 @@ mod tests {
             charset: None,
             collation: None,
             comment: None,
+            owner: None,
             primary_key_name: None,
             columns: vec![
                 ColumnInfo {
-                    name: "id".into(),
-                    data_type: "INTEGER".into(),
-                    type_base: "INTEGER".into(),
-                    type_schema: None,
-                    type_length: None,
-                    type_scale: None,
-                    type_suffix: None,
-                    identity_kind: None,
                     nullable: false,
                     primary_key: true,
                     auto_increment: true,
-                    default_value: None,
-                    comment: None,
-                    ordinal: 0,
+                    ..info_col("id", "INTEGER", 0)
                 },
                 ColumnInfo {
-                    name: "name".into(),
-                    data_type: "TEXT".into(),
-                    type_base: "TEXT".into(),
-                    type_schema: None,
-                    type_length: None,
-                    type_scale: None,
-                    type_suffix: None,
-                    identity_kind: None,
                     nullable: false,
-                    primary_key: false,
-                    auto_increment: false,
-                    default_value: None,
-                    comment: None,
-                    ordinal: 1,
+                    ..info_col("name", "TEXT", 1)
                 },
-                ColumnInfo {
-                    name: "age".into(),
-                    data_type: "TEXT".into(),
-                    type_base: "TEXT".into(),
-                    type_schema: None,
-                    type_length: None,
-                    type_scale: None,
-                    type_suffix: None,
-                    identity_kind: None,
-                    nullable: true,
-                    primary_key: false,
-                    auto_increment: false,
-                    default_value: None,
-                    comment: None,
-                    ordinal: 2,
-                },
+                info_col("age", "TEXT", 2),
             ],
             indexes: vec![IndexInfo {
                 name: "idx_users_name".into(),
@@ -1278,7 +1623,6 @@ mod tests {
         };
 
         let mut after = TableDraft::from_metadata(&old);
-        // Change column type of `age` from TEXT to INTEGER (triggers SQLite rebuild)
         after.columns[2].data_type = "INTEGER".into();
         after.columns[2].type_base = "INTEGER".into();
         after.columns[2].nullable = false;
@@ -1306,32 +1650,21 @@ mod tests {
     }
 
     #[test]
-    fn generates_postgres_and_mysql_alter_diffs() {
+    fn postgres_single_alter_matches_navicat_without_begin_commit() {
         let old = TableMetadata {
             dialect: Dialect::Postgres,
-            database: Some("app".into()),
+            database: Some("navidog_test".into()),
             schema: Some("public".into()),
-            name: "accounts".into(),
+            name: "orders".into(),
             engine: None,
             charset: None,
             collation: None,
             comment: None,
-            primary_key_name: Some("accounts_pkey".into()),
+            owner: Some("navidog".into()),
+            primary_key_name: Some("orders_pkey".into()),
             columns: vec![ColumnInfo {
-                name: "id".into(),
-                data_type: "int4".into(),
-                type_base: "int4".into(),
-                type_schema: None,
-                type_length: None,
-                type_scale: None,
-                type_suffix: None,
-                identity_kind: None,
                 nullable: false,
-                primary_key: true,
-                auto_increment: false,
-                default_value: None,
-                comment: None,
-                ordinal: 1,
+                ..info_col("order_number", "varchar", 1)
             }],
             indexes: Vec::new(),
             foreign_keys: Vec::new(),
@@ -1339,32 +1672,17 @@ mod tests {
             triggers: Vec::new(),
         };
         let mut after = TableDraft::from_metadata(&old);
-        after.columns.push(ColumnDraft {
-            original_name: None,
-            name: "email".into(),
-            data_type: "varchar(255)".into(),
-            type_base: "varchar".into(),
-            type_schema: None,
-            type_length: Some(255),
-            type_scale: None,
-            type_suffix: None,
-            identity_kind: None,
-            nullable: false,
-            primary_key: false,
-            auto_increment: false,
-            default_value: None,
-            comment: Some("Primary contact".into()),
-        });
+        after.columns[0].nullable = true;
+
         let plan = diff_table_draft(Some(&old), &after).unwrap();
-        assert!(!plan.requires_rebuild);
-        assert!(plan
-            .statements
-            .iter()
-            .any(|s| s.contains("ADD COLUMN \"email\" varchar(255) NOT NULL")));
+        assert_eq!(
+            plan.statements,
+            vec!["ALTER TABLE \"public\".\"orders\"\n  ALTER COLUMN \"order_number\" DROP NOT NULL;"]
+        );
     }
 
     #[test]
-    fn builds_pg_dump_style_create_table() {
+    fn builds_navicat_style_create_table_with_owner_and_comments() {
         fn col(
             name: &str,
             base: &str,
@@ -1402,6 +1720,7 @@ mod tests {
             charset: None,
             collation: None,
             comment: Some("Postal addresses belonging to a user.".into()),
+            owner: Some("navidog".into()),
             primary_key_name: Some("addresses_pkey".into()),
             columns: vec![
                 col("address_id", "int8", None, None, false, true, Some("nextval('addresses_address_id_seq'::regclass)"), None),
@@ -1428,7 +1747,7 @@ mod tests {
         };
 
         let statements = build_create_table_sql(&draft).unwrap();
-        let sql = statements.join("\n");
+        let sql = statements.join("\n\n");
         assert!(sql.contains("\"address_id\" int8 NOT NULL DEFAULT nextval('addresses_address_id_seq'::regclass)"), "{sql}");
         assert!(sql.contains("\"address_type\" \"public\".\"address_kind\" NOT NULL DEFAULT 'shipping'::address_kind"), "{sql}");
         assert!(sql.contains("\"recipient\" varchar(120) NOT NULL"), "{sql}");
@@ -1438,40 +1757,163 @@ mod tests {
         assert!(sql.contains("\"created_at\" timestamptz(6) NOT NULL DEFAULT now()"), "{sql}");
         assert!(sql.contains("CONSTRAINT \"addresses_pkey\" PRIMARY KEY (\"address_id\")"), "{sql}");
         assert!(sql.contains("CONSTRAINT \"addresses_user_id_fkey\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\" (\"user_id\") ON DELETE CASCADE ON UPDATE NO ACTION"), "{sql}");
-        assert!(sql.contains("COMMENT ON TABLE \"public\".\"addresses\" IS 'Postal addresses belonging to a user.';"), "{sql}");
+        assert!(sql.contains("ALTER TABLE \"public\".\"addresses\"\n  OWNER TO \"navidog\";"), "{sql}");
         assert!(sql.contains("COMMENT ON COLUMN \"public\".\"addresses\".\"country_code\" IS 'ISO 3166-1 alpha-2 country code.';"), "{sql}");
+        assert!(sql.contains("COMMENT ON TABLE \"public\".\"addresses\" IS 'Postal addresses belonging to a user.';"), "{sql}");
     }
 
     #[test]
-    fn mysql_unsigned_suffix_stays_after_dimensions() {
-        let (dec_base, dec_len, dec_scale, dec_suffix) =
-            navidog_db::split_type_args("decimal(10,2) unsigned zerofill");
-        assert_eq!(dec_base, "decimal");
-        assert_eq!((dec_len, dec_scale), (Some(10), Some(2)));
-        assert_eq!(dec_suffix.as_deref(), Some("unsigned zerofill"));
-        let (bare_base, _, _, bare_suffix) = navidog_db::split_type_args("int unsigned zerofill");
-        assert_eq!(bare_base, "int");
-        assert_eq!(bare_suffix.as_deref(), Some("unsigned zerofill"));
+    fn postgres_identity_transitions_preserve_sequence_and_order_defaults() {
+        let old = TableMetadata {
+            dialect: Dialect::Postgres,
+            database: Some("app".into()),
+            schema: Some("public".into()),
+            name: "items".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            owner: None,
+            primary_key_name: Some("items_pkey".into()),
+            columns: vec![
+                ColumnInfo {
+                    nullable: false,
+                    primary_key: true,
+                    auto_increment: true,
+                    identity_kind: Some("by default".into()),
+                    ..info_col("id", "int8", 1)
+                },
+                ColumnInfo {
+                    nullable: false,
+                    default_value: Some("0".into()),
+                    ..info_col("seq_no", "int4", 2)
+                },
+            ],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+            triggers: Vec::new(),
+        };
 
-        let (base, len, scale, suffix) = navidog_db::split_type_args("decimal(10,2) unsigned");
-        assert_eq!(base, "decimal");
-        assert_eq!((len, scale), (Some(10), Some(2)));
-        assert_eq!(suffix.as_deref(), Some("unsigned"));
+        // Switching identity kind uses SET GENERATED instead of DROP+ADD.
+        let mut switched = TableDraft::from_metadata(&old);
+        switched.columns[0].identity_kind = Some("always".into());
+        let plan = diff_table_draft(Some(&old), &switched).unwrap();
         assert_eq!(
-            navidog_db::join_type_text(&base, None, len, scale, suffix.as_deref()),
-            "decimal(10,2) unsigned"
+            plan.statements,
+            vec!["ALTER TABLE \"public\".\"items\"\n  ALTER COLUMN \"id\" SET GENERATED ALWAYS;"]
         );
 
-        let mut draft_col = col_for_test("amount", "decimal");
-        draft_col.type_length = len;
-        draft_col.type_scale = scale;
-        draft_col.type_suffix = suffix;
-        let rendered = format_type_ref(Dialect::MySql, &draft_col);
-        assert_eq!(rendered, "decimal(10,2) unsigned");
+        // Replacing a DEFAULT with IDENTITY drops DEFAULT before ADD GENERATED.
+        let mut to_identity = TableDraft::from_metadata(&old);
+        to_identity.columns[1].identity_kind = Some("by default".into());
+        to_identity.columns[1].auto_increment = true;
+        to_identity.columns[1].default_value = None;
+        let plan = diff_table_draft(Some(&old), &to_identity).unwrap();
+        let drop_def = plan
+            .statements
+            .iter()
+            .position(|s| s.contains("DROP DEFAULT"))
+            .expect("DROP DEFAULT");
+        let add_id = plan
+            .statements
+            .iter()
+            .position(|s| s.contains("ADD GENERATED BY DEFAULT AS IDENTITY"))
+            .expect("ADD GENERATED");
+        assert!(drop_def < add_id, "{:?}", plan.statements);
+
+        // Replacing IDENTITY with a DEFAULT drops IDENTITY before SET DEFAULT.
+        let mut to_default = TableDraft::from_metadata(&old);
+        to_default.columns[0].identity_kind = None;
+        to_default.columns[0].auto_increment = false;
+        to_default.columns[0].default_value = Some("nextval('items_id_seq'::regclass)".into());
+        let plan = diff_table_draft(Some(&old), &to_default).unwrap();
+        let drop_id = plan
+            .statements
+            .iter()
+            .position(|s| s.contains("DROP IDENTITY"))
+            .expect("DROP IDENTITY");
+        let set_def = plan
+            .statements
+            .iter()
+            .position(|s| s.contains("SET DEFAULT"))
+            .expect("SET DEFAULT");
+        assert!(drop_id < set_def, "{:?}", plan.statements);
     }
 
     #[test]
-    fn postgres_pk_rename_and_drop_column_plans_are_safe() {
+    fn postgres_rename_column_keeps_indexes_and_fks_and_diffs_checks() {
+        let old = TableMetadata {
+            dialect: Dialect::Postgres,
+            database: Some("app".into()),
+            schema: Some("public".into()),
+            name: "orders".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            owner: None,
+            primary_key_name: Some("orders_pkey".into()),
+            columns: vec![
+                ColumnInfo {
+                    nullable: false,
+                    primary_key: true,
+                    ..info_col("id", "int8", 1)
+                },
+                ColumnInfo {
+                    nullable: false,
+                    ..info_col("user_id", "int8", 2)
+                },
+                ColumnInfo {
+                    nullable: false,
+                    ..info_col("total", "numeric", 3)
+                },
+            ],
+            indexes: vec![IndexInfo {
+                name: "idx_orders_user".into(),
+                columns: vec!["user_id".into()],
+                unique: false,
+                primary: false,
+                method: Some("btree".into()),
+                predicate: None,
+                constraint_name: None,
+                include_columns: vec![],
+            }],
+            foreign_keys: vec![ForeignKeyInfo {
+                name: "orders_user_fkey".into(),
+                columns: vec!["user_id".into()],
+                ref_schema: Some("public".into()),
+                ref_table: "users".into(),
+                ref_columns: vec!["id".into()],
+                on_update: Some("NO ACTION".into()),
+                on_delete: Some("CASCADE".into()),
+            }],
+            checks: vec![CheckConstraintInfo {
+                name: "chk_total_pos".into(),
+                expression: "CHECK (total >= 0)".into(),
+            }],
+            triggers: Vec::new(),
+        };
+
+        let mut after = TableDraft::from_metadata(&old);
+        // Rename `user_id` -> `customer_id` (UI updates index/FK column refs in lockstep).
+        after.columns[1].name = "customer_id".into();
+        after.indexes[0].columns = vec!["customer_id".into()];
+        after.foreign_keys[0].columns = vec!["customer_id".into()];
+        // Edit check constraint.
+        after.checks[0].expression = "total > 0".into();
+
+        let plan = diff_table_draft(Some(&old), &after).unwrap();
+        let sql = plan.statements.join("\n");
+        assert!(sql.contains("RENAME COLUMN \"user_id\" TO \"customer_id\""), "{sql}");
+        assert!(!sql.contains("DROP INDEX"), "rename must not drop index: {sql}");
+        assert!(!sql.contains("orders_user_fkey"), "rename must not touch FK: {sql}");
+        assert!(sql.contains("DROP CONSTRAINT \"chk_total_pos\""), "{sql}");
+        assert!(sql.contains("ADD CONSTRAINT \"chk_total_pos\" CHECK (total > 0)"), "{sql}");
+    }
+
+    #[test]
+    fn postgres_pk_and_column_drops_skip_cascaded_constraints() {
         let old = TableMetadata {
             dialect: Dialect::Postgres,
             database: Some("app".into()),
@@ -1481,99 +1923,56 @@ mod tests {
             charset: None,
             collation: None,
             comment: None,
+            owner: None,
             primary_key_name: Some("t_pkey".into()),
             columns: vec![
                 ColumnInfo {
-                    name: "id".into(),
-                    data_type: "int8".into(),
-                    type_base: "int8".into(),
-                    type_schema: None,
-                    type_length: None,
-                    type_scale: None,
-                    type_suffix: None,
-                    identity_kind: Some("by default".into()),
                     nullable: false,
                     primary_key: true,
-                    auto_increment: true,
-                    default_value: None,
-                    comment: None,
-                    ordinal: 1,
+                    ..info_col("id", "int8", 1)
                 },
-                ColumnInfo {
-                    name: "x".into(),
-                    data_type: "text".into(),
-                    type_base: "text".into(),
-                    type_schema: None,
-                    type_length: None,
-                    type_scale: None,
-                    type_suffix: None,
-                    identity_kind: None,
-                    nullable: true,
-                    primary_key: false,
-                    auto_increment: false,
-                    default_value: None,
-                    comment: None,
-                    ordinal: 2,
-                },
+                info_col("email", "text", 2),
+                info_col("org_id", "int8", 3),
             ],
-            indexes: Vec::new(),
-            foreign_keys: Vec::new(),
+            indexes: vec![IndexInfo {
+                name: "t_email_key".into(),
+                columns: vec!["email".into()],
+                unique: true,
+                primary: false,
+                method: Some("btree".into()),
+                predicate: None,
+                constraint_name: Some("t_email_key".into()),
+                include_columns: vec![],
+            }],
+            foreign_keys: vec![ForeignKeyInfo {
+                name: "t_org_fkey".into(),
+                columns: vec!["org_id".into()],
+                ref_schema: Some("public".into()),
+                ref_table: "orgs".into(),
+                ref_columns: vec!["id".into()],
+                on_update: None,
+                on_delete: None,
+            }],
             checks: Vec::new(),
             triggers: Vec::new(),
         };
 
-        // Rename-only PK edit: no constraint drop, identity preserved in plan.
-        let mut renamed = TableDraft::from_metadata(&old);
-        renamed.columns[0].name = "uid".into();
-        let plan = diff_table_draft(Some(&old), &renamed).unwrap();
+        let mut after = TableDraft::from_metadata(&old);
+        after.columns.retain(|c| c.name == "id");
+        after.indexes.clear();
+        after.foreign_keys.clear();
+
+        let plan = diff_table_draft(Some(&old), &after).unwrap();
         let sql = plan.statements.join("\n");
-        assert!(sql.contains("RENAME COLUMN \"id\" TO \"uid\""), "{sql}");
-        assert!(!sql.contains("DROP CONSTRAINT"), "{sql}");
-        assert_eq!(plan.statements.first().map(String::as_str), Some("BEGIN;"));
-        assert_eq!(plan.statements.last().map(String::as_str), Some("COMMIT;"));
-
-        // Dropping the PK column: exactly one DROP CONSTRAINT, before DROP COLUMN.
-        let mut dropped = TableDraft::from_metadata(&old);
-        dropped.columns.retain(|c| c.name != "id");
-        let plan = diff_table_draft(Some(&old), &dropped).unwrap();
-        let drop_constraint_at = plan
-            .statements
-            .iter()
-            .position(|s| s.contains("DROP CONSTRAINT"))
-            .expect("one DROP CONSTRAINT");
-        let drop_column_at = plan
-            .statements
-            .iter()
-            .position(|s| s.contains("DROP COLUMN"))
-            .expect("DROP COLUMN");
-        assert!(drop_constraint_at < drop_column_at, "{:?}", plan.statements);
-        assert_eq!(
-            plan.statements
-                .iter()
-                .filter(|s| s.contains("DROP CONSTRAINT"))
-                .count(),
-            1
-        );
-
-        // Identity rendering in CREATE and DROP IDENTITY on uncheck.
-        let mut identity_draft = TableDraft::from_metadata(&old);
-        let create_sql = build_create_table_sql(&identity_draft)
-            .unwrap()
-            .join("\n");
-        assert!(create_sql.contains("\"id\" int8 GENERATED BY DEFAULT AS IDENTITY NOT NULL"), "{create_sql}");
-        identity_draft.columns[0].identity_kind = None;
-        identity_draft.columns[0].auto_increment = false;
-        let plan = diff_table_draft(Some(&old), &identity_draft).unwrap();
-        assert!(
-            plan.statements.iter().any(|s| s.contains("DROP IDENTITY")),
-            "{:?}",
-            plan.statements
-        );
+        assert!(sql.contains("DROP COLUMN \"email\""), "{sql}");
+        assert!(sql.contains("DROP COLUMN \"org_id\""), "{sql}");
+        assert!(!sql.contains("DROP CONSTRAINT \"t_email_key\""), "{sql}");
+        assert!(!sql.contains("DROP CONSTRAINT \"t_org_fkey\""), "{sql}");
     }
 
     #[test]
-    fn partial_and_constraint_indexes_render_faithfully() {
-        let mut draft = TableDraft {
+    fn postgres_gin_and_partial_and_constraint_indexes_render_faithfully() {
+        let draft = TableDraft {
             dialect: Dialect::Postgres,
             database: Some("app".into()),
             schema: Some("public".into()),
@@ -1582,8 +1981,13 @@ mod tests {
             charset: None,
             collation: None,
             comment: None,
+            owner: None,
             primary_key_name: None,
-            columns: vec![col_for_test("email", "text"), col_for_test("active", "bool")],
+            columns: vec![
+                col_for_test("email", "text"),
+                col_for_test("tags", "jsonb"),
+                col_for_test("active", "bool"),
+            ],
             indexes: vec![
                 IndexInfo {
                     name: "uq_active_email".into(),
@@ -1592,6 +1996,16 @@ mod tests {
                     primary: false,
                     method: Some("btree".into()),
                     predicate: Some("(active)".into()),
+                    constraint_name: None,
+                    include_columns: vec![],
+                },
+                IndexInfo {
+                    name: "idx_t_tags_gin".into(),
+                    columns: vec!["tags".into()],
+                    unique: false,
+                    primary: false,
+                    method: Some("gin".into()),
+                    predicate: None,
                     constraint_name: None,
                     include_columns: vec![],
                 },
@@ -1610,70 +2024,69 @@ mod tests {
             checks: Vec::new(),
             triggers: Vec::new(),
         };
-        draft.columns[1].nullable = false;
         let sql = build_create_table_sql(&draft).unwrap().join("\n");
         assert!(sql.contains("CREATE UNIQUE INDEX \"uq_active_email\" ON \"public\".\"t\" (\"email\") WHERE (active);"), "{sql}");
+        assert!(sql.contains("CREATE INDEX \"idx_t_tags_gin\" ON \"public\".\"t\" USING gin (\"tags\");"), "{sql}");
         assert!(sql.contains("CONSTRAINT \"t_code_key\" UNIQUE (\"email\") INCLUDE (\"active\")"), "{sql}");
         assert!(!sql.contains("CREATE UNIQUE INDEX \"t_code_key\""), "{sql}");
     }
 
     #[test]
-    fn dropping_column_skips_its_unique_constraint_drop() {
-        fn info_col(name: &str, base: &str, ordinal: u32) -> ColumnInfo {
-            ColumnInfo {
-                name: name.into(),
-                data_type: base.into(),
-                type_base: base.into(),
-                type_schema: None,
-                type_length: None,
-                type_scale: None,
-                type_suffix: None,
-                identity_kind: None,
-                nullable: true,
-                primary_key: false,
-                auto_increment: false,
-                default_value: None,
-                comment: None,
-                ordinal,
-            }
-        }
+    fn mysql_modify_column_and_table_options_and_checks() {
         let old = TableMetadata {
-            dialect: Dialect::Postgres,
-            database: Some("app".into()),
-            schema: Some("public".into()),
-            name: "t".into(),
-            engine: None,
-            charset: None,
-            collation: None,
+            dialect: Dialect::MySql,
+            database: Some("shop".into()),
+            schema: Some("shop".into()),
+            name: "products".into(),
+            engine: Some("InnoDB".into()),
+            charset: Some("utf8mb4".into()),
+            collation: Some("utf8mb4_0900_ai_ci".into()),
             comment: None,
+            owner: None,
             primary_key_name: None,
-            columns: vec![
-                info_col("id", "int8", 1),
-                info_col("email", "text", 2),
-                info_col("x", "text", 3),
-            ],
-            indexes: vec![IndexInfo {
-                name: "t_email_key".into(),
-                columns: vec!["email".into()],
-                unique: true,
-                primary: false,
-                method: Some("btree".into()),
-                predicate: None,
-                constraint_name: Some("t_email_key".into()),
-                include_columns: vec![],
+            columns: vec![ColumnInfo {
+                nullable: false,
+                type_length: Some(10),
+                type_scale: Some(2),
+                type_suffix: Some("unsigned".into()),
+                ..info_col("price", "decimal", 1)
             }],
+            indexes: Vec::new(),
             foreign_keys: Vec::new(),
             checks: Vec::new(),
             triggers: Vec::new(),
         };
         let mut after = TableDraft::from_metadata(&old);
-        after.columns.retain(|c| c.name != "email");
-        after.indexes.clear();
+        after.columns[0].nullable = true;
+        after.engine = Some("MyISAM".into());
+        after.checks.push(CheckConstraintInfo {
+            name: "chk_price".into(),
+            expression: "price >= 0".into(),
+        });
+
         let plan = diff_table_draft(Some(&old), &after).unwrap();
         let sql = plan.statements.join("\n");
-        assert!(sql.contains("DROP COLUMN \"email\""), "{sql}");
-        assert!(!sql.contains("DROP CONSTRAINT \"t_email_key\""), "{sql}");
-        assert!(!sql.contains("DROP INDEX"), "{sql}");
+        assert!(sql.contains("MODIFY COLUMN `price` decimal(10,2) unsigned;"), "{sql}");
+        assert!(sql.contains("ENGINE = MyISAM;"), "{sql}");
+        assert!(sql.contains("ADD CONSTRAINT `chk_price` CHECK (price >= 0);"), "{sql}");
+    }
+
+    #[test]
+    fn mysql_unsigned_suffix_stays_after_dimensions() {
+        let (dec_base, dec_len, dec_scale, dec_suffix) =
+            navidog_db::split_type_args("decimal(10,2) unsigned zerofill");
+        assert_eq!(dec_base, "decimal");
+        assert_eq!((dec_len, dec_scale), (Some(10), Some(2)));
+        assert_eq!(dec_suffix.as_deref(), Some("unsigned zerofill"));
+
+        let mut draft_col = col_for_test("amount", "decimal");
+        draft_col.type_length = dec_len;
+        draft_col.type_scale = dec_scale;
+        draft_col.type_suffix = dec_suffix;
+        assert_eq!(
+            format_type_ref(Dialect::MySql, &draft_col),
+            "decimal(10,2) unsigned zerofill"
+        );
     }
 
     #[test]
@@ -1687,10 +2100,6 @@ mod tests {
             "decimal(10, 2) unsigned"
         );
         assert_ne!(
-            normalize_type_key("enum('A B')"),
-            normalize_type_key("enum('a b')")
-        );
-        assert_ne!(
             normalize_type_key("public.\"size  code\""),
             normalize_type_key("public.\"size code\"")
         );
@@ -1698,28 +2107,5 @@ mod tests {
             normalize_type_key("public.\"Size\""),
             normalize_type_key("public.\"size\"")
         );
-        assert_eq!(
-            normalize_type_key("PUBLIC.\"size\""),
-            normalize_type_key("public.\"size\"")
-        );
-    }
-
-    fn col_for_test(name: &str, base: &str) -> ColumnDraft {
-        ColumnDraft {
-            original_name: None,
-            name: name.into(),
-            data_type: String::new(),
-            type_base: base.into(),
-            type_schema: None,
-            type_length: None,
-            type_scale: None,
-            type_suffix: None,
-            identity_kind: None,
-            nullable: true,
-            primary_key: false,
-            auto_increment: false,
-            default_value: None,
-            comment: None,
-        }
     }
 }

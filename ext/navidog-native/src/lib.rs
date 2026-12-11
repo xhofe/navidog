@@ -2193,22 +2193,26 @@ impl NavidogSchema {
         };
         let after: TableDraft = serde_json::from_str(&after_json)
             .map_err(|e| format!("invalid table draft: {e}"))?;
-        // PostgreSQL plans run inside BEGIN/COMMIT; inside a user transaction
-        // that COMMIT would end the user's work, so refuse to apply instead.
-        if after.dialect == Dialect::Postgres
-            && session.in_transaction(database.as_deref()).await
-        {
+        let plan = diff_table_draft(before.as_ref(), &after).map_err(|e| format!("{e:#}"))?;
+        let wrap_pg_tx = after.dialect == Dialect::Postgres && plan.statements.len() > 1;
+        // Multi-statement PostgreSQL plans execute atomically inside BEGIN/COMMIT.
+        // Refuse if a user transaction is already open so our COMMIT cannot commit
+        // their work prematurely; single-statement DDL is already atomic in PostgreSQL.
+        if wrap_pg_tx && session.in_transaction(database.as_deref()).await {
             return Err(
                 "Commit or roll back the current transaction before applying table designer changes."
                     .to_string(),
             );
         }
-        let plan = diff_table_draft(before.as_ref(), &after).map_err(|e| format!("{e:#}"))?;
         run_bg(async move {
             if plan.statements.is_empty() {
                 return to_json(&plan);
             }
-            let script = plan.statements.join("\n");
+            let script = if wrap_pg_tx {
+                format!("BEGIN;\n{}\nCOMMIT;", plan.statements.join("\n"))
+            } else {
+                plan.statements.join("\n")
+            };
             let res = session
                 .execute_sql(database.as_deref(), &script)
                 .await
@@ -2240,6 +2244,7 @@ mod tests {
             charset: None,
             collation: None,
             comment: None,
+            owner: None,
             primary_key_name: None,
         }
     }

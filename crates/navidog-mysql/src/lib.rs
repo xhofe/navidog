@@ -677,6 +677,7 @@ impl Session for MySqlSession {
                 .map(str::to_owned),
             collation,
             comment: comment.filter(|c| !c.is_empty()),
+            owner: None,
             primary_key_name: None,
             columns,
             indexes: idx_map.into_values().collect(),
