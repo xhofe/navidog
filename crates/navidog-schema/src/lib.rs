@@ -146,6 +146,50 @@ fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
 /// otherwise the raw spelling. Both sides go through the same rendering so
 /// alias drift (e.g. `int8` vs a legacy `bigint` string) cannot false-positive
 /// when drivers populate the structured fields.
+/// Lowercases and collapses whitespace runs only outside single-quoted
+/// contents, so `enum('a  b','c')` and `enum('a b','c')` stay distinct.
+fn normalize_type_key(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut in_single = false;
+    let mut pending_space = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_single {
+            out.push(c);
+            if c == '\'' {
+                if i + 1 < chars.len() && chars[i + 1] == '\'' {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\'' {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            in_single = true;
+            out.push(c);
+        } else if c.is_whitespace() {
+            pending_space = true;
+        } else {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(c.to_ascii_lowercase());
+        }
+        i += 1;
+    }
+    out
+}
+
 fn type_key(
     base: &str,
     schema: Option<&str>,
@@ -159,10 +203,7 @@ fn type_key(
     } else {
         navidog_db::join_type_text(base.trim(), schema, length, scale, suffix)
     };
-    raw.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase()
+    normalize_type_key(&raw)
 }
 
 fn draft_type_key(col: &ColumnDraft) -> String {
@@ -880,7 +921,30 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
         }
     }
 
-    diff_indexes(d, sc, &after.name, &old.indexes, &after.indexes, &mut statements);
+    // Constraint-backed indexes on dropped columns disappear with the column
+    // drop above; emitting DROP CONSTRAINT for them would fail the plan.
+    let dropped_cols: BTreeSet<&str> = old
+        .columns
+        .iter()
+        .filter(|c| !kept.contains(&c.name))
+        .map(|c| c.name.as_str())
+        .collect();
+    let old_indexes: Vec<IndexInfo> = old
+        .indexes
+        .iter()
+        .filter(|ix| {
+            let constraint_backed = ix
+                .constraint_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some();
+            !(constraint_backed
+                && ix.columns.iter().any(|c| dropped_cols.contains(c.as_str())))
+        })
+        .cloned()
+        .collect();
+    diff_indexes(d, sc, &after.name, &old_indexes, &after.indexes, &mut statements);
     diff_foreign_keys(d, &target, &old.foreign_keys, &after.foreign_keys, &mut statements);
 
     if pk_changed {
@@ -1512,6 +1576,80 @@ mod tests {
         assert!(sql.contains("CREATE UNIQUE INDEX \"uq_active_email\" ON \"public\".\"t\" (\"email\") WHERE (active);"), "{sql}");
         assert!(sql.contains("CONSTRAINT \"t_code_key\" UNIQUE (\"email\")"), "{sql}");
         assert!(!sql.contains("CREATE UNIQUE INDEX \"t_code_key\""), "{sql}");
+    }
+
+    #[test]
+    fn dropping_column_skips_its_unique_constraint_drop() {
+        fn info_col(name: &str, base: &str, ordinal: u32) -> ColumnInfo {
+            ColumnInfo {
+                name: name.into(),
+                data_type: base.into(),
+                type_base: base.into(),
+                type_schema: None,
+                type_length: None,
+                type_scale: None,
+                type_suffix: None,
+                identity_kind: None,
+                nullable: true,
+                primary_key: false,
+                auto_increment: false,
+                default_value: None,
+                comment: None,
+                ordinal,
+            }
+        }
+        let old = TableMetadata {
+            dialect: Dialect::Postgres,
+            database: Some("app".into()),
+            schema: Some("public".into()),
+            name: "t".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            primary_key_name: None,
+            columns: vec![
+                info_col("id", "int8", 1),
+                info_col("email", "text", 2),
+                info_col("x", "text", 3),
+            ],
+            indexes: vec![IndexInfo {
+                name: "t_email_key".into(),
+                columns: vec!["email".into()],
+                unique: true,
+                primary: false,
+                method: Some("btree".into()),
+                predicate: None,
+                constraint_name: Some("t_email_key".into()),
+            }],
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+            triggers: Vec::new(),
+        };
+        let mut after = TableDraft::from_metadata(&old);
+        after.columns.retain(|c| c.name != "email");
+        after.indexes.clear();
+        let plan = diff_table_draft(Some(&old), &after).unwrap();
+        let sql = plan.statements.join("\n");
+        assert!(sql.contains("DROP COLUMN \"email\""), "{sql}");
+        assert!(!sql.contains("DROP CONSTRAINT \"t_email_key\""), "{sql}");
+        assert!(!sql.contains("DROP INDEX"), "{sql}");
+    }
+
+    #[test]
+    fn type_key_preserves_quoted_whitespace() {
+        assert_ne!(
+            normalize_type_key("enum('a  b','c')"),
+            normalize_type_key("enum('a b','c')")
+        );
+        assert_eq!(
+            normalize_type_key("DECIMAL(10,  2)  UNSIGNED"),
+            "decimal(10, 2) unsigned"
+        );
+        assert_ne!(
+            normalize_type_key("enum('A B')"),
+            normalize_type_key("enum('a b')")
+        );
     }
 
     fn col_for_test(name: &str, base: &str) -> ColumnDraft {
