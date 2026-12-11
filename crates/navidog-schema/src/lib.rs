@@ -1435,6 +1435,15 @@ mod tests {
 
     #[test]
     fn mysql_unsigned_suffix_stays_after_dimensions() {
+        let (dec_base, dec_len, dec_scale, dec_suffix) =
+            navidog_db::split_type_args("decimal(10,2) unsigned zerofill");
+        assert_eq!(dec_base, "decimal");
+        assert_eq!((dec_len, dec_scale), (Some(10), Some(2)));
+        assert_eq!(dec_suffix.as_deref(), Some("unsigned zerofill"));
+        let (bare_base, _, _, bare_suffix) = navidog_db::split_type_args("int unsigned zerofill");
+        assert_eq!(bare_base, "int");
+        assert_eq!(bare_suffix.as_deref(), Some("unsigned zerofill"));
+
         let (base, len, scale, suffix) = navidog_db::split_type_args("decimal(10,2) unsigned");
         assert_eq!(base, "decimal");
         assert_eq!((len, scale), (Some(10), Some(2)));

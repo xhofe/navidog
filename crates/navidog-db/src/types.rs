@@ -140,30 +140,40 @@ pub struct ColumnInfo {
 /// rendering round-trips losslessly.
 pub fn split_type_args(raw: &str) -> (String, Option<i32>, Option<i32>, Option<String>) {
     let raw = raw.trim();
+    // Single backward scan over trailing modifiers: each step moves `end`
+    // left past one token, so total work is linear even for adversarial
+    // declared types (e.g. SQLite free-form types with thousands of tokens).
     let split_suffix = |text: &str| -> (String, Option<String>) {
-        let mut rest = text.trim_end();
+        let trimmed = text.trim_end();
+        let lower = trimmed.to_ascii_lowercase();
+        let bytes = trimmed.as_bytes();
+        let mut end = trimmed.len();
         let mut mods: Vec<&str> = Vec::new();
-        loop {
-            let lower = rest.to_ascii_lowercase();
-            let found = [" unsigned", " zerofill"]
-                .iter()
-                .filter_map(|kw| lower.rfind(kw).map(|pos| (pos, kw.len())))
-                .max_by_key(|(pos, _)| *pos);
-            match found {
-                Some((pos, len)) => {
-                    mods.insert(0, rest[pos + 1..].trim());
-                    rest = rest[..pos].trim_end();
-                    let _ = len;
+        'outer: loop {
+            for kw in ["unsigned", "zerofill"] {
+                let Some(start) = end.checked_sub(kw.len()) else {
+                    continue;
+                };
+                if lower[start..end].eq_ignore_ascii_case(kw)
+                    && (start == 0 || bytes[start - 1].is_ascii_whitespace())
+                {
+                    mods.push(&trimmed[start..end]);
+                    end = start;
+                    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+                        end -= 1;
+                    }
+                    continue 'outer;
                 }
-                None => break,
             }
+            break;
         }
+        mods.reverse();
         let suffix = if mods.is_empty() {
             None
         } else {
             Some(mods.join(" "))
         };
-        (rest.to_owned(), suffix)
+        (trimmed[..end].to_owned(), suffix)
     };
     let Some(open) = raw.find('(') else {
         let (base, suffix) = split_suffix(raw);
