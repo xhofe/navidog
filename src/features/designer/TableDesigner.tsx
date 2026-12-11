@@ -237,10 +237,20 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
     draft.update((d) => {
       const col = d.columns[idx];
       if (!col) return d;
+      // Reject a rename onto another column's name: while typing, a transient
+      // duplicate would make name-based reference rewriting hit the wrong column.
+      if (
+        patch.name !== undefined &&
+        patch.name !== col.name &&
+        d.columns.some((c, ci) => ci !== idx && c.name === patch.name)
+      ) {
+        return d;
+      }
       const columns = d.columns.map((c, i) => (i === idx ? { ...c, ...patch } : c));
-      // Keep index/FK references attached to a renamed column.
+      // Keep index/FK references attached to a renamed column (even through
+      // an empty intermediate name while the field is being edited).
       let { indexes, foreignKeys } = d;
-      if (patch.name && patch.name !== col.name) {
+      if (patch.name !== undefined && patch.name !== col.name) {
         const oldName = col.name;
         const newName = patch.name;
         indexes = indexes.map((ix) => ({
@@ -295,11 +305,10 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
       const col = d.columns[idx];
       if (!col || d.columns.length <= 1) return d;
       const columns = d.columns.filter((_, i) => i !== idx);
-      // Drop indexes/FKs that referenced the removed column.
+      // Drop indexes/FKs that referenced the removed column. A composite FK
+      // reduced to a subset would mismatch refColumns arity, so drop it whole.
       const indexes = d.indexes.filter((ix) => !ix.columns.includes(col.name));
-      const foreignKeys = d.foreignKeys
-        .map((fk) => ({ ...fk, columns: fk.columns.filter((cn) => cn !== col.name) }))
-        .filter((fk) => fk.columns.length > 0);
+      const foreignKeys = d.foreignKeys.filter((fk) => !fk.columns.includes(col.name));
       return { ...d, columns, indexes, foreignKeys };
     });
   };

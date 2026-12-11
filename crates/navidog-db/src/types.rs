@@ -141,15 +141,29 @@ pub struct ColumnInfo {
 pub fn split_type_args(raw: &str) -> (String, Option<i32>, Option<i32>, Option<String>) {
     let raw = raw.trim();
     let split_suffix = |text: &str| -> (String, Option<String>) {
-        let lower = text.to_ascii_lowercase();
-        for kw in [" unsigned", " zerofill"] {
-            if let Some(pos) = lower.rfind(kw) {
-                let base = text[..pos].trim_end().to_owned();
-                let suffix = text[pos + 1..].trim().to_owned();
-                return (base, Some(suffix));
+        let mut rest = text.trim_end();
+        let mut mods: Vec<&str> = Vec::new();
+        loop {
+            let lower = rest.to_ascii_lowercase();
+            let found = [" unsigned", " zerofill"]
+                .iter()
+                .filter_map(|kw| lower.rfind(kw).map(|pos| (pos, kw.len())))
+                .max_by_key(|(pos, _)| *pos);
+            match found {
+                Some((pos, len)) => {
+                    mods.insert(0, rest[pos + 1..].trim());
+                    rest = rest[..pos].trim_end();
+                    let _ = len;
+                }
+                None => break,
             }
         }
-        (text.to_owned(), None)
+        let suffix = if mods.is_empty() {
+            None
+        } else {
+            Some(mods.join(" "))
+        };
+        (rest.to_owned(), suffix)
     };
     let Some(open) = raw.find('(') else {
         let (base, suffix) = split_suffix(raw);

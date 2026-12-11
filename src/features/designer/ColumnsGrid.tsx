@@ -97,9 +97,13 @@ function presetFor(dialect: Dialect, base: string): TypePreset | undefined {
 function renderTypeText(col: ColumnDraft): string {
   const base = (col.typeBase ?? "").trim();
   if (!base) return col.dataType;
-  if (base.includes("(") || base.includes("[")) return base;
-  const head = col.typeSchema ? `${col.typeSchema}.${base}` : base;
   const suffix = col.typeSuffix ? ` ${col.typeSuffix}` : "";
+  // Pre-rendered spellings keep their own args; a schema still qualifies them.
+  if (base.includes("(")) {
+    return col.typeSchema ? `${col.typeSchema}.${base}` : base;
+  }
+  const head = col.typeSchema ? `${col.typeSchema}.${base}` : base;
+  if (base.includes("[")) return `${head}${suffix}`;
   if (col.typeLength != null && col.typeScale != null) {
     return `${head}(${col.typeLength},${col.typeScale})${suffix}`;
   }
@@ -115,15 +119,47 @@ function unquoteIdent(text: string): string {
   return trimmed;
 }
 
+/** Index of the last `.` outside quotes and parentheses, or -1. */
+function lastTopLevelDot(text: string): number {
+  let inSingle = false;
+  let inDouble = false;
+  let depth = 0;
+  let last = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inSingle) {
+      if (c === "'") {
+        if (text[i + 1] === "'") i++;
+        else inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (c === '"') {
+        if (text[i + 1] === '"') i++;
+        else inDouble = false;
+      }
+      continue;
+    }
+    if (c === "'") inSingle = true;
+    else if (c === '"') inDouble = true;
+    else if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+    else if (c === "." && depth === 0) last = i;
+  }
+  return last;
+}
+
 /** Parses free-form type text (`public.myenum`, `text[]`, `varchar(10)`, `decimal(10,2) unsigned`). */
 function parseCustomType(text: string): Partial<ColumnDraft> {
   let rest = text.trim();
-  let typeSuffix: string | null = null;
-  const suffixMatch = rest.match(/\s+(unsigned|zerofill)$/i);
-  if (suffixMatch) {
-    typeSuffix = suffixMatch[1];
+  const modifiers: string[] = [];
+  let suffixMatch: RegExpMatchArray | null;
+  while ((suffixMatch = rest.match(/\s+(unsigned|zerofill)$/i))) {
+    modifiers.unshift(suffixMatch[1]);
     rest = rest.slice(0, suffixMatch.index).trim();
   }
+  const typeSuffix = modifiers.length > 0 ? modifiers.join(" ") : null;
   let typeLength: number | null = null;
   let typeScale: number | null = null;
   const argsMatch = rest.match(/^(.*?)\((\d+)(?:\s*,\s*(\d+))?\)$/);
@@ -132,7 +168,7 @@ function parseCustomType(text: string): Partial<ColumnDraft> {
     typeLength = Number.parseInt(argsMatch[2], 10);
     typeScale = argsMatch[3] != null ? Number.parseInt(argsMatch[3], 10) : null;
   }
-  const dot = rest.lastIndexOf(".");
+  const dot = lastTopLevelDot(rest);
   if (dot > 0) {
     return {
       typeSchema: unquoteIdent(rest.slice(0, dot)),
@@ -143,6 +179,14 @@ function parseCustomType(text: string): Partial<ColumnDraft> {
     };
   }
   return { typeSchema: null, typeBase: unquoteIdent(rest), typeLength, typeScale, typeSuffix };
+}
+
+/** Custom types must be expressible in the active dialect (no arrays/schema-qualified names outside PostgreSQL). */
+function isCustomTypeValidForDialect(dialect: Dialect, parsed: Partial<ColumnDraft>): boolean {
+  if (dialect === "postgres") return true;
+  if ((parsed.typeBase ?? "").includes("[")) return false;
+  if (parsed.typeSchema) return false;
+  return true;
 }
 
 function parseTypeArg(value: string): number | null | undefined {
@@ -289,10 +333,33 @@ export function ColumnsGrid(props: ColumnsGridProps) {
           <Each of={props.draft.columns} key={(_, i) => String(i)}>
             {(col, i) => {
               const customType = signal(false);
-              const typeText = () =>
-                col().typeSchema
-                  ? `${col().typeSchema}.${col().typeBase ?? ""}`
-                  : (col().typeBase ?? "");
+              const customText = signal("");
+              const customError = signal(false);
+              const rememberedIdentity = signal<string | null>(null);
+              const commitCustomType = () => {
+                const text = customText();
+                const parsed = parseCustomType(text);
+                if (!isCustomTypeValidForDialect(props.dialect, parsed)) {
+                  customError.set(true);
+                  return;
+                }
+                const cur = col();
+                const merged: Partial<ColumnDraft> = { ...parsed };
+                // Same base retyped without dimensions: keep the stored ones.
+                const sameBase =
+                  (parsed.typeBase ?? "").toLowerCase() ===
+                    (cur.typeBase ?? "").toLowerCase() &&
+                  !text.includes("(");
+                if (sameBase) {
+                  merged.typeLength = cur.typeLength ?? null;
+                  merged.typeScale = cur.typeScale ?? null;
+                  merged.typeSuffix = cur.typeSuffix ?? null;
+                  if (!parsed.typeSchema) merged.typeSchema = cur.typeSchema ?? null;
+                }
+                patchColumn(i(), merged);
+                customType.set(false);
+                customError.set(false);
+              };
               return (
                 <View class="flex-row items-center gap-1.5 border-b border-border/40 px-3 py-1 hover:bg-accent/40">
                   <TextInput
@@ -310,6 +377,8 @@ export function ColumnsGrid(props: ColumnsGridProps) {
                       options={typeOptions(col())}
                       onChange={(v) => {
                         if (v === CUSTOM_TYPE_VALUE) {
+                          customText.set(renderTypeText(col()));
+                          customError.set(false);
                           customType.set(true);
                         } else if (v && v !== canonicalBase(col())) {
                           changeTypeBase(i(), col, v);
@@ -323,22 +392,33 @@ export function ColumnsGrid(props: ColumnsGridProps) {
                     />
                   </If>
                   <If when={customType()}>
-                    <View class="flex-row items-center gap-1 w-40">
-                      <TextInput
-                        value={typeText()}
-                        onChange={(v) => patchColumn(i(), parseCustomType(v))}
-                        placeholder={t("designer.col_type")}
-                        accessibilityLabel={t("designer.col_type")}
-                        monospace
-                        size="xs"
-                        class={`flex-1 ${CELL}`}
-                      />
-                      <IconButton
-                        icon="check"
-                        size="xs"
-                        accessibilityLabel={t("designer.col_type_done")}
-                        onPress={() => customType.set(false)}
-                      />
+                    <View class="w-40">
+                      <View class="flex-row items-center gap-1">
+                        <TextInput
+                          value={customText()}
+                          onChange={(v) => {
+                            customText.set(v);
+                            customError.set(false);
+                          }}
+                          placeholder={t("designer.col_type")}
+                          accessibilityLabel={t("designer.col_type")}
+                          invalid={customError()}
+                          monospace
+                          size="xs"
+                          class={`flex-1 ${CELL}`}
+                        />
+                        <IconButton
+                          icon="check"
+                          size="xs"
+                          accessibilityLabel={t("designer.col_type_done")}
+                          onPress={commitCustomType}
+                        />
+                      </View>
+                      <If when={customError()}>
+                        <Text class="text-[10px] text-destructive">
+                          {t("designer.col_type_invalid")}
+                        </Text>
+                      </If>
                     </View>
                   </If>
                   <TextInput
@@ -394,7 +474,19 @@ export function ColumnsGrid(props: ColumnsGridProps) {
                   <View class="w-14 items-center">
                     <Checkbox
                       checked={col().autoIncrement}
-                      onChange={(v) => patchColumn(i(), { autoIncrement: v })}
+                      onChange={(v) => {
+                        // Remember identity kind so re-checking Auto Increment
+                        // restores it instead of silently dropping IDENTITY.
+                        if (!v && col().identityKind) {
+                          rememberedIdentity.set(col().identityKind ?? null);
+                        }
+                        patchColumn(i(), {
+                          autoIncrement: v,
+                          identityKind: v
+                            ? (rememberedIdentity() ?? col().identityKind ?? null)
+                            : null,
+                        });
+                      }}
                       accessibilityLabel={t("designer.col_auto_inc")}
                     />
                   </View>

@@ -433,6 +433,7 @@ designer:
   col_unique: Unique
   col_type_custom: Custom type…
   col_type_done: Done
+  col_type_invalid: Invalid type for this dialect
   columns_count: "%{count} column(s)"
   col_nullable: Nullable
   col_pk: Primary Key

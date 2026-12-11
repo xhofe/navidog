@@ -137,7 +137,7 @@ fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
     }
     // Pre-rendered spellings (MySQL `enum('a','b')`, PG arrays/intervals) pass through.
     if base.contains('(') || base.contains('[') {
-        return base.to_owned();
+        return with_suffix(base.to_owned());
     }
     with_suffix(with_args(base))
 }
