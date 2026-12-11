@@ -1362,6 +1362,10 @@ impl Session for PostgresSession {
 
         let statements = split_pg_statements(sql);
         let mut results = Vec::new();
+        // True when this script claimed a transaction via BEGIN and has not
+        // ended it yet; a later failure must roll back instead of leaving
+        // the pooled client inside an aborted transaction.
+        let mut began_here = false;
 
         for stmt_sql in statements {
             let start = Instant::now();
@@ -1397,10 +1401,14 @@ impl Session for PostgresSession {
                 None
             };
 
+            if claimed_tx {
+                began_here = true;
+            }
             let msgs = match client.simple_query(&stmt_sql).await {
                 Ok(msgs) => msgs,
                 Err(err) => {
-                    if claimed_tx {
+                    if began_here {
+                        let _ = client.simple_query("ROLLBACK").await;
                         self.active_tx_dbs
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -1410,6 +1418,7 @@ impl Session for PostgresSession {
                 }
             };
             if tx_action == PgTxAction::End {
+                began_here = false;
                 self.active_tx_dbs
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
