@@ -95,6 +95,15 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
   await app.waitFor("Database File");
   await app.waitFor("Back");
 
+  // Typing continuously into SQLite Database File must keep focus (no branch rebuild on draft edits)
+  await app.clear("label:Database File");
+  await app.type("label:Database File", "d");
+  await app.keyboard.press("b");
+  assert(
+    app.value("label:Database File") === "db",
+    `expected SQLite Database File to stay focused while typing, got ${JSON.stringify(app.value("label:Database File"))}`,
+  );
+
   // Back -> select PostgreSQL -> Next -> Step 2 shows URI / SSL / SSH tabs
   await app.press("Back");
   await app.press("PostgreSQL");
@@ -102,6 +111,25 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
   await app.waitFor("Parse URI");
   await app.waitFor("SSL / TLS");
   await app.waitFor("SSH Tunnel");
+
+  // Typing continuously into Host and SSH Host must keep focus across keystrokes
+  await app.clear("label:Host");
+  await app.type("label:Host", "p");
+  await app.keyboard.press("g");
+  assert(
+    app.value("label:Host") === "pg",
+    `expected Host input to stay focused while typing, got ${JSON.stringify(app.value("label:Host"))}`,
+  );
+
+  await app.press("SSH Tunnel");
+  await app.press("Use SSH Tunnel");
+  await app.waitFor("SSH Host");
+  await app.type("label:SSH Host", "h");
+  await app.keyboard.press("i");
+  assert(
+    app.value("label:SSH Host") === "hi",
+    `expected SSH Host input to stay focused while typing, got ${JSON.stringify(app.value("label:SSH Host"))}`,
+  );
 
   await app.press("Cancel");
   await app.waitUntil(() => !app.windowIds().includes("connection-editor"));
