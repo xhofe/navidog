@@ -66,6 +66,8 @@ function createEmptyDraft(
         ...defaultIdType(dialect),
         typeSchema: null,
         typeScale: null,
+        typeSuffix: null,
+        identityKind: null,
         nullable: false,
         primaryKey: true,
         autoIncrement: true,
@@ -99,6 +101,8 @@ function metadataToDraft(meta: TableMetadata): TableDraft {
       typeSchema: c.typeSchema ?? null,
       typeLength: c.typeLength ?? null,
       typeScale: c.typeScale ?? null,
+      typeSuffix: c.typeSuffix ?? null,
+      identityKind: c.identityKind ?? null,
       nullable: c.nullable,
       primaryKey: c.primaryKey,
       autoIncrement: c.autoIncrement,
@@ -230,10 +234,26 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
   });
 
   const updateColumn = (idx: number, patch: Partial<ColumnDraft>) => {
-    draft.update((d) => ({
-      ...d,
-      columns: d.columns.map((c, i) => (i === idx ? { ...c, ...patch } : c)),
-    }));
+    draft.update((d) => {
+      const col = d.columns[idx];
+      if (!col) return d;
+      const columns = d.columns.map((c, i) => (i === idx ? { ...c, ...patch } : c));
+      // Keep index/FK references attached to a renamed column.
+      let { indexes, foreignKeys } = d;
+      if (patch.name && patch.name !== col.name) {
+        const oldName = col.name;
+        const newName = patch.name;
+        indexes = indexes.map((ix) => ({
+          ...ix,
+          columns: ix.columns.map((cn) => (cn === oldName ? newName : cn)),
+        }));
+        foreignKeys = foreignKeys.map((fk) => ({
+          ...fk,
+          columns: fk.columns.map((cn) => (cn === oldName ? newName : cn)),
+        }));
+      }
+      return { ...d, columns, indexes, foreignKeys };
+    });
   };
 
   const addColumn = () => {
@@ -247,6 +267,8 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
           ...defaultColumnType(d.dialect),
           typeSchema: null,
           typeScale: null,
+          typeSuffix: null,
+          identityKind: null,
           nullable: true,
           primaryKey: false,
           autoIncrement: false,
@@ -269,7 +291,17 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
   };
 
   const removeColumn = (idx: number) => {
-    draft.update((d) => ({ ...d, columns: d.columns.filter((_, i) => i !== idx) }));
+    draft.update((d) => {
+      const col = d.columns[idx];
+      if (!col || d.columns.length <= 1) return d;
+      const columns = d.columns.filter((_, i) => i !== idx);
+      // Drop indexes/FKs that referenced the removed column.
+      const indexes = d.indexes.filter((ix) => !ix.columns.includes(col.name));
+      const foreignKeys = d.foreignKeys
+        .map((fk) => ({ ...fk, columns: fk.columns.filter((cn) => cn !== col.name) }))
+        .filter((fk) => fk.columns.length > 0);
+      return { ...d, columns, indexes, foreignKeys };
+    });
   };
 
   // Column-level Unique maps to a single-column unique index (no extra protocol).
@@ -283,10 +315,13 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         return at < 0 ? d : { ...d, indexes: d.indexes.filter((_, i) => i !== at) };
       }
       if (at >= 0) return d;
-      let name = `uq_${d.name}_${columnName}`;
+      // MySQL caps index names at 64 chars; truncate before de-duplicating.
+      const base = `uq_${d.name}_${columnName}`;
+      let name = base.slice(0, 64);
       let suffix = 2;
       while (d.indexes.some((ix) => ix.name === name)) {
-        name = `uq_${d.name}_${columnName}_${suffix++}`;
+        const tail = `_${suffix++}`;
+        name = base.slice(0, 64 - tail.length) + tail;
       }
       return {
         ...d,

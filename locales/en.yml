@@ -431,6 +431,8 @@ designer:
   col_length: Length
   col_scale: Decimal Places
   col_unique: Unique
+  col_type_custom: Custom type…
+  col_type_done: Done
   columns_count: "%{count} column(s)"
   col_nullable: Nullable
   col_pk: Primary Key

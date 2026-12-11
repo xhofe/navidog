@@ -431,6 +431,8 @@ designer:
   col_length: 长度
   col_scale: 小数位
   col_unique: 唯一
+  col_type_custom: 自定义类型…
+  col_type_done: 完成
   columns_count: "%{count} 个字段"
   col_nullable: 允许空值
   col_pk: 主键

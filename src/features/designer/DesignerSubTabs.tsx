@@ -19,6 +19,15 @@ import type {
   TriggerInfo,
 } from "../../lib/native";
 
+/** FK action options plus the stored value when it carries a column list (e.g. `SET NULL (author_id)`). */
+function fkActionOptions(current: string | null | undefined) {
+  const options = [...FK_ACTIONS];
+  if (current && !FK_ACTIONS.some((o) => o.value === current)) {
+    options.push({ value: current, label: current });
+  }
+  return options;
+}
+
 const FK_ACTIONS = [
   { value: "", label: "(Default)" },
   { value: "NO ACTION", label: "NO ACTION" },
@@ -250,14 +259,14 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
                       <Text class="text-[11px] text-muted-foreground">{t("designer.fk_on_update")}</Text>
                       <Select
                         value={fk().onUpdate ?? ""}
-                        options={FK_ACTIONS}
+                        options={fkActionOptions(fk().onUpdate)}
                         onChange={(v) => updateFk(i(), { onUpdate: v || null })}
                         accessibilityLabel="On update action"
                       />
                       <Text class="text-[11px] text-muted-foreground">{t("designer.fk_on_delete")}</Text>
                       <Select
                         value={fk().onDelete ?? ""}
-                        options={FK_ACTIONS}
+                        options={fkActionOptions(fk().onDelete)}
                         onChange={(v) => updateFk(i(), { onDelete: v || null })}
                         accessibilityLabel="On delete action"
                       />

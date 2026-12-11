@@ -1,75 +1,80 @@
-import { Scroll, Text, View } from "nsh";
+import { signal, Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button, Checkbox, IconButton, Select, TextInput } from "../../components";
 import type { ColumnDraft, Dialect, TableDraft } from "../../lib/native";
 
+type TypeFamily = "string" | "numeric" | "temporal" | "bit" | "other";
+
 interface TypePreset {
   base: string;
+  family: TypeFamily;
   /** Whether the type takes a length/precision argument, e.g. `varchar(120)`. */
   length?: boolean;
   /** Whether the type takes a scale argument, e.g. `numeric(10,2)`. */
   scale?: boolean;
+  defaultLength?: number;
+  defaultScale?: number;
 }
 
 const PG_PRESETS: TypePreset[] = [
-  { base: "int2" },
-  { base: "int4" },
-  { base: "int8" },
-  { base: "float4" },
-  { base: "float8" },
-  { base: "bool" },
-  { base: "text" },
-  { base: "varchar", length: true },
-  { base: "char", length: true },
-  { base: "numeric", length: true, scale: true },
-  { base: "money" },
-  { base: "uuid" },
-  { base: "json" },
-  { base: "jsonb" },
-  { base: "bytea" },
-  { base: "date" },
-  { base: "time", length: true },
-  { base: "timetz", length: true },
-  { base: "timestamp", length: true },
-  { base: "timestamptz", length: true },
-  { base: "interval" },
-  { base: "bit", length: true },
-  { base: "varbit", length: true },
+  { base: "int2", family: "numeric" },
+  { base: "int4", family: "numeric" },
+  { base: "int8", family: "numeric" },
+  { base: "float4", family: "numeric" },
+  { base: "float8", family: "numeric" },
+  { base: "bool", family: "other" },
+  { base: "text", family: "string" },
+  { base: "varchar", family: "string", length: true, defaultLength: 255 },
+  { base: "char", family: "string", length: true, defaultLength: 1 },
+  { base: "numeric", family: "numeric", length: true, scale: true, defaultLength: 10, defaultScale: 2 },
+  { base: "money", family: "numeric" },
+  { base: "uuid", family: "other" },
+  { base: "json", family: "other" },
+  { base: "jsonb", family: "other" },
+  { base: "bytea", family: "other" },
+  { base: "date", family: "temporal" },
+  { base: "time", family: "temporal", length: true, defaultLength: 6 },
+  { base: "timetz", family: "temporal", length: true, defaultLength: 6 },
+  { base: "timestamp", family: "temporal", length: true, defaultLength: 6 },
+  { base: "timestamptz", family: "temporal", length: true, defaultLength: 6 },
+  { base: "interval", family: "temporal" },
+  { base: "bit", family: "bit", length: true, defaultLength: 1 },
+  { base: "varbit", family: "bit", length: true, defaultLength: 1 },
 ];
 
 const MYSQL_PRESETS: TypePreset[] = [
-  { base: "tinyint", length: true },
-  { base: "smallint" },
-  { base: "mediumint" },
-  { base: "int" },
-  { base: "bigint" },
-  { base: "float" },
-  { base: "double" },
-  { base: "decimal", length: true, scale: true },
-  { base: "varchar", length: true },
-  { base: "char", length: true },
-  { base: "text" },
-  { base: "mediumtext" },
-  { base: "longtext" },
-  { base: "blob" },
-  { base: "date" },
-  { base: "datetime", length: true },
-  { base: "timestamp", length: true },
-  { base: "time", length: true },
-  { base: "year" },
-  { base: "json" },
+  { base: "tinyint", family: "numeric", length: true, defaultLength: 1 },
+  { base: "smallint", family: "numeric" },
+  { base: "mediumint", family: "numeric" },
+  { base: "int", family: "numeric" },
+  { base: "bigint", family: "numeric" },
+  { base: "float", family: "numeric" },
+  { base: "double", family: "numeric" },
+  { base: "decimal", family: "numeric", length: true, scale: true, defaultLength: 10, defaultScale: 2 },
+  { base: "varchar", family: "string", length: true, defaultLength: 255 },
+  { base: "char", family: "string", length: true, defaultLength: 1 },
+  { base: "text", family: "string" },
+  { base: "mediumtext", family: "string" },
+  { base: "longtext", family: "string" },
+  { base: "blob", family: "other" },
+  { base: "date", family: "temporal" },
+  { base: "datetime", family: "temporal", length: true, defaultLength: 0 },
+  { base: "timestamp", family: "temporal", length: true, defaultLength: 0 },
+  { base: "time", family: "temporal", length: true, defaultLength: 0 },
+  { base: "year", family: "temporal" },
+  { base: "json", family: "other" },
 ];
 
 const SQLITE_PRESETS: TypePreset[] = [
-  { base: "INTEGER" },
-  { base: "TEXT" },
-  { base: "REAL" },
-  { base: "BLOB" },
-  { base: "NUMERIC", length: true, scale: true },
-  { base: "VARCHAR", length: true },
-  { base: "BOOLEAN" },
-  { base: "DATE" },
-  { base: "DATETIME" },
+  { base: "INTEGER", family: "numeric" },
+  { base: "TEXT", family: "string" },
+  { base: "REAL", family: "numeric" },
+  { base: "BLOB", family: "other" },
+  { base: "NUMERIC", family: "numeric", length: true, scale: true, defaultLength: 10, defaultScale: 2 },
+  { base: "VARCHAR", family: "string", length: true, defaultLength: 255 },
+  { base: "BOOLEAN", family: "other" },
+  { base: "DATE", family: "temporal" },
+  { base: "DATETIME", family: "temporal" },
 ];
 
 function presetsForDialect(dialect: Dialect): TypePreset[] {
@@ -94,11 +99,50 @@ function renderTypeText(col: ColumnDraft): string {
   if (!base) return col.dataType;
   if (base.includes("(") || base.includes("[")) return base;
   const head = col.typeSchema ? `${col.typeSchema}.${base}` : base;
+  const suffix = col.typeSuffix ? ` ${col.typeSuffix}` : "";
   if (col.typeLength != null && col.typeScale != null) {
-    return `${head}(${col.typeLength},${col.typeScale})`;
+    return `${head}(${col.typeLength},${col.typeScale})${suffix}`;
   }
-  if (col.typeLength != null) return `${head}(${col.typeLength})`;
-  return head;
+  if (col.typeLength != null) return `${head}(${col.typeLength})${suffix}`;
+  return `${head}${suffix}`;
+}
+
+function unquoteIdent(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/""/g, '"');
+  }
+  return trimmed;
+}
+
+/** Parses free-form type text (`public.myenum`, `text[]`, `varchar(10)`, `decimal(10,2) unsigned`). */
+function parseCustomType(text: string): Partial<ColumnDraft> {
+  let rest = text.trim();
+  let typeSuffix: string | null = null;
+  const suffixMatch = rest.match(/\s+(unsigned|zerofill)$/i);
+  if (suffixMatch) {
+    typeSuffix = suffixMatch[1];
+    rest = rest.slice(0, suffixMatch.index).trim();
+  }
+  let typeLength: number | null = null;
+  let typeScale: number | null = null;
+  const argsMatch = rest.match(/^(.*?)\((\d+)(?:\s*,\s*(\d+))?\)$/);
+  if (argsMatch) {
+    rest = argsMatch[1].trim();
+    typeLength = Number.parseInt(argsMatch[2], 10);
+    typeScale = argsMatch[3] != null ? Number.parseInt(argsMatch[3], 10) : null;
+  }
+  const dot = rest.lastIndexOf(".");
+  if (dot > 0) {
+    return {
+      typeSchema: unquoteIdent(rest.slice(0, dot)),
+      typeBase: unquoteIdent(rest.slice(dot + 1)),
+      typeLength,
+      typeScale,
+      typeSuffix,
+    };
+  }
+  return { typeSchema: null, typeBase: unquoteIdent(rest), typeLength, typeScale, typeSuffix };
 }
 
 function parseTypeArg(value: string): number | null | undefined {
@@ -120,8 +164,8 @@ export interface ColumnsGridProps {
 }
 
 const CELL = "min-w-0";
-const HEADER_CELL =
-  "text-[11px] font-medium text-muted-foreground";
+const HEADER_CELL = "text-[11px] font-medium text-muted-foreground";
+const CUSTOM_TYPE_VALUE = "__custom__";
 
 /** Navicat-style editable field grid: name / type / length / scale / flags / default / comment. */
 export function ColumnsGrid(props: ColumnsGridProps) {
@@ -129,7 +173,14 @@ export function ColumnsGrid(props: ColumnsGridProps) {
     const col = props.draft.columns[idx];
     if (!col) return;
     const next = { ...col, ...patch };
-    props.onUpdateColumn(idx, { ...patch, dataType: renderTypeText(next) });
+    const extra: Partial<ColumnDraft> = {};
+    // Unchecking Auto Increment on a PostgreSQL identity column drops identity.
+    if (patch.autoIncrement === false) extra.identityKind = null;
+    props.onUpdateColumn(idx, {
+      ...patch,
+      ...extra,
+      dataType: renderTypeText({ ...next, ...extra }),
+    });
   };
 
   const isUnique = (columnName: string) =>
@@ -141,33 +192,54 @@ export function ColumnsGrid(props: ColumnsGridProps) {
         ix.columns[0] === columnName,
     );
 
+  /** Canonical preset spelling for selection, or the stored base when not a preset. */
+  const canonicalBase = (col: ColumnDraft): string => {
+    const raw = (col.typeBase ?? "").trim();
+    return presetFor(props.dialect, raw)?.base ?? raw;
+  };
+
   const typeOptions = (col: ColumnDraft) => {
     const presets = presetsForDialect(props.dialect);
     const options = presets.map((p) => ({ value: p.base, label: p.base }));
-    const currentBase = (col.typeBase ?? "").trim();
-    const known =
-      currentBase !== "" &&
-      presets.some((p) => p.base.toLowerCase() === currentBase.toLowerCase());
-    if (currentBase && !known) {
-      const label = col.typeSchema ? `${col.typeSchema}.${currentBase}` : currentBase;
-      options.push({ value: currentBase, label });
+    const raw = (col.typeBase ?? "").trim();
+    if (raw && !presetFor(props.dialect, raw)) {
+      const label = col.typeSchema ? `${col.typeSchema}.${raw}` : raw;
+      options.push({ value: raw, label });
     }
+    options.push({ value: CUSTOM_TYPE_VALUE, label: t("designer.col_type_custom") });
     return options;
   };
 
-  const changeTypeBase = (idx: number, col: ColumnDraft, base: string) => {
+  const changeTypeBase = (idx: number, getCol: () => ColumnDraft, base: string) => {
+    const col = getCol();
     const preset = presetFor(props.dialect, base);
+    const oldPreset = presetFor(props.dialect, col.typeBase ?? "");
+    const sameFamily = preset != null && oldPreset != null && preset.family === oldPreset.family;
+    const normalizedOld = (col.typeBase ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/ unsigned$/, "")
+      .replace(/ zerofill$/, "");
+    const normalizedNew = base.trim().toLowerCase();
     patchColumn(idx, {
-      typeBase: base,
+      typeBase: preset?.base ?? base,
       typeSchema: null,
-      typeLength: preset?.length ? col.typeLength ?? null : null,
-      typeScale: preset?.scale ? col.typeScale ?? null : null,
+      typeSuffix: normalizedOld === normalizedNew ? col.typeSuffix ?? null : null,
+      typeLength: !preset?.length
+        ? null
+        : sameFamily && col.typeLength != null
+          ? col.typeLength
+          : (preset.defaultLength ?? null),
+      typeScale: !preset?.scale
+        ? null
+        : sameFamily && col.typeScale != null
+          ? col.typeScale
+          : (preset.defaultScale ?? null),
     });
   };
 
   const changeTypeArg = (
     idx: number,
-    col: ColumnDraft,
     field: "typeLength" | "typeScale",
     value: string,
   ) => {
@@ -212,17 +284,19 @@ export function ColumnsGrid(props: ColumnsGridProps) {
             <View class="w-[4.5rem]" />
           </View>
 
-          {/* Rows */}
+          {/* Rows: always read col() inside bindings/handlers — Each never
+              reruns its row body, but item/index signals stay current. */}
           <Each of={props.draft.columns} key={(_, i) => String(i)}>
             {(col, i) => {
-              const c = col();
-              const preset = presetFor(props.dialect, c.typeBase ?? "");
-              const lengthDisabled = preset ? !preset.length : false;
-              const scaleDisabled = preset ? !preset.scale : false;
+              const customType = signal(false);
+              const typeText = () =>
+                col().typeSchema
+                  ? `${col().typeSchema}.${col().typeBase ?? ""}`
+                  : (col().typeBase ?? "");
               return (
                 <View class="flex-row items-center gap-1.5 border-b border-border/40 px-3 py-1 hover:bg-accent/40">
                   <TextInput
-                    value={c.name}
+                    value={col().name}
                     onChange={(v) => props.onUpdateColumn(i(), { name: v })}
                     placeholder={t("designer.col_name")}
                     accessibilityLabel={t("designer.col_name")}
@@ -230,71 +304,102 @@ export function ColumnsGrid(props: ColumnsGridProps) {
                     size="xs"
                     class={`min-w-28 flex-1 ${CELL}`}
                   />
-                  <Select
-                    value={(c.typeBase ?? "").trim() || null}
-                    options={typeOptions(c)}
-                    onChange={(v) => {
-                      if (v && v !== (c.typeBase ?? "").trim()) changeTypeBase(i(), c, v);
-                    }}
-                    placeholder={t("designer.col_type")}
-                    accessibilityLabel={t("designer.col_type")}
-                    searchable
-                    size="xs"
-                    class="w-40"
-                  />
+                  <If when={!customType()}>
+                    <Select
+                      value={canonicalBase(col()) || null}
+                      options={typeOptions(col())}
+                      onChange={(v) => {
+                        if (v === CUSTOM_TYPE_VALUE) {
+                          customType.set(true);
+                        } else if (v && v !== canonicalBase(col())) {
+                          changeTypeBase(i(), col, v);
+                        }
+                      }}
+                      placeholder={t("designer.col_type")}
+                      accessibilityLabel={t("designer.col_type")}
+                      searchable
+                      size="xs"
+                      class="w-40"
+                    />
+                  </If>
+                  <If when={customType()}>
+                    <View class="flex-row items-center gap-1 w-40">
+                      <TextInput
+                        value={typeText()}
+                        onChange={(v) => patchColumn(i(), parseCustomType(v))}
+                        placeholder={t("designer.col_type")}
+                        accessibilityLabel={t("designer.col_type")}
+                        monospace
+                        size="xs"
+                        class={`flex-1 ${CELL}`}
+                      />
+                      <IconButton
+                        icon="check"
+                        size="xs"
+                        accessibilityLabel={t("designer.col_type_done")}
+                        onPress={() => customType.set(false)}
+                      />
+                    </View>
+                  </If>
                   <TextInput
-                    value={c.typeLength != null ? String(c.typeLength) : ""}
-                    onChange={(v) => changeTypeArg(i(), c, "typeLength", v)}
+                    value={col().typeLength != null ? String(col().typeLength) : ""}
+                    onChange={(v) => changeTypeArg(i(), "typeLength", v)}
                     placeholder="—"
                     accessibilityLabel={t("designer.col_length")}
                     monospace
                     size="xs"
-                    disabled={lengthDisabled}
+                    disabled={
+                      presetFor(props.dialect, col().typeBase ?? "") != null &&
+                      !presetFor(props.dialect, col().typeBase ?? "")?.length
+                    }
                     class={`w-[4.5rem] ${CELL}`}
                   />
                   <TextInput
-                    value={c.typeScale != null ? String(c.typeScale) : ""}
-                    onChange={(v) => changeTypeArg(i(), c, "typeScale", v)}
+                    value={col().typeScale != null ? String(col().typeScale) : ""}
+                    onChange={(v) => changeTypeArg(i(), "typeScale", v)}
                     placeholder="—"
                     accessibilityLabel={t("designer.col_scale")}
                     monospace
                     size="xs"
-                    disabled={scaleDisabled}
+                    disabled={
+                      presetFor(props.dialect, col().typeBase ?? "") != null &&
+                      !presetFor(props.dialect, col().typeBase ?? "")?.scale
+                    }
                     class={`w-[4.5rem] ${CELL}`}
                   />
                   <View class="w-16 items-center">
                     <Checkbox
-                      checked={c.nullable}
-                      disabled={c.primaryKey}
+                      checked={col().nullable}
+                      disabled={col().primaryKey}
                       onChange={(v) => patchColumn(i(), { nullable: v })}
                       accessibilityLabel={t("designer.col_nullable")}
                     />
                   </View>
                   <View class="w-14 items-center">
                     <Checkbox
-                      checked={c.primaryKey}
+                      checked={col().primaryKey}
                       onChange={(v) =>
-                        patchColumn(i(), { primaryKey: v, nullable: v ? false : c.nullable })
+                        patchColumn(i(), { primaryKey: v, nullable: v ? false : col().nullable })
                       }
                       accessibilityLabel={t("designer.col_pk")}
                     />
                   </View>
                   <View class="w-14 items-center">
                     <Checkbox
-                      checked={isUnique(c.name)}
-                      onChange={(v) => props.onSetColumnUnique(c.name, v)}
+                      checked={isUnique(col().name)}
+                      onChange={(v) => props.onSetColumnUnique(col().name, v)}
                       accessibilityLabel={t("designer.col_unique")}
                     />
                   </View>
                   <View class="w-14 items-center">
                     <Checkbox
-                      checked={c.autoIncrement}
+                      checked={col().autoIncrement}
                       onChange={(v) => patchColumn(i(), { autoIncrement: v })}
                       accessibilityLabel={t("designer.col_auto_inc")}
                     />
                   </View>
                   <TextInput
-                    value={c.defaultValue ?? ""}
+                    value={col().defaultValue ?? ""}
                     onChange={(v) => props.onUpdateColumn(i(), { defaultValue: v || null })}
                     placeholder={t("designer.col_default")}
                     accessibilityLabel={t("designer.col_default")}
@@ -303,7 +408,7 @@ export function ColumnsGrid(props: ColumnsGridProps) {
                     class={`w-36 ${CELL}`}
                   />
                   <TextInput
-                    value={c.comment ?? ""}
+                    value={col().comment ?? ""}
                     onChange={(v) => props.onUpdateColumn(i(), { comment: v || null })}
                     placeholder={t("designer.col_comment")}
                     accessibilityLabel={t("designer.col_comment")}
