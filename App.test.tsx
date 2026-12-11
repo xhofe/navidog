@@ -426,5 +426,22 @@ test("table designer type helpers parse, render, and format DDL statements witho
     comment: null,
   });
   assert(rendered === "decimal(10,2) unsigned", `unexpected rendered type: ${rendered}`);
+
+  const sqliteInt = renderTypeText({
+    name: "id",
+    dataType: "",
+    typeBase: "INTEGER",
+    typeSchema: null,
+    typeLength: null,
+    typeScale: null,
+    typeSuffix: null,
+    identityKind: null,
+    nullable: false,
+    primaryKey: true,
+    autoIncrement: true,
+    defaultValue: null,
+    comment: null,
+  });
+  assert(sqliteInt === "INTEGER", `bare dialect type must stay unquoted: ${sqliteInt}`);
 });
 

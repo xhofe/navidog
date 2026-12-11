@@ -95,8 +95,7 @@ export function presetFor(dialect: Dialect, base: string): TypePreset | undefine
   const normalized = base
     .trim()
     .toLowerCase()
-    .replace(/\s+(unsigned|zerofill)$/g, "")
-    .replace(/\s+(unsigned|zerofill)$/g, "");
+    .replace(/(?:\s+(?:unsigned|zerofill))+$/g, "");
   return presetsForDialect(dialect).find((p) => p.base.toLowerCase() === normalized);
 }
 
@@ -210,22 +209,46 @@ export function renderTypeText(col: ColumnDraft): string {
   const base = (col.typeBase ?? "").trim();
   if (!base) return col.dataType;
   const suffix = col.typeSuffix?.trim() ? ` ${col.typeSuffix.trim()}` : "";
-  if (base.includes("(") && base.includes("'")) {
-    const qualified = col.typeSchema ? `${quoteIdentIfNeeded(col.typeSchema)}.${base}` : base;
-    return `${qualified}${suffix}`;
+  const withArgs = (head: string) => {
+    if (col.typeLength != null && col.typeScale != null) {
+      return `${head}(${col.typeLength},${col.typeScale})`;
+    }
+    return col.typeLength != null ? `${head}(${col.typeLength})` : head;
+  };
+  // Only quote identifiers when schema-qualified (matches Rust `format_type_ref`),
+  // so bare dialect types like SQLite `INTEGER` or `double precision` stay unquoted.
+  if (col.typeSchema) {
+    const bracket = base.indexOf("[");
+    const name = bracket >= 0 ? base.slice(0, bracket) : base;
+    const arraySuffix = bracket >= 0 ? base.slice(bracket) : "";
+    const head = `${quoteIdentIfNeeded(col.typeSchema)}.${quoteIdentIfNeeded(name)}`;
+    return `${withArgs(head)}${arraySuffix}${suffix}`;
   }
-  const bracket = base.indexOf("[");
-  const name = bracket >= 0 ? base.slice(0, bracket) : base;
-  const arraySuffix = bracket >= 0 ? base.slice(bracket) : "";
-  const head = col.typeSchema
-    ? `${quoteIdentIfNeeded(col.typeSchema)}.${quoteIdentIfNeeded(name)}${arraySuffix}`
-    : `${quoteIdentIfNeeded(name)}${arraySuffix}`;
-  if (base.includes("[") || base.includes("(")) return `${head}${suffix}`;
-  if (col.typeLength != null && col.typeScale != null) {
-    return `${head}(${col.typeLength},${col.typeScale})${suffix}`;
+  if (base.includes("(") || base.includes("[")) return `${base}${suffix}`;
+  return `${withArgs(base)}${suffix}`;
+}
+
+/** Finds the last index of `target` outside single/double quotes (optionally at paren/bracket depth 0). */
+function findOutsideQuotes(text: string, target: string, topLevelOnly: boolean): number {
+  let inSingle = false;
+  let inDouble = false;
+  let depth = 0;
+  let found = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inSingle) {
+      if (c === "'") text[i + 1] === "'" ? i++ : (inSingle = false);
+    } else if (inDouble) {
+      if (c === '"') text[i + 1] === '"' ? i++ : (inDouble = false);
+    } else if (c === "'") inSingle = true;
+    else if (c === '"') inDouble = true;
+    else if (c === "(" || c === "[") {
+      if (c === target && (!topLevelOnly || depth === 0)) found = i;
+      depth++;
+    } else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+    else if (c === target && (!topLevelOnly || depth === 0)) found = i;
   }
-  if (col.typeLength != null) return `${head}(${col.typeLength})${suffix}`;
-  return `${head}${suffix}`;
+  return found;
 }
 
 /** Parses free-form type input like `public.address_kind`, `varchar(120)`, `decimal(10,2) unsigned`. */
@@ -248,23 +271,7 @@ export function parseCustomType(text: string): Partial<ColumnDraft> {
     typeScale = argsMatch[3] != null ? Number.parseInt(argsMatch[3], 10) : null;
   }
 
-  let inSingle = false;
-  let inDouble = false;
-  let depth = 0;
-  let dot = -1;
-  for (let i = 0; i < rest.length; i++) {
-    const c = rest[i];
-    if (inSingle) {
-      if (c === "'") rest[i + 1] === "'" ? i++ : (inSingle = false);
-    } else if (inDouble) {
-      if (c === '"') rest[i + 1] === '"' ? i++ : (inDouble = false);
-    } else if (c === "'") inSingle = true;
-    else if (c === '"') inDouble = true;
-    else if (c === "(" || c === "[") depth++;
-    else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
-    else if (c === "." && depth === 0) dot = i;
-  }
-
+  const dot = findOutsideQuotes(rest, ".", true);
   if (dot > 0) {
     return {
       typeSchema: unquoteIdent(rest.slice(0, dot)),
@@ -289,20 +296,7 @@ export function isCustomTypeValidForDialect(
 ): boolean {
   if (dialect === "postgres") return true;
   if (parsed.typeSchema) return false;
-  const base = parsed.typeBase ?? "";
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < base.length; i++) {
-    const c = base[i];
-    if (inSingle) {
-      if (c === "'") base[i + 1] === "'" ? i++ : (inSingle = false);
-    } else if (inDouble) {
-      if (c === '"') base[i + 1] === '"' ? i++ : (inDouble = false);
-    } else if (c === "'") inSingle = true;
-    else if (c === '"') inDouble = true;
-    else if (c === "[") return false;
-  }
-  return true;
+  return findOutsideQuotes(parsed.typeBase ?? "", "[", false) < 0;
 }
 
 export function hasUnsignedModifier(suffix: string | null | undefined): boolean {

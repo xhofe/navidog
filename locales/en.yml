@@ -458,8 +458,12 @@ designer:
   idx_columns: Columns
   idx_unique: Unique
   idx_method: Method
+  idx_include: INCLUDE Columns
   idx_predicate: WHERE Predicate
+  idx_constraint: Constraint
+  idx_properties: Index Properties
   idx_primary_managed: Managed via Columns tab
+  indexes_count: "%{count} index(es)"
   add_index: Add Index
   fk_name: Constraint Name
   fk_columns: Columns
@@ -468,14 +472,24 @@ designer:
   fk_ref_columns: Referenced Columns
   fk_on_update: On Update
   fk_on_delete: On Delete
+  fk_properties: Foreign Key Properties
+  fks_count: "%{count} foreign key(s)"
   add_fk: Add Foreign Key
+  pick_columns: Pick Columns
+  select_table: Select table…
+  select_schema: Select schema…
+  no_columns_available: No columns available
   check_name: Check Name
   check_expr: Expression
+  check_properties: Check Properties
+  checks_count: "%{count} check(s)"
   add_check: Add Check
   trigger_name: Trigger Name
   trigger_timing: Timing
   trigger_event: Event
-  trigger_body: Body
+  trigger_body: Definition
+  trigger_properties: Trigger Definition
+  triggers_count: "%{count} trigger(s)"
   add_trigger: Add Trigger
   table_name_label: Table Name
   table_engine_label: Engine

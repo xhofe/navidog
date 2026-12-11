@@ -4,7 +4,6 @@ import {
   Button,
   CodeEditor,
   EmptyState,
-  IconButton,
   Select,
   Separator,
   TextInput,
@@ -17,7 +16,14 @@ import type {
   TriggerInfo,
 } from "../../lib/native";
 import { formatStatementsSql } from "./columnTypes";
-import { DesignerRelationsTabs } from "./DesignerRelationsTabs";
+import {
+  clampSelection,
+  DESIGNER_HEADER_CELL,
+  DesignerDetailPane,
+  DesignerListTab,
+  designerRowClass,
+  designerRowNumClass,
+} from "./DesignerGrid";
 
 const TRIGGER_TIMINGS = [
   { value: "BEFORE", label: "BEFORE" },
@@ -40,44 +46,80 @@ export interface DesignerSubTabsProps {
   onPatchDraft: (patch: Partial<TableDraft>) => void;
 }
 
-/** Secondary editor tabs for TableDesigner: Indexes, Foreign Keys, Checks, Triggers, Options, SQL Preview. */
+/** Secondary tabs for TableDesigner: Checks, Triggers, Options, and SQL Preview. */
 export function DesignerSubTabs(props: DesignerSubTabsProps) {
+  const selectedCheckIdx = signal(0);
+  const selectedTriggerIdx = signal(0);
   const copiedSql = signal(false);
 
-  const addCheck = () =>
+  const clampedCheckIdx = () => clampSelection(selectedCheckIdx(), props.draft.checks.length);
+  const selectedCheck = (): CheckConstraintInfo | null => {
+    const idx = clampedCheckIdx();
+    return idx >= 0 ? (props.draft.checks[idx] ?? null) : null;
+  };
+
+  const addCheck = () => {
+    const nextIdx = props.draft.checks.length;
     props.onPatchDraft({
       checks: [
         ...props.draft.checks,
-        { name: `chk_${props.draft.name}_${props.draft.checks.length + 1}`, expression: "" },
+        { name: `chk_${props.draft.name}_${nextIdx + 1}`, expression: "" },
       ],
     });
+    selectedCheckIdx.set(nextIdx);
+  };
+
   const updateCheck = (idx: number, patch: Partial<CheckConstraintInfo>) =>
     props.onPatchDraft({
       checks: props.draft.checks.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
     });
-  const removeCheck = (idx: number) =>
-    props.onPatchDraft({ checks: props.draft.checks.filter((_, i) => i !== idx) });
 
-  const addTrigger = () =>
+  const removeSelectedCheck = () => {
+    const idx = clampedCheckIdx();
+    if (idx < 0) return;
+    props.onPatchDraft({ checks: props.draft.checks.filter((_, i) => i !== idx) });
+    selectedCheckIdx.set(Math.min(idx, props.draft.checks.length - 2));
+  };
+
+  const clampedTriggerIdx = () =>
+    clampSelection(selectedTriggerIdx(), props.draft.triggers.length);
+  const selectedTrigger = (): TriggerInfo | null => {
+    const idx = clampedTriggerIdx();
+    return idx >= 0 ? (props.draft.triggers[idx] ?? null) : null;
+  };
+
+  const addTrigger = () => {
+    const nextIdx = props.draft.triggers.length;
     props.onPatchDraft({
       triggers: [
         ...props.draft.triggers,
         {
-          name: `trg_${props.draft.name}_${props.draft.triggers.length + 1}`,
+          name: `trg_${props.draft.name}_${nextIdx + 1}`,
           timing: "AFTER",
           event: "INSERT",
-          body: "BEGIN\n  -- trigger body\nEND",
+          body:
+            props.dialect === "postgres"
+              ? "EXECUTE FUNCTION trigger_fn()"
+              : "BEGIN\n  -- trigger body\nEND",
         },
       ],
     });
+    selectedTriggerIdx.set(nextIdx);
+  };
+
   const updateTrigger = (idx: number, patch: Partial<TriggerInfo>) =>
     props.onPatchDraft({
       triggers: props.draft.triggers.map((item, i) =>
         i === idx ? { ...item, ...patch } : item,
       ),
     });
-  const removeTrigger = (idx: number) =>
+
+  const removeSelectedTrigger = () => {
+    const idx = clampedTriggerIdx();
+    if (idx < 0) return;
     props.onPatchDraft({ triggers: props.draft.triggers.filter((_, i) => i !== idx) });
+    selectedTriggerIdx.set(Math.min(idx, props.draft.triggers.length - 2));
+  };
 
   const previewSql = () => formatStatementsSql(props.diffPlan.statements);
 
@@ -91,135 +133,191 @@ export function DesignerSubTabs(props: DesignerSubTabsProps) {
 
   return (
     <>
-      <DesignerRelationsTabs
-        activeSection={props.activeSection}
-        dialect={props.dialect}
-        draft={props.draft}
-        onPatchDraft={props.onPatchDraft}
-      />
-
-      {/* CHECK CONSTRAINTS TAB */}
+      {/* CHECK CONSTRAINTS TAB (Navicat master-detail) */}
       <If when={props.activeSection === "checks"}>
-        <View class="flex-1">
-          <View class="flex-row items-center justify-end border-b border-hairline bg-surface-subtle/30 px-3 py-1.5">
-            <Button
-              size="xs"
-              variant="outline"
-              icon="plus"
-              label={t("designer.add_check")}
-              onPress={addCheck}
-            />
-          </View>
-          <If when={props.draft.checks.length === 0}>
-            <EmptyState title={t("designer.empty_checks")} />
-          </If>
-          <If when={props.draft.checks.length > 0}>
-            <Scroll class="flex-1 p-3">
-              <View class="gap-2">
-                <Each of={props.draft.checks} key={(_, i) => String(i)}>
-                  {(chk, i) => (
-                    <View class="flex-row items-center gap-2 rounded-md border border-border bg-surface-subtle/40 p-2">
-                      <TextInput
-                        value={chk().name}
-                        onChange={(v) => updateCheck(i(), { name: v })}
-                        placeholder={t("designer.check_name")}
-                        accessibilityLabel={t("designer.check_name")}
-                        monospace
-                        size="xs"
-                        class="w-44"
-                      />
-                      <TextInput
-                        value={chk().expression}
-                        onChange={(v) => updateCheck(i(), { expression: v })}
-                        placeholder="price >= 0"
-                        accessibilityLabel={t("designer.check_expr")}
-                        monospace
-                        size="xs"
-                        class="flex-1"
-                      />
-                      <IconButton
-                        icon="trash"
-                        size="xs"
-                        accessibilityLabel={t("common.delete")}
-                        onPress={() => removeCheck(i())}
-                      />
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </Scroll>
-          </If>
-        </View>
+        <DesignerListTab
+          count={props.draft.checks.length}
+          countLabel={t("designer.checks_count", { count: String(props.draft.checks.length) })}
+          addLabel={t("designer.add_check")}
+          emptyTitle={t("designer.empty_checks")}
+          minWidthClass="min-w-[520px]"
+          deleteDisabled={!selectedCheck()}
+          onAdd={addCheck}
+          onDelete={removeSelectedCheck}
+          header={
+            <>
+              <Text class={`${DESIGNER_HEADER_CELL} w-6 text-center`}>#</Text>
+              <Text class={`${DESIGNER_HEADER_CELL} w-56`}>{t("designer.check_name")}</Text>
+              <Text class={`${DESIGNER_HEADER_CELL} min-w-48 flex-1`}>{t("designer.check_expr")}</Text>
+            </>
+          }
+          rows={
+            <Each of={props.draft.checks} key={(_, i) => String(i)}>
+              {(chk, i) => {
+                const isSelected = () => clampedCheckIdx() === i();
+                return (
+                  <View
+                    onPress={() => selectedCheckIdx.set(i())}
+                    class={designerRowClass(isSelected())}
+                  >
+                    <Text
+                      class={designerRowNumClass(isSelected())}
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {String(i() + 1)}
+                    </Text>
+                    <TextInput
+                      value={chk().name}
+                      onFocus={() => selectedCheckIdx.set(i())}
+                      onChange={(v) => {
+                        selectedCheckIdx.set(i());
+                        updateCheck(i(), { name: v });
+                      }}
+                      placeholder={t("designer.check_name")}
+                      accessibilityLabel={t("designer.check_name")}
+                      monospace
+                      size="xs"
+                      class="w-56"
+                    />
+                    <TextInput
+                      value={chk().expression}
+                      onFocus={() => selectedCheckIdx.set(i())}
+                      onChange={(v) => {
+                        selectedCheckIdx.set(i());
+                        updateCheck(i(), { expression: v });
+                      }}
+                      placeholder="price >= 0"
+                      accessibilityLabel={t("designer.check_expr")}
+                      monospace
+                      size="xs"
+                      class="min-w-48 flex-1"
+                    />
+                  </View>
+                );
+              }}
+            </Each>
+          }
+          detail={
+            <If when={selectedCheck()}>
+              {(sel) => (
+                <DesignerDetailPane
+                  icon="shield"
+                  title={t("designer.check_properties")}
+                  itemName={sel().name || "—"}
+                >
+                  <View class="h-24 overflow-hidden rounded border border-border">
+                    <CodeEditor
+                      value={sel().expression}
+                      language="sql"
+                      onChange={({ value }) =>
+                        updateCheck(clampedCheckIdx(), { expression: value })
+                      }
+                    />
+                  </View>
+                </DesignerDetailPane>
+              )}
+            </If>
+          }
+        />
       </If>
 
-      {/* TRIGGERS TAB */}
+      {/* TRIGGERS TAB (Navicat master-detail) */}
       <If when={props.activeSection === "triggers"}>
-        <View class="flex-1">
-          <View class="flex-row items-center justify-end border-b border-hairline bg-surface-subtle/30 px-3 py-1.5">
-            <Button
-              size="xs"
-              variant="outline"
-              icon="plus"
-              label={t("designer.add_trigger")}
-              onPress={addTrigger}
-            />
-          </View>
-          <If when={props.draft.triggers.length === 0}>
-            <EmptyState title={t("designer.empty_triggers")} />
-          </If>
-          <If when={props.draft.triggers.length > 0}>
-            <Scroll class="flex-1 p-3">
-              <View class="gap-3">
-                <Each of={props.draft.triggers} key={(_, i) => String(i)}>
-                  {(tr, i) => (
-                    <View class="gap-2 rounded-md border border-border bg-surface-subtle/40 p-2.5">
-                      <View class="flex-row items-center gap-2">
-                        <TextInput
-                          value={tr().name}
-                          onChange={(v) => updateTrigger(i(), { name: v })}
-                          placeholder={t("designer.trigger_name")}
-                          accessibilityLabel={t("designer.trigger_name")}
-                          monospace
-                          size="xs"
-                          class="flex-1"
-                        />
-                        <Select
-                          value={tr().timing || "AFTER"}
-                          options={TRIGGER_TIMINGS}
-                          onChange={(v) => updateTrigger(i(), { timing: v ?? "AFTER" })}
-                          accessibilityLabel={t("designer.trigger_timing")}
-                          size="xs"
-                          class="w-28"
-                        />
-                        <Select
-                          value={tr().event || "INSERT"}
-                          options={TRIGGER_EVENTS}
-                          onChange={(v) => updateTrigger(i(), { event: v ?? "INSERT" })}
-                          accessibilityLabel={t("designer.trigger_event")}
-                          size="xs"
-                          class="w-24"
-                        />
-                        <IconButton
-                          icon="trash"
-                          size="xs"
-                          accessibilityLabel={t("common.delete")}
-                          onPress={() => removeTrigger(i())}
-                        />
-                      </View>
-                      <View class="h-28 overflow-hidden rounded border border-border">
-                        <CodeEditor
-                          value={tr().body}
-                          language="sql"
-                          onChange={({ value }) => updateTrigger(i(), { body: value })}
-                        />
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </Scroll>
-          </If>
-        </View>
+        <DesignerListTab
+          count={props.draft.triggers.length}
+          countLabel={t("designer.triggers_count", { count: String(props.draft.triggers.length) })}
+          addLabel={t("designer.add_trigger")}
+          emptyTitle={t("designer.empty_triggers")}
+          minWidthClass="min-w-[540px]"
+          deleteDisabled={!selectedTrigger()}
+          onAdd={addTrigger}
+          onDelete={removeSelectedTrigger}
+          header={
+            <>
+              <Text class={`${DESIGNER_HEADER_CELL} w-6 text-center`}>#</Text>
+              <Text class={`${DESIGNER_HEADER_CELL} min-w-44 flex-1`}>{t("designer.trigger_name")}</Text>
+              <Text class={`${DESIGNER_HEADER_CELL} w-32`}>{t("designer.trigger_timing")}</Text>
+              <Text class={`${DESIGNER_HEADER_CELL} w-28`}>{t("designer.trigger_event")}</Text>
+            </>
+          }
+          rows={
+            <Each of={props.draft.triggers} key={(_, i) => String(i)}>
+              {(tr, i) => {
+                const isSelected = () => clampedTriggerIdx() === i();
+                return (
+                  <View
+                    onPress={() => selectedTriggerIdx.set(i())}
+                    class={designerRowClass(isSelected())}
+                  >
+                    <Text
+                      class={designerRowNumClass(isSelected())}
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {String(i() + 1)}
+                    </Text>
+                    <TextInput
+                      value={tr().name}
+                      onFocus={() => selectedTriggerIdx.set(i())}
+                      onChange={(v) => {
+                        selectedTriggerIdx.set(i());
+                        updateTrigger(i(), { name: v });
+                      }}
+                      placeholder={t("designer.trigger_name")}
+                      accessibilityLabel={t("designer.trigger_name")}
+                      monospace
+                      size="xs"
+                      class="min-w-44 flex-1"
+                    />
+                    <Select
+                      value={tr().timing || "AFTER"}
+                      options={TRIGGER_TIMINGS}
+                      onChange={(v) => {
+                        selectedTriggerIdx.set(i());
+                        updateTrigger(i(), { timing: v ?? "AFTER" });
+                      }}
+                      accessibilityLabel={t("designer.trigger_timing")}
+                      size="xs"
+                      class="w-32"
+                    />
+                    <Select
+                      value={tr().event || "INSERT"}
+                      options={TRIGGER_EVENTS}
+                      onChange={(v) => {
+                        selectedTriggerIdx.set(i());
+                        updateTrigger(i(), { event: v ?? "INSERT" });
+                      }}
+                      accessibilityLabel={t("designer.trigger_event")}
+                      size="xs"
+                      class="w-28"
+                    />
+                  </View>
+                );
+              }}
+            </Each>
+          }
+          detail={
+            <If when={selectedTrigger()}>
+              {(sel) => (
+                <DesignerDetailPane
+                  icon="zap"
+                  title={t("designer.trigger_properties")}
+                  itemName={sel().name || "—"}
+                  badge={[sel().timing, sel().event].filter(Boolean).join(" ") || undefined}
+                >
+                  <View class="h-40 overflow-hidden rounded border border-border">
+                    <CodeEditor
+                      value={sel().body}
+                      language="sql"
+                      onChange={({ value }) =>
+                        updateTrigger(clampedTriggerIdx(), { body: value })
+                      }
+                    />
+                  </View>
+                </DesignerDetailPane>
+              )}
+            </If>
+          }
+        />
       </If>
 
       {/* OPTIONS TAB */}

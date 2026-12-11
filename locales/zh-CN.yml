@@ -456,10 +456,14 @@ designer:
   move_down: 下移
   idx_name: 索引名
   idx_columns: 字段列表
-  idx_unique: 唯一索引
+  idx_unique: 唯一
   idx_method: 索引方法
+  idx_include: 包含字段 (INCLUDE)
   idx_predicate: 部分索引条件 (WHERE)
+  idx_constraint: 对应约束
+  idx_properties: 索引属性
   idx_primary_managed: 由「字段」标签页管理
+  indexes_count: "%{count} 个索引"
   add_index: 添加索引
   fk_name: 外键名
   fk_columns: 本表字段
@@ -468,14 +472,24 @@ designer:
   fk_ref_columns: 关联字段
   fk_on_update: 更新时
   fk_on_delete: 删除时
+  fk_properties: 外键属性
+  fks_count: "%{count} 个外键"
   add_fk: 添加外键
+  pick_columns: 选择字段
+  select_table: 选择表…
+  select_schema: 选择模式…
+  no_columns_available: 暂无可选字段
   check_name: 约束名
   check_expr: 表达式
+  check_properties: 检查约束属性
+  checks_count: "%{count} 个检查约束"
   add_check: 添加检查约束
   trigger_name: 触发器名
   trigger_timing: 触发时机
   trigger_event: 触发事件
-  trigger_body: 触发体
+  trigger_body: 触发器定义
+  trigger_properties: 触发器定义
+  triggers_count: "%{count} 个触发器"
   add_trigger: 添加触发器
   table_name_label: 表名
   table_engine_label: 存储引擎

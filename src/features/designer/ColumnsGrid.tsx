@@ -10,6 +10,13 @@ import {
   presetsForDialect,
   renderTypeText,
 } from "./columnTypes";
+import {
+  clampSelection,
+  DESIGNER_HEADER_CELL,
+  DesignerActionBar,
+  designerRowClass,
+  designerRowNumClass,
+} from "./DesignerGrid";
 import { FieldPropertiesPane } from "./FieldPropertiesPane";
 
 export interface ColumnsGridProps {
@@ -23,7 +30,6 @@ export interface ColumnsGridProps {
 }
 
 const CUSTOM_TYPE_VALUE = "__custom__";
-const HEADER_CELL = "text-[11px] font-medium text-muted-foreground";
 
 /** Stable per-column keys so row-local state follows the column across moves/deletes. */
 function withColumnKeys(columns: ColumnDraft[]): Array<{ key: string; col: ColumnDraft }> {
@@ -47,12 +53,7 @@ function parseOptionalInt(value: string): number | null | undefined {
 export function ColumnsGrid(props: ColumnsGridProps) {
   const selectedIdx = signal(0);
 
-  const clampedIdx = () => {
-    const len = props.draft.columns.length;
-    if (len === 0) return -1;
-    const cur = selectedIdx();
-    return cur < 0 ? 0 : cur >= len ? len - 1 : cur;
-  };
+  const clampedIdx = () => clampSelection(selectedIdx(), props.draft.columns.length);
 
   const selectedCol = (): ColumnDraft | null => {
     const idx = clampedIdx();
@@ -155,65 +156,59 @@ export function ColumnsGrid(props: ColumnsGridProps) {
 
   return (
     <View class="flex-1">
-      <View class="flex-row items-center justify-between border-b border-hairline bg-surface-subtle/30 px-3 py-1.5">
-        <View class="flex-row items-center gap-1">
-          <Button
-            size="xs"
-            variant="outline"
-            icon="plus"
-            label={t("designer.add_column")}
-            onPress={handleAdd}
-          />
-          <Button
-            size="xs"
-            variant="ghost"
-            label={t("designer.insert_column")}
-            onPress={handleInsert}
-          />
-          <IconButton
-            icon="arrow-up"
-            size="xs"
-            disabled={clampedIdx() <= 0}
-            tooltip={t("designer.move_up")}
-            accessibilityLabel={t("designer.move_up")}
-            onPress={() => handleMove(-1)}
-          />
-          <IconButton
-            icon="arrow-down"
-            size="xs"
-            disabled={clampedIdx() < 0 || clampedIdx() >= props.draft.columns.length - 1}
-            tooltip={t("designer.move_down")}
-            accessibilityLabel={t("designer.move_down")}
-            onPress={() => handleMove(1)}
-          />
-          <IconButton
-            icon="trash"
-            size="xs"
-            disabled={props.draft.columns.length <= 1}
-            tooltip={t("designer.delete_column")}
-            accessibilityLabel={t("designer.delete_column")}
-            onPress={handleRemove}
-          />
-        </View>
-        <Text
-          class="text-[11px] text-muted-foreground"
-          style={{ fontVariant: ["tabular-nums"] }}
-        >
-          {t("designer.columns_count", { count: String(props.draft.columns.length) })}
-        </Text>
-      </View>
+      <DesignerActionBar
+        countLabel={t("designer.columns_count", { count: String(props.draft.columns.length) })}
+      >
+        <Button
+          size="xs"
+          variant="outline"
+          icon="plus"
+          label={t("designer.add_column")}
+          onPress={handleAdd}
+        />
+        <Button
+          size="xs"
+          variant="ghost"
+          label={t("designer.insert_column")}
+          onPress={handleInsert}
+        />
+        <IconButton
+          icon="arrow-up"
+          size="xs"
+          disabled={clampedIdx() <= 0}
+          tooltip={t("designer.move_up")}
+          accessibilityLabel={t("designer.move_up")}
+          onPress={() => handleMove(-1)}
+        />
+        <IconButton
+          icon="arrow-down"
+          size="xs"
+          disabled={clampedIdx() < 0 || clampedIdx() >= props.draft.columns.length - 1}
+          tooltip={t("designer.move_down")}
+          accessibilityLabel={t("designer.move_down")}
+          onPress={() => handleMove(1)}
+        />
+        <IconButton
+          icon="trash"
+          size="xs"
+          disabled={props.draft.columns.length <= 1}
+          tooltip={t("designer.delete_column")}
+          accessibilityLabel={t("designer.delete_column")}
+          onPress={handleRemove}
+        />
+      </DesignerActionBar>
 
       <Scroll class="flex-1">
         <View class="min-w-[680px]">
           <View class="flex-row items-center gap-1.5 border-b border-hairline bg-surface-subtle/60 px-3 py-1.5">
-            <Text class={`${HEADER_CELL} w-6 text-center`}>#</Text>
-            <Text class={`${HEADER_CELL} min-w-32 flex-1`}>{t("designer.col_name")}</Text>
-            <Text class={`${HEADER_CELL} w-36`}>{t("designer.col_type")}</Text>
-            <Text class={`${HEADER_CELL} w-16`}>{t("designer.col_length")}</Text>
-            <Text class={`${HEADER_CELL} w-14`}>{t("designer.col_scale")}</Text>
-            <Text class={`${HEADER_CELL} w-14 text-center`}>{t("designer.col_not_null")}</Text>
-            <Text class={`${HEADER_CELL} w-10 text-center`}>{t("designer.col_key")}</Text>
-            <Text class={`${HEADER_CELL} min-w-28 flex-1`}>{t("designer.col_comment")}</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} w-6 text-center`}>#</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} min-w-32 flex-1`}>{t("designer.col_name")}</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} w-36`}>{t("designer.col_type")}</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} w-16`}>{t("designer.col_length")}</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} w-14`}>{t("designer.col_scale")}</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} w-14 text-center`}>{t("designer.col_not_null")}</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} w-10 text-center`}>{t("designer.col_key")}</Text>
+            <Text class={`${DESIGNER_HEADER_CELL} min-w-28 flex-1`}>{t("designer.col_comment")}</Text>
           </View>
 
           <Each of={withColumnKeys(props.draft.columns)} key={(entry) => entry.key}>
@@ -257,14 +252,10 @@ export function ColumnsGrid(props: ColumnsGridProps) {
               return (
                 <View
                   onPress={() => selectedIdx.set(i())}
-                  class={`flex-row items-center gap-1.5 border-b border-hairline/70 px-3 py-1 transition-colors duration-120 ${
-                    isSelected() ? "bg-primary/10" : "hover:bg-accent/40"
-                  }`}
+                  class={designerRowClass(isSelected())}
                 >
                   <Text
-                    class={`w-6 text-center text-[11px] ${
-                      isSelected() ? "font-semibold text-primary" : "text-muted-foreground"
-                    }`}
+                    class={designerRowNumClass(isSelected())}
                     style={{ fontVariant: ["tabular-nums"] }}
                   >
                     {String(i() + 1)}

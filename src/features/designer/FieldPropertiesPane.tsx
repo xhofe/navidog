@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Badge, Checkbox, Icon, Select, TextInput } from "../../components";
+import { Checkbox, Select, TextInput } from "../../components";
 import type { ColumnDraft, Dialect } from "../../lib/native";
 import {
   hasUnsignedModifier,
@@ -8,6 +8,7 @@ import {
   renderTypeText,
   toggleUnsignedModifier,
 } from "./columnTypes";
+import { DesignerDetailPane } from "./DesignerGrid";
 
 export interface FieldPropertiesPaneProps {
   dialect: Dialect;
@@ -29,19 +30,28 @@ export function FieldPropertiesPane(props: FieldPropertiesPaneProps) {
     { value: "always", label: t("designer.col_identity_always") },
   ];
 
-  return (
-    <View class="gap-2 border-t border-border bg-surface-subtle/50 px-3 py-2.5">
-      <View class="flex-row items-center gap-2">
-        <Icon name="columns" size={12} tone="muted-foreground" />
-        <Text class="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {t("designer.field_properties")}
-        </Text>
-        <Text class="font-mono text-xs font-medium text-foreground">
-          {props.column.name || "—"}
-        </Text>
-        <Badge label={renderTypeText(props.column) || props.column.dataType} tone="neutral" />
-      </View>
+  const handleDefaultChange = (raw: string) => {
+    const trimmed = raw.trim();
+    if (props.dialect === "postgres") {
+      props.onPatchColumn({
+        defaultValue: raw || null,
+        identityKind: trimmed ? null : props.column.identityKind ?? null,
+        autoIncrement: trimmed
+          ? trimmed.startsWith("nextval(")
+          : props.column.identityKind != null,
+      });
+      return;
+    }
+    props.onPatchColumn({ defaultValue: raw || null });
+  };
 
+  return (
+    <DesignerDetailPane
+      icon="columns"
+      title={t("designer.field_properties")}
+      itemName={props.column.name || "—"}
+      badge={renderTypeText(props.column) || props.column.dataType}
+    >
       <View class="flex-row flex-wrap items-center gap-x-4 gap-y-2">
         <View class="min-w-52 flex-1 flex-row items-center gap-2">
           <Text class="w-16 shrink-0 text-[11px] font-medium text-muted-foreground">
@@ -49,14 +59,7 @@ export function FieldPropertiesPane(props: FieldPropertiesPaneProps) {
           </Text>
           <TextInput
             value={props.column.defaultValue ?? ""}
-            onChange={(v) =>
-              props.onPatchColumn({
-                defaultValue: v || null,
-                ...(props.dialect === "postgres" && v.trim()
-                  ? { identityKind: null, autoIncrement: v.trim().startsWith("nextval(") }
-                  : {}),
-              })
-            }
+            onChange={handleDefaultChange}
             placeholder="NULL"
             accessibilityLabel={t("designer.col_default")}
             monospace
@@ -133,6 +136,6 @@ export function FieldPropertiesPane(props: FieldPropertiesPaneProps) {
           label={t("designer.col_unique")}
         />
       </View>
-    </View>
+    </DesignerDetailPane>
   );
 }

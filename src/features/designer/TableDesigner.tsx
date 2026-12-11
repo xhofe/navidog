@@ -24,6 +24,8 @@ import { activeTabId, updateWorkspaceTab, type WorkspaceTab } from "../../stores
 import { ColumnsGrid } from "./ColumnsGrid";
 import { createEmptyDraft, defaultColumnType, metadataToDraft } from "./columnTypes";
 import { DesignerSubTabs } from "./DesignerSubTabs";
+import { ForeignKeysTab } from "./ForeignKeysTab";
+import { IndexesTab } from "./IndexesTab";
 
 type DesignerSection = "columns" | "indexes" | "fks" | "checks" | "triggers" | "options" | "sql";
 
@@ -153,18 +155,14 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
     draft.update((d) => {
       const col = d.columns[idx];
       if (!col) return d;
-      if (
-        patch.name !== undefined &&
-        patch.name !== col.name &&
-        d.columns.some((c, ci) => ci !== idx && c.name === patch.name)
-      ) {
-        return d;
-      }
       const columns = d.columns.map((c, i) => (i === idx ? { ...c, ...patch } : c));
       let { indexes, foreignKeys } = d;
-      if (patch.name !== undefined && patch.name !== col.name) {
+      const renamed = patch.name !== undefined && patch.name !== col.name;
+      const collides =
+        renamed && d.columns.some((c, ci) => ci !== idx && c.name === patch.name);
+      if (renamed && !collides && col.name.trim()) {
         const oldName = col.name;
-        const newName = patch.name;
+        const newName = patch.name!;
         indexes = indexes.map((ix) => ({
           ...ix,
           columns: ix.columns.map((cn) => (cn === oldName ? newName : cn)),
@@ -386,6 +384,24 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
           onMoveColumn={moveColumn}
           onRemoveColumn={removeColumn}
           onSetColumnUnique={setColumnUnique}
+        />
+      </If>
+
+      <If when={activeSection() === "indexes"}>
+        <IndexesTab
+          dialect={dialect()}
+          draft={draft()}
+          onPatchDraft={(patch) => draft.update((d) => ({ ...d, ...patch }))}
+        />
+      </If>
+
+      <If when={activeSection() === "fks"}>
+        <ForeignKeysTab
+          connectionId={props.tab.connectionId}
+          database={props.tab.database ?? conn()?.database ?? null}
+          dialect={dialect()}
+          draft={draft()}
+          onPatchDraft={(patch) => draft.update((d) => ({ ...d, ...patch }))}
         />
       </If>
 
