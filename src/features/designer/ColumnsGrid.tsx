@@ -93,17 +93,38 @@ function presetFor(dialect: Dialect, base: string): TypePreset | undefined {
   return presetsForDialect(dialect).find((p) => p.base.toLowerCase() === normalized);
 }
 
+/** Quotes an identifier only when it is not a plain lowercase name. */
+function quoteIdentPart(name: string): string {
+  return /^[a-z_][a-z0-9_$]*$/.test(name)
+    ? name
+    : `"${name.replace(/"/g, '""')}"`;
+}
+
+/** Schema-qualified type head with each identifier quoted as needed. */
+function qualifiedHead(schema: string | null | undefined, base: string): string {
+  const bracket = base.indexOf("[");
+  const name = bracket >= 0 ? base.slice(0, bracket) : base;
+  const arraySuffix = bracket >= 0 ? base.slice(bracket) : "";
+  const quoted = quoteIdentPart(name);
+  return schema
+    ? `${quoteIdentPart(schema)}.${quoted}${arraySuffix}`
+    : `${quoted}${arraySuffix}`;
+}
+
 /** Renders the flat `dataType` spelling from structured parts (kept in sync for the Rust diff). */
 function renderTypeText(col: ColumnDraft): string {
   const base = (col.typeBase ?? "").trim();
   if (!base) return col.dataType;
   const suffix = col.typeSuffix ? ` ${col.typeSuffix}` : "";
-  // Pre-rendered spellings keep their own args; a schema still qualifies them.
-  if (base.includes("(")) {
-    return col.typeSchema ? `${col.typeSchema}.${base}` : base;
+  // Pre-rendered spellings with string literals (MySQL enum values) pass through.
+  if (base.includes("(") && base.includes("'")) {
+    const qualified = col.typeSchema
+      ? `${quoteIdentPart(col.typeSchema)}.${base}`
+      : base;
+    return `${qualified}${suffix}`;
   }
-  const head = col.typeSchema ? `${col.typeSchema}.${base}` : base;
-  if (base.includes("[")) return `${head}${suffix}`;
+  const head = qualifiedHead(col.typeSchema, base);
+  if (base.includes("[") || base.includes("(")) return `${head}${suffix}`;
   if (col.typeLength != null && col.typeScale != null) {
     return `${head}(${col.typeLength},${col.typeScale})${suffix}`;
   }
@@ -181,12 +202,57 @@ function parseCustomType(text: string): Partial<ColumnDraft> {
   return { typeSchema: null, typeBase: unquoteIdent(rest), typeLength, typeScale, typeSuffix };
 }
 
+/** True when an array bracket appears outside any quoted section. */
+function hasArrayBracketOutsideQuotes(text: string): boolean {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inSingle) {
+      if (c === "'") {
+        if (text[i + 1] === "'") i++;
+        else inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (c === '"') {
+        if (text[i + 1] === '"') i++;
+        else inDouble = false;
+      }
+      continue;
+    }
+    if (c === "'") inSingle = true;
+    else if (c === '"') inDouble = true;
+    else if (c === "[") return true;
+  }
+  return false;
+}
+
 /** Custom types must be expressible in the active dialect (no arrays/schema-qualified names outside PostgreSQL). */
 function isCustomTypeValidForDialect(dialect: Dialect, parsed: Partial<ColumnDraft>): boolean {
   if (dialect === "postgres") return true;
-  if ((parsed.typeBase ?? "").includes("[")) return false;
+  if (hasArrayBracketOutsideQuotes(parsed.typeBase ?? "")) return false;
   if (parsed.typeSchema) return false;
   return true;
+}
+
+/**
+ * Stable per-column row keys: existing columns key by original name (survives
+ * renames/patches), new columns by current name, disambiguated by occurrence.
+ * Retained row state (custom-type editor, identity memory) follows the column
+ * across moves/deletes instead of sticking to a row position.
+ */
+function withColumnKeys(
+  columns: ColumnDraft[],
+): Array<{ key: string; col: ColumnDraft }> {
+  const seen = new Map<string, number>();
+  return columns.map((col) => {
+    const base = col.originalName ?? col.name;
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return { key: `${base}#${occurrence}`, col };
+  });
 }
 
 function parseTypeArg(value: string): number | null | undefined {
@@ -330,8 +396,9 @@ export function ColumnsGrid(props: ColumnsGridProps) {
 
           {/* Rows: always read col() inside bindings/handlers — Each never
               reruns its row body, but item/index signals stay current. */}
-          <Each of={props.draft.columns} key={(_, i) => String(i)}>
-            {(col, i) => {
+          <Each of={withColumnKeys(props.draft.columns)} key={(entry) => entry.key}>
+            {(entry, i) => {
+              const col = () => entry().col;
               const customType = signal(false);
               const customText = signal("");
               const customError = signal(false);
