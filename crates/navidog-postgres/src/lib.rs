@@ -390,6 +390,142 @@ fn decode_pg_bytea_hex(s: &str) -> Option<Vec<u8>> {
 /// user-defined type (`timestamptz`, `numeric`, `uuid`, `inet`, `interval`, enums, arrays,
 /// ranges, PostGIS, etc.) to the server's own `typoutput` function so values are never lost
 /// to binary `FromSql` mismatches.
+/// PostgreSQL identifier quoting like `quote_ident`: bare when the name is a
+/// plain lowercase identifier, double-quoted otherwise.
+fn pg_ident(name: &str) -> String {
+    let safe = !name.is_empty()
+        && name.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_lowercase() || b == b'_' || (i > 0 && (b.is_ascii_digit() || b == b'$'))
+        });
+    // `quote_ident` in navidog-db always quotes; keep bare safe names bare.
+    if safe {
+        name.to_owned()
+    } else {
+        navidog_db::quote_ident(Dialect::Postgres, name)
+    }
+}
+
+/// Maps a `pg_constraint.conf*type` code to its referential action keyword,
+/// appending the `SET NULL`/`SET DEFAULT` column list when present.
+fn pg_fk_action(code: &str, set_cols: &[String]) -> Option<String> {
+    let action = match code.trim() {
+        "a" => "NO ACTION",
+        "r" => "RESTRICT",
+        "c" => "CASCADE",
+        "n" => "SET NULL",
+        "d" => "SET DEFAULT",
+        _ => return None,
+    };
+    if matches!(action, "SET NULL" | "SET DEFAULT") && !set_cols.is_empty() {
+        let quoted: Vec<String> = set_cols
+            .iter()
+            .map(|c| pg_ident(c))
+            .collect();
+        Some(format!("{action} ({})", quoted.join(", ")))
+    } else {
+        Some(action.to_owned())
+    }
+}
+
+fn pg_is_system_ns(ns: &str) -> bool {
+    matches!(ns, "pg_catalog" | "information_schema")
+}
+
+/// Derives the structured `(base, schema, length, scale)` for a column from
+/// `pg_type`/`atttypmod`, using pg_dump short names. Built-in-ness is decided
+/// by namespace only, so a user type named like a built-in (e.g. `public.text`)
+/// keeps its schema. Types whose typmod cannot be represented structurally
+/// (arrays, intervals, the internal `"char"` type) keep the server-rendered
+/// `format_type` spelling as the base (passthrough), with user element types
+/// schema-qualified so the spelling resolves under any `search_path`.
+fn pg_structured_type(
+    typname: &str,
+    typmod: i32,
+    type_ns: &str,
+    formatted: &str,
+    elem: Option<(&str, &str)>,
+) -> (String, Option<String>, Option<i32>, Option<i32>) {
+    let formatted = formatted.trim();
+    // The internal single-byte `"char"` type is not the SQL `char` alias.
+    if typname == "char" && pg_is_system_ns(type_ns) {
+        return (formatted.to_owned(), None, None, None);
+    }
+    if typname.starts_with('_') {
+        if let Some((elem_name, elem_ns)) = elem {
+            if !pg_is_system_ns(elem_ns) && !formatted.contains('(') {
+                let elem_base = if elem_name == "bpchar" && typmod > 0 {
+                    "char"
+                } else {
+                    elem_name
+                };
+                return (
+                    format!(
+                        "{}.{}[]",
+                        navidog_db::quote_ident(Dialect::Postgres, elem_ns),
+                        navidog_db::quote_ident(Dialect::Postgres, elem_base)
+                    ),
+                    None,
+                    None,
+                    None,
+                );
+            }
+        }
+        return (formatted.to_owned(), None, None, None);
+    }
+    // Interval typmod packs field restrictions + precision; keep the server
+    // spelling (e.g. `interval day to second(2)`) instead of losing it.
+    // System types only: a user type named `interval` must stay schema-bound.
+    if typname == "interval" && pg_is_system_ns(type_ns) {
+        return (formatted.to_owned(), None, None, None);
+    }
+    let system_ns = pg_is_system_ns(type_ns);
+    // `bpchar` aliases to `char` only with a length; unbounded stays `bpchar`.
+    // Aliasing and typmod decoding apply to system types only: a user type
+    // named e.g. `timestamp` must not gain a precision it does not accept.
+    let base = if system_ns && typname == "bpchar" && typmod > 0 {
+        "char"
+    } else {
+        typname
+    }
+    .to_owned();
+    let type_schema = if system_ns {
+        None
+    } else {
+        Some(type_ns.to_owned())
+    };
+    let (length, scale) = if !system_ns {
+        (None, None)
+    } else {
+        match base.as_str() {
+        // typmod packs length+4 for char/varchar; bit/varbit store it directly.
+        "varchar" | "char" => ((typmod > 0).then(|| typmod - 4), None),
+        "bit" | "varbit" => ((typmod > 0).then_some(typmod), None),
+        // typmod packs ((precision << 16) | sign-extended 11-bit scale) + 4.
+        "numeric" => {
+            if typmod >= 4 {
+                let packed = typmod - 4;
+                let raw_scale = packed & 0x7ff;
+                let scale = if raw_scale & 0x400 != 0 {
+                    raw_scale - 0x800
+                } else {
+                    raw_scale
+                };
+                (Some(packed >> 16), Some(scale))
+            } else {
+                (None, None)
+            }
+        }
+        // Temporal precision is stored directly; -1 means the default of 6,
+        // which pg_dump/Navicat spell out as e.g. `timestamptz(6)`.
+        "timestamp" | "timestamptz" | "time" | "timetz" => {
+            (Some(if typmod < 0 { 6 } else { typmod }), None)
+        }
+        _ => (None, None),
+        }
+    };
+    (base, type_schema, length, scale)
+}
+
 fn pg_simple_cell(raw: Option<&str>, data_type: Option<&str>) -> CellValue {
     let Some(s) = raw else {
         return CellValue::Null;
@@ -793,10 +929,19 @@ impl Session for PostgresSession {
                         pg_get_expr(d.adbin, d.adrelid), \
                         col_description(a.attrelid, a.attnum), \
                         a.attnum::int, \
-                        a.attidentity::text \
+                        a.attidentity::text, \
+                        t.typname, \
+                        tn.nspname, \
+                        a.atttypmod, \
+                        te.typname, \
+                        ten.nspname \
                  FROM pg_attribute a \
                  JOIN pg_class c ON c.oid = a.attrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_type t ON t.oid = a.atttypid \
+                 JOIN pg_namespace tn ON tn.oid = t.typnamespace \
+                 LEFT JOIN pg_type te ON te.oid = t.typelem \
+                 LEFT JOIN pg_namespace ten ON ten.oid = te.typnamespace \
                  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
                  WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped \
                  ORDER BY a.attnum",
@@ -816,10 +961,40 @@ impl Session for PostgresSession {
                         .as_deref()
                         .map(|d| d.starts_with("nextval("))
                         .unwrap_or(false);
+                let typname: String = r.get(7);
+                let type_ns: String = r.get(8);
+                let typmod: i32 = r.get(9);
+                let formatted: String = r.get(1);
+                let elem_name: Option<String> = r.get(10);
+                let elem_ns: Option<String> = r.get(11);
+                let elem = match (&elem_name, &elem_ns) {
+                    (Some(n), Some(ns)) => Some((n.as_str(), ns.as_str())),
+                    _ => None,
+                };
+                let (type_base, type_schema, type_length, type_scale) =
+                    pg_structured_type(&typname, typmod, &type_ns, &formatted, elem);
+                let identity_kind = match identity.as_str() {
+                    "a" => Some("always".to_owned()),
+                    "d" => Some("by default".to_owned()),
+                    _ => None,
+                };
+                let data_type = navidog_db::join_type_text(
+                    &type_base,
+                    type_schema.as_deref(),
+                    type_length,
+                    type_scale,
+                    None,
+                );
                 ColumnInfo {
                     primary_key: pk_cols.contains(&name),
                     name,
-                    data_type: r.get(1),
+                    data_type,
+                    type_base,
+                    type_schema,
+                    type_length,
+                    type_scale,
+                    type_suffix: None,
+                    identity_kind,
                     nullable: r.get(2),
                     auto_increment,
                     default_value,
@@ -829,18 +1004,37 @@ impl Session for PostgresSession {
             })
             .collect();
 
+        let pk_name: Option<String> = client
+            .query_opt(
+                "SELECT con.conname \
+                 FROM pg_constraint con \
+                 JOIN pg_class c ON c.oid = con.conrelid \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = $1 AND c.relname = $2 AND con.contype = 'p'",
+                &[&sc, &table],
+            )
+            .await?
+            .map(|r| r.get(0));
+
+        // Expression indexes are excluded: their key expressions cannot be
+        // represented as plain column lists, and emitting a column-only
+        // recreation would silently change the index definition.
         let idx_rows = client
             .query(
                 "SELECT ic.relname, i.indisunique, i.indisprimary, am.amname, \
                         ARRAY(SELECT a.attname FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) \
                               JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
-                              ORDER BY k.ord) \
+                              ORDER BY k.ord), \
+                        pg_get_expr(i.indpred, i.indrelid), \
+                        con.conname, \
+                        i.indnkeyatts \
                  FROM pg_index i \
                  JOIN pg_class tc ON tc.oid = i.indrelid \
                  JOIN pg_namespace tn ON tn.oid = tc.relnamespace \
                  JOIN pg_class ic ON ic.oid = i.indexrelid \
                  JOIN pg_am am ON am.oid = ic.relam \
-                 WHERE tn.nspname = $1 AND tc.relname = $2 \
+                 LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.contype IN ('u', 'p') \
+                 WHERE tn.nspname = $1 AND tc.relname = $2 AND i.indexprs IS NULL \
                  ORDER BY ic.relname",
                 &[&sc, &table],
             )
@@ -848,17 +1042,42 @@ impl Session for PostgresSession {
 
         let indexes = idx_rows
             .into_iter()
-            .map(|r| IndexInfo {
-                name: r.get(0),
-                unique: r.get(1),
-                primary: r.get(2),
-                method: Some(r.get(3)),
-                columns: r.get(4),
+            .map(|r| {
+                let all_columns: Vec<String> = r.get(4);
+                // indkey lists key columns first, then INCLUDE columns.
+                let nkey = (r.get::<_, i16>(7).max(0) as usize).min(all_columns.len());
+                let (columns, include_columns) = all_columns.split_at(nkey);
+                IndexInfo {
+                    name: r.get(0),
+                    unique: r.get(1),
+                    primary: r.get(2),
+                    method: Some(r.get(3)),
+                    columns: columns.to_vec(),
+                    predicate: r.get(5),
+                    constraint_name: r.get(6),
+                    include_columns: include_columns.to_vec(),
+                }
             })
             .collect();
 
+        // `confdelsetcols` exists only on PostgreSQL 15+; select a typed NULL
+        // on older servers so describe_table keeps working there.
+        let server_version_num: i32 = match client
+            .query_opt("SELECT current_setting('server_version_num')::int", &[])
+            .await
+        {
+            Ok(Some(row)) => row.get(0),
+            _ => 160000,
+        };
+        let setcols_expr = if server_version_num >= 150000 {
+            "con.confdelsetcols::text"
+        } else {
+            "NULL::text"
+        };
+
         let fk_rows = client
             .query(
+                &format!(
                 "SELECT con.conname, \
                         rn.nspname, \
                         rc.relname, \
@@ -867,7 +1086,10 @@ impl Session for PostgresSession {
                               ORDER BY k.ord), \
                         ARRAY(SELECT a.attname FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord) \
                               JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum \
-                              ORDER BY k.ord) \
+                              ORDER BY k.ord), \
+                        con.confupdtype::text, \
+                        con.confdeltype::text, \
+                        {setcols_expr} \
                  FROM pg_constraint con \
                  JOIN pg_class tc ON tc.oid = con.conrelid \
                  JOIN pg_namespace tn ON tn.oid = tc.relnamespace \
@@ -875,20 +1097,37 @@ impl Session for PostgresSession {
                  JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
                  WHERE tn.nspname = $1 AND tc.relname = $2 AND con.contype = 'f' \
                  ORDER BY con.conname",
+                setcols_expr = setcols_expr
+                ),
                 &[&sc, &table],
             )
             .await?;
 
+        let attnum_names: std::collections::HashMap<u32, String> = columns
+            .iter()
+            .map(|c| (c.ordinal, c.name.clone()))
+            .collect();
         let foreign_keys = fk_rows
             .into_iter()
-            .map(|r| ForeignKeyInfo {
-                name: r.get(0),
-                ref_schema: Some(r.get(1)),
-                ref_table: r.get(2),
-                columns: r.get(3),
-                ref_columns: r.get(4),
-                on_update: None,
-                on_delete: None,
+            .map(|r| {
+                // int2vector text is brace-wrapped, e.g. "{3,4}".
+                let set_cols: Vec<String> = r
+                    .get::<_, Option<String>>(7)
+                    .unwrap_or_default()
+                    .trim_matches(|c| c == '{' || c == '}')
+                    .split(',')
+                    .filter_map(|tok| tok.trim().parse::<u32>().ok())
+                    .filter_map(|attnum| attnum_names.get(&attnum).cloned())
+                    .collect();
+                ForeignKeyInfo {
+                    name: r.get(0),
+                    ref_schema: Some(r.get(1)),
+                    ref_table: r.get(2),
+                    columns: r.get(3),
+                    ref_columns: r.get(4),
+                    on_update: pg_fk_action(&r.get::<_, String>(5), &[]),
+                    on_delete: pg_fk_action(&r.get::<_, String>(6), &set_cols),
+                }
             })
             .collect();
 
@@ -932,15 +1171,16 @@ impl Session for PostgresSession {
             })
             .collect();
 
-        let comment: Option<String> = client
+        let (comment, owner): (Option<String>, Option<String>) = client
             .query_opt(
-                "SELECT obj_description(c.oid, 'pg_class') \
+                "SELECT obj_description(c.oid, 'pg_class'), pg_get_userbyid(c.relowner) \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE n.nspname = $1 AND c.relname = $2",
                 &[&sc, &table],
             )
             .await?
-            .and_then(|r| r.get(0));
+            .map(|r| (r.get(0), r.get(1)))
+            .unwrap_or((None, None));
 
         Ok(TableMetadata {
             dialect: Dialect::Postgres,
@@ -951,6 +1191,8 @@ impl Session for PostgresSession {
             charset: Some("UTF8".to_owned()),
             collation: None,
             comment,
+            owner,
+            primary_key_name: pk_name,
             columns,
             indexes,
             foreign_keys,
@@ -1000,36 +1242,12 @@ impl Session for PostgresSession {
                 Ok(row.map(|r| r.get(0)).unwrap_or_default())
             }
             ObjectKind::Table => {
+                // Reuse the shared DDL generator so object DDL and the table
+                // designer preview never drift apart (FKs, named constraints,
+                // owner, comments included).
                 let meta = self.describe_table(database, Some(sc), name).await?;
-                let mut lines = Vec::new();
-                for col in &meta.columns {
-                    let mut def = format!(
-                        "  {} {}",
-                        quote_ident(Dialect::Postgres, &col.name),
-                        col.data_type
-                    );
-                    if !col.nullable {
-                        def.push_str(" NOT NULL");
-                    }
-                    if let Some(d) = &col.default_value {
-                        def.push_str(&format!(" DEFAULT {d}"));
-                    }
-                    lines.push(def);
-                }
-                let pks: Vec<String> = meta
-                    .columns
-                    .iter()
-                    .filter(|c| c.primary_key)
-                    .map(|c| quote_ident(Dialect::Postgres, &c.name))
-                    .collect();
-                if !pks.is_empty() {
-                    lines.push(format!("  PRIMARY KEY ({})", pks.join(", ")));
-                }
-                Ok(format!(
-                    "CREATE TABLE {} (\n{}\n);",
-                    quote_table(Dialect::Postgres, Some(sc), name),
-                    lines.join(",\n")
-                ))
+                let draft = navidog_schema::TableDraft::from_metadata(&meta);
+                Ok(navidog_schema::build_create_table_sql(&draft)?.join("\n\n"))
             }
             ObjectKind::Trigger => {
                 let row = client
@@ -1200,7 +1418,42 @@ impl Session for PostgresSession {
         *self.last_database.lock().await = db_name.clone();
 
         let statements = split_pg_statements(sql);
+
+        // A generated BEGIN...COMMIT script must never end a transaction the
+        // script itself did not claim (PostgreSQL treats nested BEGIN as a
+        // warning, so the trailing COMMIT would commit the user's work).
+        // Reject before executing anything when a BEGIN in this script would
+        // not claim the already-active transaction.
+        {
+            let already_active = self
+                .active_tx_dbs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&db_name);
+            if already_active {
+                let mut active = true;
+                for stmt_sql in &statements {
+                    match classify_pg_tx_stmt(stmt_sql) {
+                        PgTxAction::Begin => {
+                            if active {
+                                bail!(
+                                    "Refusing to run a nested transaction script while a transaction is already active on this connection; commit or roll back first."
+                                );
+                            }
+                            active = true;
+                        }
+                        PgTxAction::End => active = false,
+                        PgTxAction::None => {}
+                    }
+                }
+            }
+        }
+
         let mut results = Vec::new();
+        // True when this script claimed a transaction via BEGIN and has not
+        // ended it yet; a later failure must roll back instead of leaving
+        // the pooled client inside an aborted transaction.
+        let mut began_here = false;
 
         for stmt_sql in statements {
             let start = Instant::now();
@@ -1236,10 +1489,14 @@ impl Session for PostgresSession {
                 None
             };
 
+            if claimed_tx {
+                began_here = true;
+            }
             let msgs = match client.simple_query(&stmt_sql).await {
                 Ok(msgs) => msgs,
                 Err(err) => {
-                    if claimed_tx {
+                    if began_here {
+                        let _ = client.simple_query("ROLLBACK").await;
                         self.active_tx_dbs
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -1249,6 +1506,7 @@ impl Session for PostgresSession {
                 }
             };
             if tx_action == PgTxAction::End {
+                began_here = false;
                 self.active_tx_dbs
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -1407,6 +1665,14 @@ impl Session for PostgresSession {
             .remove(&db);
         res?;
         Ok(())
+    }
+
+    async fn in_transaction(&self, database: Option<&str>) -> bool {
+        let db = self.resolve_database(database);
+        self.active_tx_dbs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(db)
     }
 
     async fn maintain_table(
@@ -1598,6 +1864,91 @@ mod tests {
     }
 
     #[test]
+    fn structured_types_use_pg_dump_short_names() {
+        // addresses.address_id bigint -> int8; recipient varchar(120) typmod packs +4.
+        assert_eq!(
+            pg_structured_type("int8", -1, "pg_catalog", "bigint", None),
+            ("int8".into(), None, None, None)
+        );
+        assert_eq!(
+            pg_structured_type("varchar", 124, "pg_catalog", "character varying(120)", None),
+            ("varchar".into(), None, Some(120), None)
+        );
+        assert_eq!(
+            pg_structured_type("bpchar", 6, "pg_catalog", "character(2)", None),
+            ("char".into(), None, Some(2), None)
+        );
+        // Unbounded bpchar has typmod -1 and must not become char(1).
+        assert_eq!(
+            pg_structured_type("bpchar", -1, "pg_catalog", "character", None),
+            ("bpchar".into(), None, None, None)
+        );
+        // Internal single-byte "char" type stays quoted, distinct from SQL char.
+        assert_eq!(
+            pg_structured_type("char", -1, "pg_catalog", "\"char\"", None),
+            ("\"char\"".into(), None, None, None)
+        );
+        // timestamptz default precision -1 spells out as (6), pg_dump-style.
+        assert_eq!(
+            pg_structured_type("timestamptz", -1, "pg_catalog", "timestamp with time zone", None),
+            ("timestamptz".into(), None, Some(6), None)
+        );
+        assert_eq!(
+            pg_structured_type("numeric", (10 << 16) | 2 + 4, "pg_catalog", "numeric(10,2)", None),
+            ("numeric".into(), None, Some(10), Some(2))
+        );
+        // Negative scale is sign-extended 11-bit: numeric(10,-2).
+        assert_eq!(
+            pg_structured_type("numeric", (10 << 16) | 0x7fe + 4, "pg_catalog", "numeric(10,-2)", None),
+            ("numeric".into(), None, Some(10), Some(-2))
+        );
+        // User-defined enum keeps its schema, even when named like a built-in.
+        assert_eq!(
+            pg_structured_type("address_kind", -1, "public", "public.address_kind", None),
+            ("address_kind".into(), Some("public".into()), None, None)
+        );
+        assert_eq!(
+            pg_structured_type("text", -1, "public", "public.text", None),
+            ("text".into(), Some("public".into()), None, None)
+        );
+        // Interval qualifiers/precision survive via the server spelling.
+        assert_eq!(
+            pg_structured_type("interval", 470286338, "pg_catalog", "interval day to second(2)", None),
+            ("interval day to second(2)".into(), None, None, None)
+        );
+        // Arrays of user types are schema-qualified regardless of search_path.
+        assert_eq!(
+            pg_structured_type("_address_kind", -1, "public", "address_kind[]", Some(("address_kind", "public"))),
+            ("\"public\".\"address_kind\"[]".into(), None, None, None)
+        );
+        assert_eq!(
+            pg_structured_type("_int8", -1, "pg_catalog", "bigint[]", Some(("int8", "pg_catalog"))),
+            ("bigint[]".into(), None, None, None)
+        );
+        assert_eq!(pg_fk_action("c", &[]), Some("CASCADE".into()));
+        assert_eq!(pg_fk_action("a", &[]), Some("NO ACTION".into()));
+        assert_eq!(pg_fk_action("x", &[]), None);
+        assert_eq!(
+            pg_fk_action("n", &["author_id".into()]),
+            Some("SET NULL (author_id)".into())
+        );
+        assert_eq!(
+            pg_fk_action("n", &["Author ID".into()]),
+            Some("SET NULL (\"Author ID\")".into())
+        );
+        // User-defined type named like a built-in keeps its schema.
+        assert_eq!(
+            pg_structured_type("interval", -1, "public", "public.interval", None),
+            ("interval".into(), Some("public".into()), None, None)
+        );
+        // Typmod decoding is for system types only: no precision on user types.
+        assert_eq!(
+            pg_structured_type("timestamp", -1, "public", "public.timestamp", None),
+            ("timestamp".into(), Some("public".into()), None, None)
+        );
+    }
+
+    #[test]
     fn decodes_pg_simple_query_types_without_losing_values() {
         assert_eq!(
             pg_simple_cell(Some("2026-01-15 08:30:00+00"), Some("timestamp with time zone")),
@@ -1734,6 +2085,191 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Docker PostgreSQL instance from docker-compose.yml on localhost:15432"]
+    async fn live_pg_dump_style_ddl_for_addresses_shape() {
+        let mut cfg = ConnectionConfig::new("Docker PG", Dialect::Postgres);
+        cfg.host = "127.0.0.1".into();
+        cfg.port = 15432;
+        cfg.username = "navidog".into();
+        cfg.database = Some("navidog_test".into());
+        let session = PostgresDriver
+            .connect(
+                &cfg,
+                &ConnectSecrets {
+                    db_password: Some("navidog_password".into()),
+                    ssh_secret: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        session
+            .execute_sql(
+                Some("navidog_test"),
+                "DROP TABLE IF EXISTS public.navidog_addr_it; \
+                 DROP TABLE IF EXISTS public.navidog_fops_it; \
+                 DROP TABLE IF EXISTS public.navidog_parents_it; \
+                 DROP TABLE IF EXISTS public.navidog_users_it; \
+                 DROP TYPE IF EXISTS public.navidog_addr_kind_it; \
+                 CREATE TYPE public.navidog_addr_kind_it AS ENUM ('shipping', 'billing'); \
+                 CREATE TABLE public.navidog_users_it (user_id bigint PRIMARY KEY); \
+                 CREATE TABLE public.navidog_addr_it (\
+                   address_id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+                   user_id bigint NOT NULL REFERENCES public.navidog_users_it(user_id) ON DELETE CASCADE, \
+                   address_type public.navidog_addr_kind_it NOT NULL DEFAULT 'shipping', \
+                   recipient varchar(120) NOT NULL, \
+                   city varchar(100), \
+                   country_code char(2) NOT NULL, \
+                   latitude float8, \
+                   is_default bool NOT NULL DEFAULT false, \
+                   created_at timestamptz NOT NULL DEFAULT now()\
+                 ); \
+                 CREATE TABLE public.navidog_parents_it (tenant_id bigint NOT NULL, author_id bigint NOT NULL, PRIMARY KEY (tenant_id, author_id)); \
+                 CREATE TABLE public.navidog_fops_it (\
+                   id bigint PRIMARY KEY, tenant_id bigint NOT NULL, author_id bigint, \
+                   FOREIGN KEY (tenant_id, author_id) REFERENCES public.navidog_parents_it(tenant_id, author_id) ON DELETE SET NULL (author_id)\
+                 ); \
+                 COMMENT ON COLUMN public.navidog_addr_it.country_code IS 'ISO 3166-1 alpha-2 country code.'; \
+                 CREATE UNIQUE INDEX navidog_addr_uq ON public.navidog_addr_it(recipient) INCLUDE (city);",
+            )
+            .await
+            .unwrap();
+
+        let meta = session
+            .describe_table(Some("navidog_test"), Some("public"), "navidog_addr_it")
+            .await
+            .unwrap();
+        let by_name = |n: &str| meta.columns.iter().find(|c| c.name == n).unwrap();
+        assert_eq!(by_name("address_id").type_base, "int8");
+        assert_eq!(by_name("address_id").identity_kind.as_deref(), Some("by default"));
+        assert_eq!(
+            (by_name("recipient").type_base.as_str(), by_name("recipient").type_length),
+            ("varchar", Some(120))
+        );
+        assert_eq!(
+            (by_name("country_code").type_base.as_str(), by_name("country_code").type_length),
+            ("char", Some(2))
+        );
+        assert_eq!(by_name("latitude").type_base, "float8");
+        assert_eq!(by_name("is_default").type_base, "bool");
+        assert_eq!(
+            (by_name("created_at").type_base.as_str(), by_name("created_at").type_length),
+            ("timestamptz", Some(6))
+        );
+        let kind = by_name("address_type");
+        assert_eq!(kind.type_base, "navidog_addr_kind_it");
+        assert_eq!(kind.type_schema.as_deref(), Some("public"));
+        assert_eq!(meta.primary_key_name.as_deref(), Some("navidog_addr_it_pkey"));
+        assert_eq!(meta.foreign_keys.len(), 1);
+        assert_eq!(meta.foreign_keys[0].on_delete.as_deref(), Some("CASCADE"));
+        let uq = meta
+            .indexes
+            .iter()
+            .find(|i| i.name == "navidog_addr_uq")
+            .expect("unique INCLUDE index described");
+        assert_eq!(uq.columns, vec!["recipient".to_string()]);
+        assert_eq!(uq.include_columns, vec!["city".to_string()]);
+        assert_eq!(meta.foreign_keys[0].on_update.as_deref(), Some("NO ACTION"));
+
+        let ddl = session
+            .object_ddl(
+                Some("navidog_test"),
+                Some("public"),
+                ObjectKind::Table,
+                "navidog_addr_it",
+            )
+            .await
+            .unwrap();
+        assert!(ddl.contains("\"address_id\" int8 GENERATED BY DEFAULT AS IDENTITY NOT NULL"), "{ddl}");
+        assert!(ddl.contains("\"recipient\" varchar(120) NOT NULL"), "{ddl}");
+        assert!(ddl.contains("\"country_code\" char(2) NOT NULL"), "{ddl}");
+        assert!(ddl.contains("\"address_type\" \"public\".\"navidog_addr_kind_it\" NOT NULL"), "{ddl}");
+        assert!(ddl.contains("\"created_at\" timestamptz(6) NOT NULL DEFAULT now()"), "{ddl}");
+        assert!(ddl.contains("CONSTRAINT \"navidog_addr_it_pkey\" PRIMARY KEY (\"address_id\")"), "{ddl}");
+        assert!(ddl.contains("ON DELETE CASCADE"), "{ddl}");
+        assert!(ddl.contains("CREATE UNIQUE INDEX \"navidog_addr_uq\" ON \"public\".\"navidog_addr_it\" (\"recipient\") INCLUDE (\"city\");"), "{ddl}");
+        assert!(ddl.contains("COMMENT ON COLUMN \"public\".\"navidog_addr_it\".\"country_code\" IS 'ISO 3166-1 alpha-2 country code.';"), "{ddl}");
+
+        // Round-trip through the shared generator: describe -> draft -> diff is a no-op.
+        let plan = navidog_schema::diff_table_draft(
+            Some(&meta),
+            &navidog_schema::TableDraft::from_metadata(&meta),
+        )
+        .unwrap();
+        assert!(plan.statements.is_empty(), "{:?}", plan.statements);
+
+        // Composite FK: ON DELETE SET NULL (author_id) column list survives.
+        let fops_meta = session
+            .describe_table(Some("navidog_test"), Some("public"), "navidog_fops_it")
+            .await
+            .unwrap();
+        assert_eq!(fops_meta.foreign_keys.len(), 1);
+        assert_eq!(
+            fops_meta.foreign_keys[0].on_delete.as_deref(),
+            Some("SET NULL (author_id)")
+        );
+        let fops_ddl = session
+            .object_ddl(
+                Some("navidog_test"),
+                Some("public"),
+                ObjectKind::Table,
+                "navidog_fops_it",
+            )
+            .await
+            .unwrap();
+        assert!(fops_ddl.contains("ON DELETE SET NULL (author_id)"), "{fops_ddl}");
+        let fops_plan = navidog_schema::diff_table_draft(
+            Some(&fops_meta),
+            &navidog_schema::TableDraft::from_metadata(&fops_meta),
+        )
+        .unwrap();
+        assert!(fops_plan.statements.is_empty(), "{:?}", fops_plan.statements);
+
+        session
+            .execute_sql(
+                Some("navidog_test"),
+                "DROP TABLE public.navidog_addr_it; DROP TABLE public.navidog_fops_it; DROP TABLE public.navidog_parents_it; DROP TABLE public.navidog_users_it; DROP TYPE public.navidog_addr_kind_it;",
+            )
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Docker PostgreSQL instance from docker-compose.yml on localhost:15432"]
+    async fn live_execute_sql_rejects_nested_generated_transaction() {
+        let mut cfg = ConnectionConfig::new("Docker PG", Dialect::Postgres);
+        cfg.host = "127.0.0.1".into();
+        cfg.port = 15432;
+        cfg.username = "navidog".into();
+        cfg.database = Some("navidog_test".into());
+        let session = PostgresDriver
+            .connect(
+                &cfg,
+                &ConnectSecrets {
+                    db_password: Some("navidog_password".into()),
+                    ssh_secret: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // User transaction claimed by a standalone BEGIN.
+        session.execute_sql(Some("navidog_test"), "BEGIN;").await.unwrap();
+        assert!(session.in_transaction(Some("navidog_test")).await);
+
+        // A generated BEGIN...COMMIT script must be rejected whole, leaving
+        // the user's transaction untouched (still active afterwards).
+        let res = session
+            .execute_sql(Some("navidog_test"), "BEGIN; SELECT 1; COMMIT;")
+            .await;
+        assert!(res.is_err(), "nested BEGIN script must be rejected: {res:?}");
+        assert!(session.in_transaction(Some("navidog_test")).await);
+
+        session.rollback_tx().await.unwrap();
+        assert!(!session.in_transaction(Some("navidog_test")).await);
     }
 
     #[test]

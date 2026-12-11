@@ -146,6 +146,18 @@ export interface ObjectSummary {
 export interface ColumnInfo {
   name: string;
   dataType: string;
+  /** Short base type name in dialect-native spelling (pg_dump-style for PostgreSQL). */
+  typeBase: string;
+  /** Schema qualifying a user-defined type (e.g. a PostgreSQL enum), if any. */
+  typeSchema?: string | null;
+  /** First type argument: length for varchar(120), precision for numeric(10,2). */
+  typeLength?: number | null;
+  /** Second type argument: scale for numeric(10,2). */
+  typeScale?: number | null;
+  /** Trailing modifier after the arguments (MySQL `unsigned`/`zerofill`). */
+  typeSuffix?: string | null;
+  /** Identity generation kind for PostgreSQL identity columns ("always" / "by default"). */
+  identityKind?: string | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;
@@ -160,6 +172,12 @@ export interface IndexInfo {
   unique: boolean;
   primary: boolean;
   method?: string | null;
+  /** Partial-index predicate expression (PostgreSQL `WHERE ...`), if any. */
+  predicate?: string | null;
+  /** Constraint backed by this index (PostgreSQL unique/PK), if any. */
+  constraintName?: string | null;
+  /** Non-key INCLUDE columns (PostgreSQL); never part of the index key. */
+  includeColumns?: string[];
 }
 
 export interface ForeignKeyInfo {
@@ -193,6 +211,10 @@ export interface TableMetadata {
   charset?: string | null;
   collation?: string | null;
   comment?: string | null;
+  /** Table owner role (PostgreSQL), if known. */
+  owner?: string | null;
+  /** Real PRIMARY KEY constraint name (PostgreSQL); absent for MySQL/SQLite. */
+  primaryKeyName?: string | null;
   columns: ColumnInfo[];
   indexes: IndexInfo[];
   foreignKeys: ForeignKeyInfo[];
@@ -328,6 +350,18 @@ export interface ColumnDraft {
   originalName?: string | null;
   name: string;
   dataType: string;
+  /** Structured type base (pg_dump-style short name for PostgreSQL). */
+  typeBase?: string;
+  /** Schema qualifying a user-defined type (PostgreSQL enum), if any. */
+  typeSchema?: string | null;
+  /** First type argument: length or precision. */
+  typeLength?: number | null;
+  /** Second type argument: scale. */
+  typeScale?: number | null;
+  /** Trailing modifier after the arguments (MySQL `unsigned`/`zerofill`). */
+  typeSuffix?: string | null;
+  /** Identity generation kind for PostgreSQL identity columns ("always" / "by default"). */
+  identityKind?: string | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;
@@ -344,6 +378,10 @@ export interface TableDraft {
   charset?: string | null;
   collation?: string | null;
   comment?: string | null;
+  /** Table owner role (PostgreSQL), if known. */
+  owner?: string | null;
+  /** Real PRIMARY KEY constraint name (PostgreSQL); absent for MySQL/SQLite. */
+  primaryKeyName?: string | null;
   columns: ColumnDraft[];
   indexes: IndexInfo[];
   foreignKeys: ForeignKeyInfo[];

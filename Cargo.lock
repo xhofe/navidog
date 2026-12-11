@@ -2627,6 +2627,7 @@ dependencies = [
  "native-tls",
  "navidog-core",
  "navidog-db",
+ "navidog-schema",
  "navidog-sql",
  "postgres-native-tls",
  "serde_json",
