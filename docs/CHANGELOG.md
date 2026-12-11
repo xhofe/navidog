@@ -2,30 +2,38 @@
 
 ## Unreleased
 
+### ✨ New Features
+
+- Redesign the table designer with a Navicat-style master-detail fields grid, field properties inspector, live SQL preview, and accurate PostgreSQL/MySQL/SQLite DDL diffing (short PG type names, schema-qualified enums, owner/identity/checks/indexes, and clean ALTER formatting).
+- Add a built-in AI Assistant (Ask and Agent modes) in the right sidebar with multi-provider LLM support, encrypted API keys in Secret Vault, per-connection privacy policies and custom rules, 4-tier SQL execution approval, `@` schema mentions, and Query Workbench Explain/Optimize/Fix actions.
+- Show release notes when checking for an update.
+- Refresh the open table with Command+R; the same shortcut still runs the active query.
+- Run the active query with Command+Enter from the query editor.
+
+### ⚡ Improvements
+
+- Show icons in the command palette and quick open, and list overloaded functions by their arguments.
+- Show a status line while an update check is in progress.
+- Tint only the active document tab's icon; inactive tabs, including Objects, stay muted.
+- Tighten the credential-vault unlock dialog so the prompt, password field, and actions sit together without a spare gap.
+- Use a stronger Ask/Agent selection, SQL colors, and row selection, and draw sidebar controls as translucent washes on the frosted-glass surface.
+- Match toolbar capsule corners to the controls inside them, and keep selected states on a neutral wash instead of the accent.
+- Build against Native Shell 0.9.0.
+- Improve overall responsiveness and reduce memory usage across database sessions, virtual data grid rendering, SQL editing, navigator tree, and background tabs.
+
+### 🐛 Bug Fixes
+
 - Support auto-focused keyboard navigation, filtering, Enter selection, Escape dismissal, and glass styling in the AI Assistant `@` mention popover.
 - Keep New Connection form fields focused while typing instead of rebuilding conditional sections on each keystroke.
 - Auto-focus the password field when opening the connection password or master-password unlock dialogs.
-- Redesign the table designer with a Navicat-style master-detail fields grid, field properties inspector, live SQL preview, and accurate PostgreSQL/MySQL/SQLite DDL diffing (short PG type names, schema-qualified enums, owner/identity/checks/indexes, and clean ALTER formatting).
-- Show icons in the command palette and quick open, and list overloaded functions by their arguments.
 - Let a preview build update to the latest stable or nightly release.
-- Show a status line while an update check is in progress.
 - Copy selected text outside a data grid instead of the grid's cells, including text selected in the AI assistant.
 - Keep preview versions valid when the commit SHA starts with a zero.
 - Keep a table load that is already running when another connection is selected, and still remember that table for eviction.
 - Keep grid paste aligned after freezing columns, including columns with an empty name, and do not publish a finished query's row count onto a different connection.
 - After freezing, paste still targets the selected cell, and a table's row count returns to the status bar when its connection is selected again.
-- Tint only the active document tab's icon; inactive tabs, including Objects, stay muted.
-- Tighten the credential-vault unlock dialog so the prompt, password field, and actions sit together without a spare gap.
 - Show a hidden data-grid column again in its previous place instead of appending it.
 - Keep sidebar connection icons and the status bar in sync when connecting again, and reopen the main window from the Dock after it is closed.
-- Use a stronger Ask/Agent selection, SQL colors, and row selection, and draw sidebar controls as translucent washes on the frosted-glass surface.
-- Match toolbar capsule corners to the controls inside them, and keep selected states on a neutral wash instead of the accent.
-- Build against Native Shell 0.9.0.
-- Add a built-in AI Assistant (Ask and Agent modes) in the right sidebar with multi-provider LLM support, encrypted API keys in Secret Vault, per-connection privacy policies and custom rules, 4-tier SQL execution approval, `@` schema mentions, and Query Workbench Explain/Optimize/Fix actions.
 - Fix restored workspace tab buttons (such as Connect and Close Tab) becoming unresponsive after reopening Navidog on macOS.
-- Improve overall responsiveness and reduce memory usage across database sessions, virtual data grid rendering, SQL editing, navigator tree, and background tabs.
 - Show MySQL and MariaDB integers, decimals, and date/time values as numbers and text instead of hexadecimal bytes.
 - Keep full 64-bit integers exact in the row inspector, including edits.
-- Show release notes when checking for an update.
-- Refresh the open table with Command+R; the same shortcut still runs the active query.
-- Run the active query with Command+Enter from the query editor.

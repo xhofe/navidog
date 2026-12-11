@@ -32,7 +32,7 @@ Navidog is a Navicat-style cross-platform database workbench built with **NSH** 
 
 ## Changelog
 
-User-visible changes get one English bullet under `## Unreleased` in `docs/CHANGELOG.md`. `scripts/release.sh <version>` moves that section under the new version, commits `docs/CHANGELOG.md`, and tags `v<version>`. Nightly update notes come from commits since the previous nightly; CI writes them.
+User-visible changes get one English bullet in `docs/CHANGELOG.md`, grouped under `## Unreleased` by type: `### ✨ New Features` for new capabilities, `### ⚡ Improvements` for polish and performance, and `### 🐛 Bug Fixes` for defect fixes; omit empty groups. `scripts/release.sh <version>` moves that section under the new version, commits `docs/CHANGELOG.md`, and tags `v<version>`. Nightly update notes come from commits since the previous nightly; CI writes them.
 
 ## CI & Packaging Rules
 
