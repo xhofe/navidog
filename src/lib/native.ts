@@ -154,6 +154,8 @@ export interface ColumnInfo {
   typeLength?: number | null;
   /** Second type argument: scale for numeric(10,2). */
   typeScale?: number | null;
+  /** Trailing modifier after the arguments (MySQL `unsigned`/`zerofill`). */
+  typeSuffix?: string | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;
@@ -346,6 +348,8 @@ export interface ColumnDraft {
   typeLength?: number | null;
   /** Second type argument: scale. */
   typeScale?: number | null;
+  /** Trailing modifier after the arguments (MySQL `unsigned`/`zerofill`). */
+  typeSuffix?: string | null;
   nullable: boolean;
   primaryKey: boolean;
   autoIncrement: boolean;

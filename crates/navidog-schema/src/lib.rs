@@ -25,6 +25,8 @@ pub struct ColumnDraft {
     pub type_length: Option<i32>,
     #[serde(default)]
     pub type_scale: Option<i32>,
+    #[serde(default)]
+    pub type_suffix: Option<String>,
     pub nullable: bool,
     pub primary_key: bool,
     pub auto_increment: bool,
@@ -42,6 +44,7 @@ impl From<&ColumnInfo> for ColumnDraft {
             type_schema: c.type_schema.clone(),
             type_length: c.type_length,
             type_scale: c.type_scale,
+            type_suffix: c.type_suffix.clone(),
             nullable: c.nullable,
             primary_key: c.primary_key,
             auto_increment: c.auto_increment,
@@ -110,18 +113,30 @@ fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
         let dt = col.data_type.trim();
         return if dt.is_empty() { "TEXT".to_owned() } else { dt.to_owned() };
     }
+    let with_suffix = |text: String| match col.type_suffix.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(s) => format!("{text} {s}"),
+        None => text,
+    };
+    let with_args = |head: &str| match (col.type_length, col.type_scale) {
+        (Some(l), Some(s)) => format!("{head}({l},{s})"),
+        (Some(l), None) => format!("{head}({l})"),
+        _ => head.to_owned(),
+    };
+    // A schema-qualified base is a catalog identifier pair first — quote both
+    // parts even when the name itself contains characters like `(`.
+    if let Some(s) = col.type_schema.as_deref().filter(|s| !s.is_empty()) {
+        let (name, array_suffix) = match base.find('[') {
+            Some(i) => (&base[..i], &base[i..]),
+            None => (base, ""),
+        };
+        let head = format!("{}.{}", quote_ident(dialect, s), quote_ident(dialect, name));
+        return with_suffix(format!("{}{}", with_args(&head), array_suffix));
+    }
+    // Pre-rendered spellings (MySQL `enum('a','b')`, PG arrays/intervals) pass through.
     if base.contains('(') || base.contains('[') {
         return base.to_owned();
     }
-    let head = match col.type_schema.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => format!("{}.{}", quote_ident(dialect, s), quote_ident(dialect, base)),
-        None => base.to_owned(),
-    };
-    match (col.type_length, col.type_scale) {
-        (Some(l), Some(s)) => format!("{head}({l},{s})"),
-        (Some(l), None) => format!("{head}({l})"),
-        _ => head,
-    }
+    with_suffix(with_args(base))
 }
 
 /// Normalized comparison key for a column type: structured parts when present,
@@ -133,12 +148,13 @@ fn type_key(
     schema: Option<&str>,
     length: Option<i32>,
     scale: Option<i32>,
+    suffix: Option<&str>,
     fallback: &str,
 ) -> String {
     let raw = if base.trim().is_empty() {
         fallback.trim().to_owned()
     } else {
-        navidog_db::join_type_text(base.trim(), schema, length, scale)
+        navidog_db::join_type_text(base.trim(), schema, length, scale, suffix)
     };
     raw.split_whitespace()
         .collect::<Vec<_>>()
@@ -152,6 +168,7 @@ fn draft_type_key(col: &ColumnDraft) -> String {
         col.type_schema.as_deref(),
         col.type_length,
         col.type_scale,
+        col.type_suffix.as_deref(),
         &col.data_type,
     )
 }
@@ -162,6 +179,7 @@ fn info_type_key(col: &ColumnInfo) -> String {
         col.type_schema.as_deref(),
         col.type_length,
         col.type_scale,
+        col.type_suffix.as_deref(),
         &col.data_type,
     )
 }
@@ -965,6 +983,7 @@ mod tests {
                     type_schema: None,
                     type_length: None,
                     type_scale: None,
+                    type_suffix: None,
                     nullable: false,
                     primary_key: true,
                     auto_increment: true,
@@ -979,6 +998,7 @@ mod tests {
                     type_schema: None,
                     type_length: None,
                     type_scale: None,
+                    type_suffix: None,
                     nullable: false,
                     primary_key: false,
                     auto_increment: false,
@@ -993,6 +1013,7 @@ mod tests {
                     type_schema: None,
                     type_length: None,
                     type_scale: None,
+                    type_suffix: None,
                     nullable: true,
                     primary_key: false,
                     auto_increment: false,
@@ -1060,6 +1081,7 @@ mod tests {
                 type_schema: None,
                 type_length: None,
                 type_scale: None,
+                type_suffix: None,
                 nullable: false,
                 primary_key: true,
                 auto_increment: false,
@@ -1081,6 +1103,7 @@ mod tests {
             type_schema: None,
             type_length: Some(255),
             type_scale: None,
+            type_suffix: None,
             nullable: false,
             primary_key: false,
             auto_increment: false,
@@ -1115,6 +1138,7 @@ mod tests {
                 type_schema: schema.map(str::to_owned),
                 type_length: length,
                 type_scale: None,
+                type_suffix: None,
                 nullable,
                 primary_key: pk,
                 auto_increment: false,
@@ -1170,5 +1194,42 @@ mod tests {
         assert!(sql.contains("CONSTRAINT \"addresses_user_id_fkey\" FOREIGN KEY (\"user_id\") REFERENCES \"public\".\"users\" (\"user_id\") ON DELETE CASCADE ON UPDATE NO ACTION"), "{sql}");
         assert!(sql.contains("COMMENT ON TABLE \"public\".\"addresses\" IS 'Postal addresses belonging to a user.';"), "{sql}");
         assert!(sql.contains("COMMENT ON COLUMN \"public\".\"addresses\".\"country_code\" IS 'ISO 3166-1 alpha-2 country code.';"), "{sql}");
+    }
+
+    #[test]
+    fn mysql_unsigned_suffix_stays_after_dimensions() {
+        let (base, len, scale, suffix) = navidog_db::split_type_args("decimal(10,2) unsigned");
+        assert_eq!(base, "decimal");
+        assert_eq!((len, scale), (Some(10), Some(2)));
+        assert_eq!(suffix.as_deref(), Some("unsigned"));
+        assert_eq!(
+            navidog_db::join_type_text(&base, None, len, scale, suffix.as_deref()),
+            "decimal(10,2) unsigned"
+        );
+
+        let mut draft_col = col_for_test("amount", "decimal");
+        draft_col.type_length = len;
+        draft_col.type_scale = scale;
+        draft_col.type_suffix = suffix;
+        let rendered = format_type_ref(Dialect::MySql, &draft_col);
+        assert_eq!(rendered, "decimal(10,2) unsigned");
+    }
+
+    fn col_for_test(name: &str, base: &str) -> ColumnDraft {
+        ColumnDraft {
+            original_name: None,
+            name: name.into(),
+            data_type: String::new(),
+            type_base: base.into(),
+            type_schema: None,
+            type_length: None,
+            type_scale: None,
+            type_suffix: None,
+            nullable: true,
+            primary_key: false,
+            auto_increment: false,
+            default_value: None,
+            comment: None,
+        }
     }
 }

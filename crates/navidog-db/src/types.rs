@@ -118,6 +118,9 @@ pub struct ColumnInfo {
     /// Second type argument: scale for `numeric(10,2)`.
     #[serde(default)]
     pub type_scale: Option<i32>,
+    /// Trailing modifier rendered after the arguments (MySQL `unsigned`/`zerofill`).
+    #[serde(default)]
+    pub type_suffix: Option<String>,
     pub nullable: bool,
     pub primary_key: bool,
     pub auto_increment: bool,
@@ -126,16 +129,30 @@ pub struct ColumnInfo {
     pub ordinal: u32,
 }
 
-/// Splits a dialect type spelling into `(base, length, scale)`.
-/// Non-numeric parenthesized args (e.g. MySQL `enum('a','b')`) keep the
-/// whole spelling as base so rendering round-trips losslessly.
-pub fn split_type_args(raw: &str) -> (String, Option<i32>, Option<i32>) {
+/// Splits a dialect type spelling into `(base, length, scale, suffix)`.
+/// The suffix is a trailing modifier rendered after the arguments
+/// (e.g. MySQL `decimal(10,2) unsigned`). Non-numeric parenthesized args
+/// (e.g. MySQL `enum('a','b')`) keep the whole spelling as base so
+/// rendering round-trips losslessly.
+pub fn split_type_args(raw: &str) -> (String, Option<i32>, Option<i32>, Option<String>) {
     let raw = raw.trim();
+    let split_suffix = |text: &str| -> (String, Option<String>) {
+        let lower = text.to_ascii_lowercase();
+        for kw in [" unsigned", " zerofill"] {
+            if let Some(pos) = lower.rfind(kw) {
+                let base = text[..pos].trim_end().to_owned();
+                let suffix = text[pos + 1..].trim().to_owned();
+                return (base, Some(suffix));
+            }
+        }
+        (text.to_owned(), None)
+    };
     let Some(open) = raw.find('(') else {
-        return (raw.to_owned(), None, None);
+        let (base, suffix) = split_suffix(raw);
+        return (base, None, None, suffix);
     };
     let Some(close) = raw[open..].find(')').map(|i| i + open) else {
-        return (raw.to_owned(), None, None);
+        return (raw.to_owned(), None, None, None);
     };
     let args: Vec<&str> = raw[open + 1..close].split(',').map(str::trim).collect();
     let nums: Option<Vec<i32>> = args
@@ -143,33 +160,43 @@ pub fn split_type_args(raw: &str) -> (String, Option<i32>, Option<i32>) {
         .map(|a| a.parse::<i32>().ok())
         .collect::<Option<Vec<_>>>();
     let Some(nums) = nums else {
-        return (raw.to_owned(), None, None);
+        return (raw.to_owned(), None, None, None);
     };
-    let suffix = raw[close + 1..].trim();
-    let base = format!("{}{}", raw[..open].trim_end(), if suffix.is_empty() { String::new() } else { format!(" {suffix}") });
+    let suffix_text = raw[close + 1..].trim();
+    let suffix = if suffix_text.is_empty() {
+        None
+    } else {
+        Some(suffix_text.to_owned())
+    };
+    let base = raw[..open].trim_end().to_owned();
     match nums.as_slice() {
-        [len] => (base, Some(*len), None),
-        [len, scale, ..] => (base, Some(*len), Some(*scale)),
-        _ => (raw.to_owned(), None, None),
+        [len] => (base, Some(*len), None, suffix),
+        [len, scale, ..] => (base, Some(*len), Some(*scale), suffix),
+        _ => (raw.to_owned(), None, None, None),
     }
 }
 
-/// Renders `(base, length, scale)` back to a type spelling, optionally
+/// Renders `(base, length, scale, suffix)` back to a type spelling, optionally
 /// schema-qualified. Callers quote identifiers for DDL when needed.
 pub fn join_type_text(
     base: &str,
     schema: Option<&str>,
     length: Option<i32>,
     scale: Option<i32>,
+    suffix: Option<&str>,
 ) -> String {
     let head = match schema {
         Some(s) if !s.is_empty() => format!("{s}.{base}"),
         _ => base.to_owned(),
     };
-    match (length, scale) {
+    let with_args = match (length, scale) {
         (Some(l), Some(s)) => format!("{head}({l},{s})"),
         (Some(l), None) => format!("{head}({l})"),
         _ => head,
+    };
+    match suffix.filter(|s| !s.trim().is_empty()) {
+        Some(s) => format!("{with_args} {s}"),
+        None => with_args,
     }
 }
 

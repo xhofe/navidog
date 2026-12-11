@@ -899,6 +899,7 @@ impl Session for PostgresSession {
                     type_schema.as_deref(),
                     type_length,
                     type_scale,
+                    None,
                 );
                 ColumnInfo {
                     primary_key: pk_cols.contains(&name),
@@ -908,6 +909,7 @@ impl Session for PostgresSession {
                     type_schema,
                     type_length,
                     type_scale,
+                    type_suffix: None,
                     nullable: r.get(2),
                     auto_increment,
                     default_value,

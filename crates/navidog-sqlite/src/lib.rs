@@ -108,7 +108,8 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
             let notnull: i64 = row.get(3)?;
             let default_value: Option<String> = row.get(4)?;
             let pk: i64 = row.get(5)?;
-            let (type_base, type_length, type_scale) = navidog_db::split_type_args(&data_type);
+            let (type_base, type_length, type_scale, type_suffix) =
+                navidog_db::split_type_args(&data_type);
             columns.push(ColumnInfo {
                 name,
                 data_type,
@@ -116,6 +117,7 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
                 type_schema: None,
                 type_length,
                 type_scale,
+                type_suffix,
                 nullable: notnull == 0 && pk == 0,
                 primary_key: pk > 0,
                 auto_increment: false,

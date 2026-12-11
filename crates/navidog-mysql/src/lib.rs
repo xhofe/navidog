@@ -553,7 +553,7 @@ impl Session for MySqlSession {
             .into_iter()
             .map(
                 |(name, data_type, nullable, key, default_value, extra, comment, ordinal)| {
-                    let (type_base, type_length, type_scale) =
+                    let (type_base, type_length, type_scale, type_suffix) =
                         navidog_db::split_type_args(&data_type);
                     ColumnInfo {
                         name,
@@ -562,6 +562,7 @@ impl Session for MySqlSession {
                         type_schema: None,
                         type_length,
                         type_scale,
+                        type_suffix,
                         nullable: nullable.eq_ignore_ascii_case("YES"),
                         primary_key: key.eq_ignore_ascii_case("PRI"),
                         auto_increment: extra.to_ascii_lowercase().contains("auto_increment"),
