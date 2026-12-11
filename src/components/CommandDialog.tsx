@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Command as BaseCommand, Dialog as BaseDialog, type CommandItem } from "nsh/base";
 import { shortcutLabel } from "../lib/shortcuts";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { AppTooltip } from "./Overlay";
 
 export interface CommandDialogProps {
@@ -12,6 +12,8 @@ export interface CommandDialogProps {
   accessibilityLabel: string;
   emptyText: string;
   onSelect: (id: string) => void;
+  /** Icons kept in JS: `CommandItem` drops unknown fields on the way through Rust. */
+  icons?: Record<string, IconName>;
   query?: string;
   onQueryChange?: (query: string) => void;
   testID?: string;
@@ -67,9 +69,14 @@ export function CommandDialog(props: CommandDialogProps) {
               class="w-full flex-1 flex-row items-center justify-between gap-2"
               tooltip={entry.label ? <AppTooltip text={entry.label} /> : undefined}
             >
-              <Text class="flex-1 truncate text-[13px] text-popover-foreground">
-                {entry.label}
-              </Text>
+              <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                <If when={props.icons?.[entry.id]}>
+                  {(name) => <Icon name={name()} size={14} tone="muted-foreground" />}
+                </If>
+                <Text class="min-w-0 flex-1 truncate text-[13px] text-popover-foreground">
+                  {entry.label}
+                </Text>
+              </View>
               <If when={entry.shortcut}>
                 {(shortcut) => (
                   <View class="shrink-0 rounded bg-muted px-1.5 py-0.5">

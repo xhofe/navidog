@@ -103,7 +103,61 @@ jobs:
       - name: Package application
         run: |
           mkdir -p dist
-          nsh package --target macos -o dist
+          BASE="$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')"
+          STAMP="$(date -u +'%Y%m%d%H%M')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          # Numeric pre-release id `0` sorts before `nightly` and before the
+          # release, so this build can update onto either selected channel.
+          # `g` keeps an all-digit SHA (`0123456`) from being a leading-zero id.
+          # ponytail: two previews in the same UTC minute still fall through
+          # to SHA order.
+          VERSION="${BASE}-0.${STAMP}.g${SHORT_SHA}"
+          python3 - "$BASE" "$STAMP" "$SHORT_SHA" <<'PY'
+          import sys
+          base, stamp, sha = sys.argv[1:]
+          preview = f"{base}-0.{stamp}.g{sha}"
+          nightly = f"{base}-nightly.{stamp}.{sha}"
+
+          def cmp_id(a, b):
+              a_num, b_num = a.isdigit(), b.isdigit()
+              if a_num and b_num:
+                  return (int(a) > int(b)) - (int(a) < int(b))
+              if a_num != b_num:
+                  return -1 if a_num else 1
+              return (a > b) - (a < b)
+
+          def parse(v):
+              main, _, pre = v.partition("-")
+              return tuple(int(x) for x in main.split(".")), [p for p in pre.split(".") if p]
+
+          def cmp_ver(a, b):
+              am, ap = parse(a)
+              bm, bp = parse(b)
+              if am != bm:
+                  return (am > bm) - (am < bm)
+              if not ap and bp:
+                  return 1
+              if ap and not bp:
+                  return -1
+              for x, y in zip(ap, bp):
+                  c = cmp_id(x, y)
+                  if c:
+                      return c
+              return (len(ap) > len(bp)) - (len(ap) < len(bp))
+
+          def numeric_ids(v):
+              _, _, pre = v.partition("-")
+              return [p for p in pre.split(".") if p.isdigit()]
+
+          assert cmp_ver(preview, nightly) < 0, (preview, nightly)
+          assert cmp_ver(nightly, base) < 0, (nightly, base)
+          assert cmp_ver(preview, base) < 0, (preview, base)
+          assert all(p == "0" or not p.startswith("0") for p in numeric_ids(preview)), preview
+          zero = f"{base}-0.{stamp}.g0123456"
+          assert cmp_ver(zero, nightly) < 0, (zero, nightly)
+          assert all(p == "0" or not p.startswith("0") for p in numeric_ids(zero)), zero
+          PY
+          nsh package --target macos --app-version "$VERSION" -o dist
 
       - name: Create DMG
         run: |

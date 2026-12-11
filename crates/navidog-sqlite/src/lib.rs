@@ -319,6 +319,7 @@ impl Session for SqliteSession {
                     engine: Some("SQLite".to_owned()),
                     comment: None,
                     updated_at: None,
+                    identity_args: None,
                 });
             }
             Ok(out)

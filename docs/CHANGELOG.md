@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Show icons in the command palette and quick open, and list overloaded functions by their arguments.
+- Let a preview build update to the latest stable or nightly release.
+- Show a status line while an update check is in progress.
+- Copy selected text outside a data grid instead of the grid's cells, including text selected in the AI assistant.
+- Keep preview versions valid when the commit SHA starts with a zero.
 - Keep a table load that is already running when another connection is selected, and still remember that table for eviction.
 - Keep grid paste aligned after freezing columns, including columns with an empty name, and do not publish a finished query's row count onto a different connection.
 - After freezing, paste still targets the selected cell, and a table's row count returns to the status bar when its connection is selected again.

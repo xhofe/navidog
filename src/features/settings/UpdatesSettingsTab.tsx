@@ -11,6 +11,7 @@ import {
   runUpdateCheck,
   updateStatus,
 } from "../../stores/updater";
+import { textSelectionHold } from "../../lib/gridCopy";
 import { SettingsGroup, SettingsItem } from "./SettingsShared";
 
 /** Software updates settings tab. */
@@ -78,6 +79,8 @@ export function UpdatesSettingsTab() {
               {(() => {
                 const s = upd();
                 switch (s.kind) {
+                  case "checking":
+                    return t("settings.update_checking");
                   case "upToDate":
                     return t("settings.update_up_to_date", { version: s.version });
                   case "available":
@@ -140,16 +143,24 @@ export function UpdatesSettingsTab() {
         return (
           <SettingsGroup title={t("settings.update_notes")}>
             <View class="px-3.5 py-3">
-              <TextView
-                markdown={notes}
-                selectable
-                links="open"
-                class="text-[13px] leading-5 text-foreground"
-              />
+              <UpdateNotes markdown={notes} />
             </View>
           </SettingsGroup>
         );
       })()}
     </View>
+  );
+}
+
+function UpdateNotes(props: { markdown: string }) {
+  const onTextSelection = textSelectionHold();
+  return (
+    <TextView
+      markdown={props.markdown}
+      selectable
+      links="open"
+      onSelectionChange={(e) => onTextSelection(e.text)}
+      class="text-[13px] leading-5 text-foreground"
+    />
   );
 }

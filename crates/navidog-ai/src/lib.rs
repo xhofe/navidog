@@ -182,6 +182,7 @@ mod tests {
             engine: None,
             comment: None,
             updated_at: None,
+            identity_args: None,
         };
         let tables = vec![
             mk("audit_logs"),

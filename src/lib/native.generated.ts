@@ -54,7 +54,12 @@ export type DatabaseInfo = { name: string, charset?: string | null, collation?: 
 
 export type SchemaInfo = { name: string, owner?: string | null, };
 
-export type ObjectSummary = { name: string, kind: ObjectKind, schema?: string | null, rowCount: number | null, dataLength: number | null, engine?: string | null, comment?: string | null, updatedAt?: string | null, };
+export type ObjectSummary = { name: string, kind: ObjectKind, schema?: string | null, rowCount: number | null, dataLength: number | null, engine?: string | null, comment?: string | null, updatedAt?: string | null, 
+/**
+ * Argument list without parentheses (`integer, text`). Set for routines so
+ * overloads can be told apart. Absent for tables and the other kinds.
+ */
+identityArgs?: string | null, };
 
 export type ColumnInfo = { name: string, dataType: string, nullable: boolean, primaryKey: boolean, autoIncrement: boolean, defaultValue?: string | null, comment?: string | null, ordinal: number, };
 

@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import type { CommandItem } from "nsh/base";
 import { t } from "nsh/i18n";
-import { CommandDialog } from "../../components";
+import { CommandDialog, type IconName } from "../../components";
 import { SHORTCUTS, triggerNewQuery } from "../../lib/shortcuts";
 import { updateSettings } from "../../stores/settings";
 import { runUpdateCheck } from "../../stores/updater";
@@ -21,8 +21,26 @@ export interface QuickObjectEntry {
   label: string;
   keywords?: string[];
   group: string;
+  icon?: IconName;
   onOpen: () => void;
 }
+
+const COMMAND_ICONS: Record<string, IconName> = {
+  "new-connection": "plus",
+  "new-query": "terminal",
+  "toggle-sidebar": "sidebar-left",
+  "toggle-inspector": "sidebar-right",
+  "toggle-ai": "sparkles",
+  "reset-dock-layout": "layout-grid",
+  "open-ai-settings": "sparkles",
+  "open-settings": "settings",
+  "check-updates": "download",
+  "theme-light": "sun",
+  "theme-dark": "moon",
+  "theme-system": "monitor",
+  "lang-en": "globe",
+  "lang-zh": "globe",
+};
 
 /** Reactive registry of searchable connections, tables, views, and queries for Cmd+P. */
 export const quickOpenEntries = signal<QuickObjectEntry[]>([]);
@@ -181,6 +199,14 @@ export function CommandPalettes() {
       keywords: e.keywords,
     }));
 
+  const objectIcons = (): Record<string, IconName> => {
+    const icons: Record<string, IconName> = {};
+    for (const entry of quickOpenEntries()) {
+      if (entry.icon) icons[entry.id] = entry.icon;
+    }
+    return icons;
+  };
+
   const handleQuickOpen = (id: string) => {
     const entry = quickOpenEntries().find((e) => e.id === id);
     entry?.onOpen();
@@ -198,6 +224,7 @@ export function CommandPalettes() {
         query={paletteQuery()}
         onQueryChange={(q) => paletteQuery.set(q)}
         items={commandItems()}
+        icons={COMMAND_ICONS}
         placeholder={t("command.palette_placeholder")}
         accessibilityLabel={t("menu.command_palette")}
         emptyText={t("common.no_results")}
@@ -214,6 +241,7 @@ export function CommandPalettes() {
         query={quickQuery()}
         onQueryChange={(q) => quickQuery.set(q)}
         items={objectItems()}
+        icons={objectIcons()}
         placeholder={t("command.quick_open_placeholder")}
         accessibilityLabel={t("menu.quick_open")}
         emptyText={t("common.no_results")}
