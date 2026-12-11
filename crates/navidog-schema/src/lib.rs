@@ -228,6 +228,19 @@ fn info_type_key(col: &ColumnInfo) -> String {
     )
 }
 
+fn include_clause(dialect: Dialect, idx: &IndexInfo) -> String {
+    if idx.include_columns.is_empty() {
+        return String::new();
+    }
+    let cols = idx
+        .include_columns
+        .iter()
+        .map(|c| quote_ident(dialect, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(" INCLUDE ({cols})")
+}
+
 fn pg_identity_clause(kind: &str) -> Option<&'static str> {
     match kind.trim().to_ascii_lowercase().as_str() {
         "always" => Some("GENERATED ALWAYS AS IDENTITY"),
@@ -388,8 +401,9 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
                 .collect::<Vec<_>>()
                 .join(", ");
             let unique = if idx.unique { "UNIQUE " } else { "" };
+            let include = include_clause(d, idx);
             body.push(format!(
-                "  CONSTRAINT {} {unique}({cols})",
+                "  CONSTRAINT {} {unique}({cols}){include}",
                 quote_ident(d, cname)
             ));
         }
@@ -443,8 +457,9 @@ pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
             Some(p) => format!(" WHERE {p}"),
             None => String::new(),
         };
+        let include = include_clause(d, idx);
         statements.push(format!(
-            "CREATE {unique}INDEX {idx_name} ON {on_target} ({cols}){predicate};"
+            "CREATE {unique}INDEX {idx_name} ON {on_target} ({cols}){include}{predicate};"
         ));
     }
 
@@ -1006,6 +1021,7 @@ fn diff_indexes(
             && a.unique == b.unique
             && a.predicate == b.predicate
             && a.constraint_name == b.constraint_name
+            && a.include_columns == b.include_columns
     };
     for idx in old.iter().filter(|i| !i.primary) {
         let unchanged = new.iter().any(|n| same_index(idx, n));
@@ -1059,8 +1075,9 @@ fn diff_indexes(
                     .filter(|s| !s.is_empty())
                 {
                     let unique = if idx.unique { "UNIQUE " } else { "" };
+                    let include = include_clause(dialect, idx);
                     out.push(format!(
-                        "ALTER TABLE {target} ADD CONSTRAINT {} {unique}({cols});",
+                        "ALTER TABLE {target} ADD CONSTRAINT {} {unique}({cols}){include};",
                         quote_ident(dialect, cname)
                     ));
                     continue;
@@ -1076,8 +1093,9 @@ fn diff_indexes(
                 Some(p) => format!(" WHERE {p}"),
                 None => String::new(),
             };
+            let include = include_clause(dialect, idx);
             out.push(format!(
-                "CREATE {unique}INDEX {idx_name} ON {on_target} ({cols}){predicate};"
+                "CREATE {unique}INDEX {idx_name} ON {on_target} ({cols}){include}{predicate};"
             ));
         }
     }
@@ -1243,6 +1261,7 @@ mod tests {
                 method: None,
                 predicate: None,
                 constraint_name: None,
+                include_columns: vec![],
             }],
             foreign_keys: Vec::new(),
             checks: Vec::new(),
@@ -1556,6 +1575,7 @@ mod tests {
                     method: Some("btree".into()),
                     predicate: Some("(active)".into()),
                     constraint_name: None,
+                    include_columns: vec![],
                 },
                 IndexInfo {
                     name: "t_code_key".into(),
@@ -1565,6 +1585,7 @@ mod tests {
                     method: Some("btree".into()),
                     predicate: None,
                     constraint_name: Some("t_code_key".into()),
+                    include_columns: vec!["active".into()],
                 },
             ],
             foreign_keys: Vec::new(),
@@ -1574,7 +1595,7 @@ mod tests {
         draft.columns[1].nullable = false;
         let sql = build_create_table_sql(&draft).unwrap().join("\n");
         assert!(sql.contains("CREATE UNIQUE INDEX \"uq_active_email\" ON \"public\".\"t\" (\"email\") WHERE (active);"), "{sql}");
-        assert!(sql.contains("CONSTRAINT \"t_code_key\" UNIQUE (\"email\")"), "{sql}");
+        assert!(sql.contains("CONSTRAINT \"t_code_key\" UNIQUE (\"email\") INCLUDE (\"active\")"), "{sql}");
         assert!(!sql.contains("CREATE UNIQUE INDEX \"t_code_key\""), "{sql}");
     }
 
@@ -1621,6 +1642,7 @@ mod tests {
                 method: Some("btree".into()),
                 predicate: None,
                 constraint_name: Some("t_email_key".into()),
+                include_columns: vec![],
             }],
             foreign_keys: Vec::new(),
             checks: Vec::new(),

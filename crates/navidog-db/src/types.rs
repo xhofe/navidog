@@ -232,6 +232,9 @@ pub struct IndexInfo {
     /// Name of the constraint this index backs, if any (PostgreSQL unique/PK).
     #[serde(default)]
     pub constraint_name: Option<String>,
+    /// Non-key `INCLUDE` columns (PostgreSQL); never part of the index key.
+    #[serde(default)]
+    pub include_columns: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

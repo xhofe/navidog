@@ -478,19 +478,25 @@ fn pg_structured_type(
     if typname == "interval" && pg_is_system_ns(type_ns) {
         return (formatted.to_owned(), None, None, None);
     }
+    let system_ns = pg_is_system_ns(type_ns);
     // `bpchar` aliases to `char` only with a length; unbounded stays `bpchar`.
-    let base = if typname == "bpchar" && typmod > 0 {
+    // Aliasing and typmod decoding apply to system types only: a user type
+    // named e.g. `timestamp` must not gain a precision it does not accept.
+    let base = if system_ns && typname == "bpchar" && typmod > 0 {
         "char"
     } else {
         typname
     }
     .to_owned();
-    let type_schema = if pg_is_system_ns(type_ns) {
+    let type_schema = if system_ns {
         None
     } else {
         Some(type_ns.to_owned())
     };
-    let (length, scale) = match base.as_str() {
+    let (length, scale) = if !system_ns {
+        (None, None)
+    } else {
+        match base.as_str() {
         // typmod packs length+4 for char/varchar; bit/varbit store it directly.
         "varchar" | "char" => ((typmod > 0).then(|| typmod - 4), None),
         "bit" | "varbit" => ((typmod > 0).then_some(typmod), None),
@@ -515,6 +521,7 @@ fn pg_structured_type(
             (Some(if typmod < 0 { 6 } else { typmod }), None)
         }
         _ => (None, None),
+        }
     };
     (base, type_schema, length, scale)
 }
@@ -1019,7 +1026,8 @@ impl Session for PostgresSession {
                               JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
                               ORDER BY k.ord), \
                         pg_get_expr(i.indpred, i.indrelid), \
-                        con.conname \
+                        con.conname, \
+                        i.indnkeyatts \
                  FROM pg_index i \
                  JOIN pg_class tc ON tc.oid = i.indrelid \
                  JOIN pg_namespace tn ON tn.oid = tc.relnamespace \
@@ -1034,19 +1042,42 @@ impl Session for PostgresSession {
 
         let indexes = idx_rows
             .into_iter()
-            .map(|r| IndexInfo {
-                name: r.get(0),
-                unique: r.get(1),
-                primary: r.get(2),
-                method: Some(r.get(3)),
-                columns: r.get(4),
-                predicate: r.get(5),
-                constraint_name: r.get(6),
+            .map(|r| {
+                let all_columns: Vec<String> = r.get(4);
+                // indkey lists key columns first, then INCLUDE columns.
+                let nkey = (r.get::<_, i16>(7).max(0) as usize).min(all_columns.len());
+                let (columns, include_columns) = all_columns.split_at(nkey);
+                IndexInfo {
+                    name: r.get(0),
+                    unique: r.get(1),
+                    primary: r.get(2),
+                    method: Some(r.get(3)),
+                    columns: columns.to_vec(),
+                    predicate: r.get(5),
+                    constraint_name: r.get(6),
+                    include_columns: include_columns.to_vec(),
+                }
             })
             .collect();
 
+        // `confdelsetcols` exists only on PostgreSQL 15+; select a typed NULL
+        // on older servers so describe_table keeps working there.
+        let server_version_num: i32 = match client
+            .query_opt("SELECT current_setting('server_version_num')::int", &[])
+            .await
+        {
+            Ok(Some(row)) => row.get(0),
+            _ => 160000,
+        };
+        let setcols_expr = if server_version_num >= 150000 {
+            "con.confdelsetcols::text"
+        } else {
+            "NULL::text"
+        };
+
         let fk_rows = client
             .query(
+                &format!(
                 "SELECT con.conname, \
                         rn.nspname, \
                         rc.relname, \
@@ -1058,7 +1089,7 @@ impl Session for PostgresSession {
                               ORDER BY k.ord), \
                         con.confupdtype::text, \
                         con.confdeltype::text, \
-                        con.confdelsetcols::text \
+                        {setcols_expr} \
                  FROM pg_constraint con \
                  JOIN pg_class tc ON tc.oid = con.conrelid \
                  JOIN pg_namespace tn ON tn.oid = tc.relnamespace \
@@ -1066,6 +1097,8 @@ impl Session for PostgresSession {
                  JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
                  WHERE tn.nspname = $1 AND tc.relname = $2 AND con.contype = 'f' \
                  ORDER BY con.conname",
+                setcols_expr = setcols_expr
+                ),
                 &[&sc, &table],
             )
             .await?;
@@ -1875,6 +1908,11 @@ mod tests {
             pg_structured_type("interval", -1, "public", "public.interval", None),
             ("interval".into(), Some("public".into()), None, None)
         );
+        // Typmod decoding is for system types only: no precision on user types.
+        assert_eq!(
+            pg_structured_type("timestamp", -1, "public", "public.timestamp", None),
+            ("timestamp".into(), Some("public".into()), None, None)
+        );
     }
 
     #[test]
@@ -2050,6 +2088,7 @@ mod tests {
                    user_id bigint NOT NULL REFERENCES public.navidog_users_it(user_id) ON DELETE CASCADE, \
                    address_type public.navidog_addr_kind_it NOT NULL DEFAULT 'shipping', \
                    recipient varchar(120) NOT NULL, \
+                   city varchar(100), \
                    country_code char(2) NOT NULL, \
                    latitude float8, \
                    is_default bool NOT NULL DEFAULT false, \
@@ -2060,7 +2099,8 @@ mod tests {
                    id bigint PRIMARY KEY, tenant_id bigint NOT NULL, author_id bigint, \
                    FOREIGN KEY (tenant_id, author_id) REFERENCES public.navidog_parents_it(tenant_id, author_id) ON DELETE SET NULL (author_id)\
                  ); \
-                 COMMENT ON COLUMN public.navidog_addr_it.country_code IS 'ISO 3166-1 alpha-2 country code.';",
+                 COMMENT ON COLUMN public.navidog_addr_it.country_code IS 'ISO 3166-1 alpha-2 country code.'; \
+                 CREATE UNIQUE INDEX navidog_addr_uq ON public.navidog_addr_it(recipient) INCLUDE (city);",
             )
             .await
             .unwrap();
@@ -2092,6 +2132,13 @@ mod tests {
         assert_eq!(meta.primary_key_name.as_deref(), Some("navidog_addr_it_pkey"));
         assert_eq!(meta.foreign_keys.len(), 1);
         assert_eq!(meta.foreign_keys[0].on_delete.as_deref(), Some("CASCADE"));
+        let uq = meta
+            .indexes
+            .iter()
+            .find(|i| i.name == "navidog_addr_uq")
+            .expect("unique INCLUDE index described");
+        assert_eq!(uq.columns, vec!["recipient".to_string()]);
+        assert_eq!(uq.include_columns, vec!["city".to_string()]);
         assert_eq!(meta.foreign_keys[0].on_update.as_deref(), Some("NO ACTION"));
 
         let ddl = session
@@ -2110,6 +2157,7 @@ mod tests {
         assert!(ddl.contains("\"created_at\" timestamptz(6) NOT NULL DEFAULT now()"), "{ddl}");
         assert!(ddl.contains("CONSTRAINT \"navidog_addr_it_pkey\" PRIMARY KEY (\"address_id\")"), "{ddl}");
         assert!(ddl.contains("ON DELETE CASCADE"), "{ddl}");
+        assert!(ddl.contains("CREATE UNIQUE INDEX \"navidog_addr_uq\" ON \"public\".\"navidog_addr_it\" (\"recipient\") INCLUDE (\"city\");"), "{ddl}");
         assert!(ddl.contains("COMMENT ON COLUMN \"public\".\"navidog_addr_it\".\"country_code\" IS 'ISO 3166-1 alpha-2 country code.';"), "{ddl}");
 
         // Round-trip through the shared generator: describe -> draft -> diff is a no-op.

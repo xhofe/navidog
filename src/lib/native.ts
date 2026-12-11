@@ -176,6 +176,8 @@ export interface IndexInfo {
   predicate?: string | null;
   /** Constraint backed by this index (PostgreSQL unique/PK), if any. */
   constraintName?: string | null;
+  /** Non-key INCLUDE columns (PostgreSQL); never part of the index key. */
+  includeColumns?: string[];
 }
 
 export interface ForeignKeyInfo {

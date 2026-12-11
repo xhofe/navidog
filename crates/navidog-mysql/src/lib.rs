@@ -597,6 +597,7 @@ impl Session for MySqlSession {
                 columns: Vec::new(),
                 predicate: None,
                 constraint_name: None,
+                include_columns: Vec::new(),
             });
             entry.columns.push(col);
         }

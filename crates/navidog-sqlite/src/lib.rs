@@ -170,6 +170,7 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
                 method: Some("BTREE".to_owned()),
                 predicate: None,
                 constraint_name: None,
+                include_columns: Vec::new(),
             });
         }
     }
