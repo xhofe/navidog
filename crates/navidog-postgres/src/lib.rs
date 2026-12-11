@@ -1601,6 +1601,14 @@ impl Session for PostgresSession {
         Ok(())
     }
 
+    async fn in_transaction(&self, database: Option<&str>) -> bool {
+        let db = self.resolve_database(database);
+        self.active_tx_dbs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(db)
+    }
+
     async fn maintain_table(
         &self,
         database: Option<&str>,

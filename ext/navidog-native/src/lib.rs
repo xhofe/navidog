@@ -2193,6 +2193,16 @@ impl NavidogSchema {
         };
         let after: TableDraft = serde_json::from_str(&after_json)
             .map_err(|e| format!("invalid table draft: {e}"))?;
+        // PostgreSQL plans run inside BEGIN/COMMIT; inside a user transaction
+        // that COMMIT would end the user's work, so refuse to apply instead.
+        if after.dialect == Dialect::Postgres
+            && session.in_transaction(database.as_deref()).await
+        {
+            return Err(
+                "Commit or roll back the current transaction before applying table designer changes."
+                    .to_string(),
+            );
+        }
         let plan = diff_table_draft(before.as_ref(), &after).map_err(|e| format!("{e:#}"))?;
         run_bg(async move {
             if plan.statements.is_empty() {
