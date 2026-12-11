@@ -1416,6 +1416,37 @@ impl Session for PostgresSession {
         *self.last_database.lock().await = db_name.clone();
 
         let statements = split_pg_statements(sql);
+
+        // A generated BEGIN...COMMIT script must never end a transaction the
+        // script itself did not claim (PostgreSQL treats nested BEGIN as a
+        // warning, so the trailing COMMIT would commit the user's work).
+        // Reject before executing anything when a BEGIN in this script would
+        // not claim the already-active transaction.
+        {
+            let already_active = self
+                .active_tx_dbs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&db_name);
+            if already_active {
+                let mut active = true;
+                for stmt_sql in &statements {
+                    match classify_pg_tx_stmt(stmt_sql) {
+                        PgTxAction::Begin => {
+                            if active {
+                                bail!(
+                                    "Refusing to run a nested transaction script while a transaction is already active on this connection; commit or roll back first."
+                                );
+                            }
+                            active = true;
+                        }
+                        PgTxAction::End => active = false,
+                        PgTxAction::None => {}
+                    }
+                }
+            }
+        }
+
         let mut results = Vec::new();
         // True when this script claimed a transaction via BEGIN and has not
         // ended it yet; a later failure must roll back instead of leaving
@@ -2202,6 +2233,41 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Docker PostgreSQL instance from docker-compose.yml on localhost:15432"]
+    async fn live_execute_sql_rejects_nested_generated_transaction() {
+        let mut cfg = ConnectionConfig::new("Docker PG", Dialect::Postgres);
+        cfg.host = "127.0.0.1".into();
+        cfg.port = 15432;
+        cfg.username = "navidog".into();
+        cfg.database = Some("navidog_test".into());
+        let session = PostgresDriver
+            .connect(
+                &cfg,
+                &ConnectSecrets {
+                    db_password: Some("navidog_password".into()),
+                    ssh_secret: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // User transaction claimed by a standalone BEGIN.
+        session.execute_sql(Some("navidog_test"), "BEGIN;").await.unwrap();
+        assert!(session.in_transaction(Some("navidog_test")).await);
+
+        // A generated BEGIN...COMMIT script must be rejected whole, leaving
+        // the user's transaction untouched (still active afterwards).
+        let res = session
+            .execute_sql(Some("navidog_test"), "BEGIN; SELECT 1; COMMIT;")
+            .await;
+        assert!(res.is_err(), "nested BEGIN script must be rejected: {res:?}");
+        assert!(session.in_transaction(Some("navidog_test")).await);
+
+        session.rollback_tx().await.unwrap();
+        assert!(!session.in_transaction(Some("navidog_test")).await);
     }
 
     #[test]
