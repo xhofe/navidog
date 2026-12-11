@@ -146,35 +146,44 @@ fn format_type_ref(dialect: Dialect, col: &ColumnDraft) -> String {
 /// otherwise the raw spelling. Both sides go through the same rendering so
 /// alias drift (e.g. `int8` vs a legacy `bigint` string) cannot false-positive
 /// when drivers populate the structured fields.
-/// Lowercases and collapses whitespace runs only outside single-quoted
-/// contents, so `enum('a  b','c')` and `enum('a b','c')` stay distinct.
+/// Lowercases and collapses whitespace runs only outside quoted contents
+/// (single-quoted literals and double-quoted identifiers), so
+/// `enum('a  b','c')` vs `enum('a b','c')` and `"size  code"` vs
+/// `"size code"` stay distinct.
 fn normalize_type_key(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let chars: Vec<char> = raw.chars().collect();
     let mut in_single = false;
+    let mut in_double = false;
     let mut pending_space = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if in_single {
+        if in_single || in_double {
             out.push(c);
-            if c == '\'' {
-                if i + 1 < chars.len() && chars[i + 1] == '\'' {
+            let quote = if in_single { '\'' } else { '"' };
+            if c == quote {
+                if i + 1 < chars.len() && chars[i + 1] == quote {
                     out.push(chars[i + 1]);
                     i += 2;
                     continue;
                 }
                 in_single = false;
+                in_double = false;
             }
             i += 1;
             continue;
         }
-        if c == '\'' {
+        if c == '\'' || c == '"' {
             if pending_space && !out.is_empty() {
                 out.push(' ');
             }
             pending_space = false;
-            in_single = true;
+            if c == '\'' {
+                in_single = true;
+            } else {
+                in_double = true;
+            }
             out.push(c);
         } else if c.is_whitespace() {
             pending_space = true;
@@ -1680,6 +1689,18 @@ mod tests {
         assert_ne!(
             normalize_type_key("enum('A B')"),
             normalize_type_key("enum('a b')")
+        );
+        assert_ne!(
+            normalize_type_key("public.\"size  code\""),
+            normalize_type_key("public.\"size code\"")
+        );
+        assert_ne!(
+            normalize_type_key("public.\"Size\""),
+            normalize_type_key("public.\"size\"")
+        );
+        assert_eq!(
+            normalize_type_key("PUBLIC.\"size\""),
+            normalize_type_key("public.\"size\"")
         );
     }
 
