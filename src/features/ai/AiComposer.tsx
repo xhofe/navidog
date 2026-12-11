@@ -9,7 +9,6 @@ import {
   Select,
   TextInput,
   type CommandItem,
-  type CommandRef,
   type IconName,
 } from "../../components";
 import { type AiApprovalMode, type AiMode } from "../../lib/native";
@@ -46,7 +45,6 @@ export function AiComposer(props: AiComposerProps) {
   const mentionOpen = signal(false);
   const mentionFilter = signal("");
   let promptInputRef: InputRef | null = null;
-  let mentionCommandRef: CommandRef | null = null;
   let shouldRefocusPrompt = false;
   let lastCatalogScopeKey = "";
 
@@ -253,6 +251,7 @@ export function AiComposer(props: AiComposerProps) {
       <View class="flex-row items-center justify-between gap-1.5">
         <View class="flex-row items-center gap-1">
           <Popover
+            glass
             open={mentionOpen()}
             onOpenChange={(o, reason) => {
               if (!o && reason === "cancel") {
@@ -260,9 +259,6 @@ export function AiComposer(props: AiComposerProps) {
               }
               mentionOpen.set(o);
               if (o) mentionFilter.set("");
-            }}
-            onOpen={() => {
-              mentionCommandRef?.focus();
             }}
             onClose={() => {
               if (shouldRefocusPrompt) {
@@ -272,7 +268,7 @@ export function AiComposer(props: AiComposerProps) {
             }}
             placement="top"
             align="start"
-            class="w-64 overflow-hidden p-0"
+            class="w-64 p-0"
             trigger={
               <Button
                 testID="ai-mention-btn"
@@ -285,9 +281,7 @@ export function AiComposer(props: AiComposerProps) {
             }
           >
             <CommandPopoverList
-              ref={(node) => {
-                mentionCommandRef = node;
-              }}
+              glass
               testID="ai-mention-search-input"
               items={mentionItems()}
               icons={mentionIcons()}

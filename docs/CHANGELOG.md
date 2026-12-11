@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Support keyboard navigation, filtering, Enter selection, and Escape dismissal in the AI Assistant `@` mention popover.
+- Support auto-focused keyboard navigation, filtering, Enter selection, Escape dismissal, and glass styling in the AI Assistant `@` mention popover.
 - Keep New Connection form fields focused while typing instead of rebuilding conditional sections on each keystroke.
 - Auto-focus the password field when opening the connection password or master-password unlock dialogs.
 - Redesign the table designer with a Navicat-style master-detail fields grid, field properties inspector, live SQL preview, and accurate PostgreSQL/MySQL/SQLite DDL diffing (short PG type names, schema-qualified enums, owner/identity/checks/indexes, and clean ALTER formatting).

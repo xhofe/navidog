@@ -339,7 +339,7 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
   await app.press("id:ai-history-btn");
   await app.waitUntil(() => !app.texts().includes("Conversation History"));
 
-  // Mention popover opens reliably on single press, dismisses on Escape, and auto-opens on `@`
+  // Mention popover opens reliably on single press, dismisses on Escape, and auto-focuses search on `@`
   await app.press("id:ai-mention-btn");
   await app.waitFor("id:ai-mention-search-input");
   await app.keyboard.press("escape");
@@ -347,6 +347,17 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
 
   await app.type("id:ai-prompt-input", "@");
   await app.waitFor("id:ai-mention-search-input");
+  await app.wait(60);
+  await app.keyboard.press("u");
+  await app.keyboard.press("s");
+  assert(
+    app.value("id:ai-prompt-input") === "@",
+    `expected typing after '@' to stay out of prompt input, got ${JSON.stringify(app.value("id:ai-prompt-input"))}`,
+  );
+  assert(
+    app.value("id:ai-mention-search-input") === "us",
+    `expected '@' mention search input to auto-focus and receive 'us', got ${JSON.stringify(app.value("id:ai-mention-search-input"))}`,
+  );
   await app.keyboard.press("escape");
   await app.waitUntil(() => app.layout("id:ai-mention-search-input") === null);
   await app.clear("id:ai-prompt-input");

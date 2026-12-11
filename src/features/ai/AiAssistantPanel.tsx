@@ -52,6 +52,7 @@ export function AiAssistantPanel() {
       <View class="min-w-0 flex-row items-center justify-between gap-1.5 overflow-hidden border-b border-hairline px-2.5 py-1.5">
         <View class="min-w-0 flex-1 overflow-hidden">
           <Popover
+            glass
             open={historyOpen()}
             onOpenChange={(o) => {
               historyOpen.set(o);

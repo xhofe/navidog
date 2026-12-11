@@ -1,4 +1,4 @@
-import { Text, View, type JSX } from "nsh";
+import { platform, Text, View, type JSX } from "nsh";
 import {
   Popover as BasePopover,
   Sheet as BaseSheet,
@@ -47,11 +47,29 @@ export interface AppPopoverProps {
   children?: JSX.Element;
   placement?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
+  /** Translucent glass surface for a popover sitting over vibrancy instead of an opaque card. */
+  glass?: boolean;
   class?: string;
 }
 
 /** Styled floating popover wrapping `nsh/base` Popover. */
 export function Popover(props: AppPopoverProps) {
+  const isMac = platform.os === "macos";
+  const popupClass = () =>
+    props.glass
+      ? `${isMac ? "border-border/45 bg-popover/25" : "border-border/60 bg-popover/85"} border p-3 shadow-lg ${props.class ?? ""}`
+      : `rounded-lg border border-border bg-popover p-3 shadow-lg ${props.class ?? ""}`;
+  const popupStyle = () =>
+    props.glass
+      ? {
+          borderRadius: 10,
+          borderCurve: "continuous" as const,
+          ...(isMac
+            ? { glassEffect: "regular" as const }
+            : { backdropFilter: "blur(20px)" }),
+        }
+      : { borderCurve: "continuous" as const };
+
   return (
     <BasePopover
       open={props.open}
@@ -63,7 +81,8 @@ export function Popover(props: AppPopoverProps) {
       placement={props.placement}
       align={props.align ?? "start"}
       offset={6}
-      popupClass={`rounded-lg border border-border bg-popover p-3 shadow-lg ${props.class ?? ""}`}
+      popupClass={popupClass()}
+      popupStyle={popupStyle()}
     >
       {props.children}
     </BasePopover>
