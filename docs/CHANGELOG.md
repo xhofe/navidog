@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.1 - 2026-12-11
+
 ### ✨ New Features
 
 - Redesign the table designer with a Navicat-style master-detail fields grid, field properties inspector, live SQL preview, and accurate PostgreSQL/MySQL/SQLite DDL diffing (short PG type names, schema-qualified enums, owner/identity/checks/indexes, and clean ALTER formatting).
