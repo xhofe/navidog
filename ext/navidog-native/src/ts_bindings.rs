@@ -1,192 +1,150 @@
-//! Auto-generated TypeScript bridge bindings (`src/lib/native.generated.ts`)
-//! and wire-format contract tests for `navidog-native`.
+//! NSH `.d.ts` declaration tests and wire-format contract tests for `navidog-native`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 use chrono::{TimeZone, Utc};
-use navidog_ai::{AiMentionInput, AiStreamEvent, AiTestResult, AiTurnRequest};
+use navidog_ai::{AiStreamEvent, AiTurnRequest};
 use navidog_core::{
-    AiApprovalMode, AiChatMessage, AiChatRole, AiConnectionPolicy, AiConversation,
-    AiConversationSummary, AiMode, AiProfile, AiProviderKind, AiReasoningStep, AiSettingsConfig,
-    AiToolCallRecord, AiUsage, ConnectionConfig, ConnectionGroup, Dialect, SavedQueryFile,
-    SqlHistoryEntry, SqlSnippet, SshAuthMethod, SshConfig, SslConfig, SslMode, VaultStatus,
+    AiApprovalMode, AiConnectionPolicy, AiMode, AiUsage, ConnectionConfig, ConnectionGroup,
+    Dialect, SqlHistoryEntry, SqlSnippet, SshAuthMethod, SslMode, VaultStatus,
 };
 use navidog_db::{
-    CellValue, CheckConstraintInfo, ColumnInfo, DatabaseInfo, DatasetCellDetail,
-    DatasetRowSnapshot, DatasetStats, FilterCombinator, FilterCondition, FilterOperator,
-    ForeignKeyInfo, IndexInfo, MaintenanceAction, MaintenanceOutput, ObjectKind, ObjectSummary,
-    ResultColumn, RowChange, SchemaInfo, SortDirection, SortSpec, TableMetadata, TableReadRequest,
-    TriggerInfo,
+    CellValue, DatasetCellDetail, FilterCombinator, FilterOperator, ResultColumn, RowChange,
+    SortDirection, TableReadRequest,
 };
-use navidog_schema::{ColumnDraft, SchemaDiffPlan, TableDraft};
-use navidog_sql::{CompletionItem, CompletionKind, SqlRiskClassification, SqlRiskLevel, SqlStatement};
+use navidog_sql::SqlRiskLevel;
 use serde_json::{Value, json};
-use ts_rs::{Config, TS};
 
 use super::{
-    ConnectionStatusResult, PageDatasetMeta, ParsedUriResult, QueryExecutionMeta,
-    QueryResultDatasetMeta, StoreSnapshot,
+    PageDatasetMeta, ParsedUriResult, QueryExecutionMeta, QueryResultDatasetMeta, StoreSnapshot,
 };
-
-fn export_decl<T: TS>(cfg: &Config) -> String {
-    let decl = T::decl(cfg);
-    if decl.starts_with("export ") {
-        decl
-    } else {
-        format!("export {decl}")
-    }
-}
-
-/// Renders the complete contents of `src/lib/native.generated.ts` directly from Rust `TS` types.
-pub(crate) fn render_native_ts_bindings() -> String {
-    let cfg = Config::default();
-    let declarations = vec![
-        // Core: connections, config, vault, history, saved queries
-        export_decl::<Dialect>(&cfg),
-        export_decl::<AiConnectionPolicy>(&cfg),
-        export_decl::<SslMode>(&cfg),
-        export_decl::<SshAuthMethod>(&cfg),
-        export_decl::<SslConfig>(&cfg),
-        export_decl::<SshConfig>(&cfg),
-        export_decl::<ConnectionConfig>(&cfg),
-        export_decl::<ConnectionGroup>(&cfg),
-        export_decl::<SqlSnippet>(&cfg),
-        export_decl::<StoreSnapshot>(&cfg),
-        export_decl::<SqlHistoryEntry>(&cfg),
-        export_decl::<VaultStatus>(&cfg),
-        export_decl::<ConnectionStatusResult>(&cfg),
-        export_decl::<ParsedUriResult>(&cfg),
-        export_decl::<SavedQueryFile>(&cfg),
-        // Database metadata, datasets, and queries
-        export_decl::<ObjectKind>(&cfg),
-        export_decl::<MaintenanceAction>(&cfg),
-        export_decl::<CellValue>(&cfg),
-        export_decl::<DatabaseInfo>(&cfg),
-        export_decl::<SchemaInfo>(&cfg),
-        export_decl::<ObjectSummary>(&cfg),
-        export_decl::<ColumnInfo>(&cfg),
-        export_decl::<IndexInfo>(&cfg),
-        export_decl::<ForeignKeyInfo>(&cfg),
-        export_decl::<CheckConstraintInfo>(&cfg),
-        export_decl::<TriggerInfo>(&cfg),
-        export_decl::<TableMetadata>(&cfg),
-        export_decl::<SortDirection>(&cfg),
-        export_decl::<SortSpec>(&cfg),
-        export_decl::<FilterOperator>(&cfg),
-        export_decl::<FilterCondition>(&cfg),
-        export_decl::<FilterCombinator>(&cfg),
-        export_decl::<TableReadRequest>(&cfg),
-        export_decl::<ResultColumn>(&cfg),
-        export_decl::<PageDatasetMeta>(&cfg),
-        export_decl::<DatasetStats>(&cfg),
-        export_decl::<DatasetCellDetail>(&cfg),
-        export_decl::<DatasetRowSnapshot>(&cfg),
-        export_decl::<RowChange>(&cfg),
-        export_decl::<QueryResultDatasetMeta>(&cfg),
-        export_decl::<QueryExecutionMeta>(&cfg),
-        export_decl::<MaintenanceOutput>(&cfg),
-        // SQL tooling
-        export_decl::<SqlStatement>(&cfg),
-        export_decl::<CompletionKind>(&cfg),
-        export_decl::<CompletionItem>(&cfg),
-        export_decl::<SqlRiskLevel>(&cfg),
-        export_decl::<SqlRiskClassification>(&cfg),
-        // Schema designer
-        export_decl::<ColumnDraft>(&cfg),
-        export_decl::<TableDraft>(&cfg),
-        export_decl::<SchemaDiffPlan>(&cfg),
-        // AI assistant
-        export_decl::<AiProviderKind>(&cfg),
-        export_decl::<AiMode>(&cfg),
-        export_decl::<AiApprovalMode>(&cfg),
-        export_decl::<AiProfile>(&cfg),
-        export_decl::<AiSettingsConfig>(&cfg),
-        export_decl::<AiChatRole>(&cfg),
-        export_decl::<AiToolCallRecord>(&cfg),
-        export_decl::<AiReasoningStep>(&cfg),
-        export_decl::<AiUsage>(&cfg),
-        export_decl::<AiChatMessage>(&cfg),
-        export_decl::<AiConversation>(&cfg),
-        export_decl::<AiConversationSummary>(&cfg),
-        export_decl::<AiMentionInput>(&cfg),
-        export_decl::<AiTurnRequest>(&cfg),
-        export_decl::<AiTestResult>(&cfg),
-        export_decl::<AiStreamEvent>(&cfg),
-    ];
-
-    let header = concat!(
-        "// This file is auto-generated from Rust types via `ts-rs`. Do not edit manually.\n",
-        "// Regenerate with:\n",
-        "//   UPDATE_NATIVE_TS=1 cargo test -p navidog-native native_ts_bindings_are_up_to_date\n",
-    );
-
-    format!("{header}\n{}\n", declarations.join("\n\n"))
-}
-
-fn generated_ts_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/native.generated.ts")
-}
 
 fn native_ts_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/native.ts")
 }
 
 #[test]
-fn native_ts_bindings_are_up_to_date() {
-    let expected = render_native_ts_bindings();
-    let path = generated_ts_path();
+fn nsh_declarations_export_typed_bridge_surface() {
+    let dts = nsh_core::element::declarations(&crate::registry(), &[]);
 
-    if std::env::var("UPDATE_NATIVE_TS").as_deref() == Ok("1") {
-        let tmp_path = path.with_extension(format!("generated.ts.tmp.{}", std::process::id()));
-        if let Err(e) = fs::write(&tmp_path, &expected) {
-            let _ = fs::remove_file(&tmp_path);
-            panic!("failed to write temporary bindings {}: {e}", tmp_path.display());
-        }
-        if let Err(e) = fs::rename(&tmp_path, &path) {
-            let _ = fs::remove_file(&tmp_path);
-            panic!(
-                "failed to atomically replace {} from {}: {e}",
-                path.display(),
-                tmp_path.display()
-            );
-        }
-        return;
-    }
+    let required_types = [
+        // Core
+        "Dialect",
+        "AiConnectionPolicy",
+        "SslMode",
+        "SshAuthMethod",
+        "SslConfig",
+        "SshConfig",
+        "ConnectionConfig",
+        "ConnectionGroup",
+        "SqlSnippet",
+        "AppDataStore",
+        "SqlHistoryEntry",
+        "VaultStatus",
+        "ConnectionStatusResult",
+        "ParsedUriResult",
+        "SavedQueryFile",
+        // DB & Dataset
+        "ObjectKind",
+        "MaintenanceAction",
+        "CellValue",
+        "DatabaseInfo",
+        "SchemaInfo",
+        "ObjectSummary",
+        "ColumnInfo",
+        "IndexInfo",
+        "ForeignKeyInfo",
+        "CheckConstraintInfo",
+        "TriggerInfo",
+        "TableMetadata",
+        "SortDirection",
+        "SortSpec",
+        "FilterOperator",
+        "FilterCondition",
+        "FilterCombinator",
+        "TableReadRequest",
+        "ResultColumn",
+        "PageResult",
+        "DatasetStats",
+        "DatasetCellDetail",
+        "DatasetRowSnapshot",
+        "RowChange",
+        "QueryResultSet",
+        "QueryExecution",
+        "MaintenanceOutput",
+        // SQL
+        "SqlStatement",
+        "CompletionCatalog",
+        "CompletionKind",
+        "CompletionItem",
+        "SqlRiskLevel",
+        "SqlRiskClassification",
+        // Schema
+        "ColumnDraft",
+        "TableDraft",
+        "SchemaDiffPlan",
+        // AI
+        "AiProviderKind",
+        "AiMode",
+        "AiApprovalMode",
+        "AiProfile",
+        "AiSettingsConfig",
+        "AiChatRole",
+        "AiToolCallRecord",
+        "AiReasoningStep",
+        "AiUsage",
+        "AiChatMessage",
+        "AiConversation",
+        "AiConversationSummary",
+        "AiMentionInput",
+        "AiTurnRequest",
+        "AiTestResult",
+        "AiStreamEvent",
+    ];
 
-    let actual = fs::read_to_string(&path).unwrap_or_else(|e| {
-        panic!(
-            "failed to read {} ({e}). Generate it with:\n  UPDATE_NATIVE_TS=1 cargo test -p navidog-native native_ts_bindings_are_up_to_date",
-            path.display()
-        )
-    });
-    let actual_norm = actual.replace("\r\n", "\n");
-
-    if actual_norm != expected {
-        let first_diff = actual_norm
-            .lines()
-            .zip(expected.lines())
-            .enumerate()
-            .find(|(_, (a, b))| a != b)
-            .map(|(idx, (a, b))| format!("line {}:\n  actual:   {a}\n  expected: {b}", idx + 1))
-            .unwrap_or_else(|| {
-                format!(
-                    "line count differs: actual={} lines, expected={} lines",
-                    actual_norm.lines().count(),
-                    expected.lines().count()
-                )
-            });
-        panic!(
-            "src/lib/native.generated.ts is out of sync with Rust bridge types ({first_diff}).\nRegenerate it with:\n  UPDATE_NATIVE_TS=1 cargo test -p navidog-native native_ts_bindings_are_up_to_date"
+    for ty in required_types {
+        let needle = format!("export type {ty} =");
+        assert!(
+            dts.contains(&needle),
+            "expected nsh declarations to export `{ty}`, missing `{needle}`"
         );
     }
+
+    // Verify no legacy JSON-stringified parameter names remain in the native bridge.
+    for legacy_param in [
+        "configJson",
+        "groupJson",
+        "snippetJson",
+        "requestJson",
+        "changesJson",
+        "valueJson",
+        "catalogJson",
+        "profileJson",
+        "settingsJson",
+        "beforeJson",
+        "afterJson",
+        "eventJson",
+    ] {
+        assert!(
+            !dts.contains(legacy_param),
+            "legacy JSON parameter `{legacy_param}` should no longer appear in navidog-native.d.ts"
+        );
+    }
+
+    // Spot-check key method signatures including discriminated unions, arrays, nullables, and callbacks.
+    assert!(dts.contains("loadStore(): AppDataStore;"));
+    assert!(dts.contains("getCell(datasetId: number, row: number, col: number): CellValue | null;"));
+    assert!(dts.contains("previewChanges(dialect: Dialect, schema: string | null, table: string, changes: (RowChange)[]): (string)[];"));
+    assert!(dts.contains("complete(dialect: Dialect, sql: string, offset: number, catalog: CompletionCatalog): (CompletionItem)[];"));
+    assert!(dts.contains("runTurn(runId: string, request: AiTurnRequest, onEvent: (event: AiStreamEvent) => void): Promise<void>;"));
 }
 
 #[test]
-fn native_ts_reexports_generated_types_without_duplicates() {
-    let generated = render_native_ts_bindings();
-    let generated_names: Vec<&str> = generated
+fn native_ts_reexports_nsh_types_without_duplicates() {
+    let dts = nsh_core::element::declarations(&crate::registry(), &[]);
+    let generated_names: Vec<&str> = dts
         .lines()
         .filter_map(|line| {
             let rest = line.strip_prefix("export type ")?;
@@ -200,8 +158,16 @@ fn native_ts_reexports_generated_types_without_duplicates() {
 
     let content = fs::read_to_string(native_ts_path()).expect("read src/lib/native.ts");
     assert!(
-        content.contains(r#"export * from "./native.generated";"#),
-        "src/lib/native.ts must re-export all generated bridge types from ./native.generated"
+        content.contains(r#"export type * from "navidog-native";"#),
+        "src/lib/native.ts must re-export all generated bridge types from \"navidog-native\""
+    );
+    assert!(
+        !content.contains("native.generated"),
+        "src/lib/native.ts must not reference removed ./native.generated"
+    );
+    assert!(
+        !content.contains("JSON.parse") && !content.contains("JSON.stringify"),
+        "src/lib/native.ts should pass typed objects directly without manual JSON.parse/JSON.stringify"
     );
 
     let local_exports: Vec<&str> = content
@@ -211,6 +177,9 @@ fn native_ts_reexports_generated_types_without_duplicates() {
             let rest = trimmed
                 .strip_prefix("export type ")
                 .or_else(|| trimmed.strip_prefix("export interface "))?;
+            if rest.starts_with('*') || rest.starts_with('{') {
+                return None;
+            }
             rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .next()
                 .filter(|name| !name.is_empty())

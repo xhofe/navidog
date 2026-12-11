@@ -507,7 +507,7 @@ pub fn format_sql(dialect: Dialect, sql: &str) -> String {
 }
 
 /// Catalog metadata supplied to the context-aware SQL completion engine.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionCatalog {
     /// Table/view name -> list of column names.

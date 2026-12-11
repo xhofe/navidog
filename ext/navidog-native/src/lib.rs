@@ -7,26 +7,32 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use navidog_ai::{
-    AiStreamEvent, AiTurnContext, AiTurnRequest, fetch_models, run_ai_turn, test_profile,
+    AiStreamEvent, AiTestResult, AiTurnContext, AiTurnRequest, fetch_models, run_ai_turn,
+    test_profile,
 };
 use navidog_core::{
-    AiProfile, AiSettingsConfig, AiStore, ConfigStore, ConnectionConfig, ConnectionGroup,
-    CredentialKind, CredentialStore, CryptoError, Dialect, KeyringStore, QueryStore,
-    SqlHistoryEntry, SqlSnippet, ai_profile_secret_slot, parse_connection_uri,
+    AiConversation, AiConversationSummary, AiProfile, AiSettingsConfig, AiStore, ConfigStore,
+    ConnectionConfig, ConnectionGroup, CredentialKind, CredentialStore, CryptoError, Dialect,
+    KeyringStore, QueryStore, SavedQueryFile, SqlHistoryEntry, SqlSnippet, VaultStatus,
+    ai_profile_secret_slot, parse_connection_uri,
 };
 use navidog_db::{
-    CellValue, ConnectSecrets, Driver, GridDataset, MaintenanceAction, ObjectKind, ResultColumn,
-    RowChange, Session, TableMetadata, TableReadRequest, build_row_change_sql, get_dataset,
-    insert_dataset, remove_dataset,
+    CellValue, ConnectSecrets, DatabaseInfo, DatasetCellDetail, DatasetRowSnapshot, DatasetStats,
+    Driver, GridDataset, MaintenanceAction, MaintenanceOutput, ObjectKind, ObjectSummary,
+    ResultColumn, RowChange, SchemaInfo, Session, TableMetadata, TableReadRequest,
+    build_row_change_sql, get_dataset, insert_dataset, remove_dataset,
 };
 use navidog_mysql::MySqlDriver;
 use navidog_postgres::PostgresDriver;
-use navidog_schema::{TableDraft, diff_table_draft};
+use navidog_schema::{SchemaDiffPlan, TableDraft, diff_table_draft};
 use navidog_sql::{
-    CompletionCatalog, classify_sql_risk, complete_sql, format_sql, split_statements,
-    statement_at_offset,
+    CompletionCatalog, CompletionItem, SqlRiskClassification, SqlStatement, classify_sql_risk,
+    complete_sql, format_sql, split_statements, statement_at_offset,
 };
 use navidog_sqlite::SqliteDriver;
+mod bridge;
+
+use bridge::{Bridge, BridgeOut};
 use nsh_core::prelude::*;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
@@ -356,41 +362,6 @@ fn get_session(connection_id: &str) -> Result<Arc<dyn Session>, String> {
     get_active(connection_id).map(|(_, _, _, s)| s)
 }
 
-fn parse_dialect(raw: &str) -> Result<Dialect, String> {
-    match raw.to_ascii_lowercase().as_str() {
-        "mysql" => Ok(Dialect::MySql),
-        "mariadb" => Ok(Dialect::MariaDb),
-        "postgres" | "postgresql" | "pg" => Ok(Dialect::Postgres),
-        "sqlite" | "sqlite3" => Ok(Dialect::Sqlite),
-        other => Err(format!("unknown dialect '{other}'")),
-    }
-}
-
-fn parse_object_kind(raw: &str) -> Result<ObjectKind, String> {
-    match raw.to_ascii_lowercase().as_str() {
-        "table" | "tables" => Ok(ObjectKind::Table),
-        "view" | "views" => Ok(ObjectKind::View),
-        "function" | "functions" => Ok(ObjectKind::Function),
-        "procedure" | "procedures" => Ok(ObjectKind::Procedure),
-        "trigger" | "triggers" => Ok(ObjectKind::Trigger),
-        "event" | "events" => Ok(ObjectKind::Event),
-        other => Err(format!("unknown object kind '{other}'")),
-    }
-}
-
-fn parse_maintenance_action(raw: &str) -> Result<MaintenanceAction, String> {
-    match raw.to_ascii_lowercase().as_str() {
-        "analyze" => Ok(MaintenanceAction::Analyze),
-        "optimize" => Ok(MaintenanceAction::Optimize),
-        "check" => Ok(MaintenanceAction::Check),
-        "repair" => Ok(MaintenanceAction::Repair),
-        "vacuum" => Ok(MaintenanceAction::Vacuum),
-        "reindex" => Ok(MaintenanceAction::Reindex),
-        "integritycheck" | "integrity_check" => Ok(MaintenanceAction::IntegrityCheck),
-        other => Err(format!("unknown maintenance action '{other}'")),
-    }
-}
-
 async fn open_driver_session(
     config: &ConnectionConfig,
     secrets: &ConnectSecrets,
@@ -413,14 +384,10 @@ where
         .map_err(|e| format!("background task failed: {e}"))?
 }
 
-fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<String, String> {
-    serde_json::to_string(value).map_err(|e| format!("JSON serialization error: {e}"))
-}
-
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "AppDataStore")]
-struct StoreSnapshot {
+pub struct StoreSnapshot {
     groups: Vec<ConnectionGroup>,
     connections: Vec<ConnectionConfig>,
     snippets: Vec<SqlSnippet>,
@@ -428,7 +395,7 @@ struct StoreSnapshot {
 
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-struct ConnectionStatusResult {
+pub struct ConnectionStatusResult {
     ok: bool,
     version: String,
     #[ts(type = "number")]
@@ -439,7 +406,7 @@ struct ConnectionStatusResult {
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
-struct ParsedUriResult {
+pub struct ParsedUriResult {
     config: ConnectionConfig,
     password: Option<String>,
 }
@@ -447,7 +414,7 @@ struct ParsedUriResult {
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "PageResult", optional_fields = nullable)]
-struct PageDatasetMeta {
+pub struct PageDatasetMeta {
     #[ts(type = "number")]
     dataset_id: u64,
     columns: Vec<ResultColumn>,
@@ -462,7 +429,7 @@ struct PageDatasetMeta {
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "QueryResultSet", optional_fields = nullable)]
-struct QueryResultDatasetMeta {
+pub struct QueryResultDatasetMeta {
     #[ts(type = "number | null")]
     dataset_id: Option<u64>,
     statement: String,
@@ -480,7 +447,7 @@ struct QueryResultDatasetMeta {
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "QueryExecution")]
-struct QueryExecutionMeta {
+pub struct QueryExecutionMeta {
     results: Vec<QueryResultDatasetMeta>,
     #[ts(type = "number")]
     total_elapsed_ms: u64,
@@ -492,27 +459,25 @@ pub struct NavidogConfig;
 
 #[module]
 impl NavidogConfig {
-    /// Loads saved connections, groups, and snippets as JSON.
-    pub fn load_store() -> Result<String, String> {
+    /// Loads saved connections, groups, and snippets.
+    pub fn load_store() -> Result<BridgeOut<StoreSnapshot>, String> {
         let store = ConfigStore::new(app_data_root());
-        let snapshot = StoreSnapshot {
+        Ok(BridgeOut(StoreSnapshot {
             groups: store.load_groups().map_err(|e| e.to_string())?,
             connections: store.load_connections().map_err(|e| e.to_string())?,
             snippets: store.load_snippets().map_err(|e| e.to_string())?,
-        };
-        to_json(&snapshot)
+        }))
     }
 
     /// Creates or updates a connection and optionally saves its secrets in OS keyring.
     pub fn save_connection(
-        config_json: String,
+        config: Bridge<ConnectionConfig>,
         db_password: Option<String>,
         ssh_secret: Option<String>,
-    ) -> Result<String, String> {
+    ) -> Result<Bridge<ConnectionConfig>, String> {
         let root = app_data_root();
         let store = ConfigStore::new(&root);
-        let mut cfg: ConnectionConfig =
-            serde_json::from_str(&config_json).map_err(|e| format!("invalid connection JSON: {e}"))?;
+        let mut cfg = config.0;
         if cfg.id.trim().is_empty() {
             cfg.id = Uuid::new_v4().to_string();
         }
@@ -540,7 +505,7 @@ impl NavidogConfig {
 
         let saved = cfg.clone();
         store.upsert_connection(cfg).map_err(|e| e.to_string())?;
-        to_json(&saved)
+        Ok(Bridge(saved))
     }
 
     /// Removes a connection and clears its stored credentials.
@@ -558,10 +523,9 @@ impl NavidogConfig {
     }
 
     /// Creates or updates a connection group (rejecting cyclic `parent_id` chains).
-    pub fn save_group(group_json: String) -> Result<String, String> {
+    pub fn save_group(group: Bridge<ConnectionGroup>) -> Result<Bridge<ConnectionGroup>, String> {
         let store = ConfigStore::new(app_data_root());
-        let mut group: ConnectionGroup =
-            serde_json::from_str(&group_json).map_err(|e| format!("invalid group JSON: {e}"))?;
+        let mut group = group.0;
         if group.id.trim().is_empty() {
             group.id = Uuid::new_v4().to_string();
         }
@@ -594,7 +558,7 @@ impl NavidogConfig {
             groups.push(group);
         }
         store.save_groups(&groups).map_err(|e| e.to_string())?;
-        to_json(&saved)
+        Ok(Bridge(saved))
     }
 
     /// Deletes a connection group and promotes its child groups & connections to its parent.
@@ -624,12 +588,12 @@ impl NavidogConfig {
     }
 
     /// Parses a MySQL, PostgreSQL, or SQLite URI into a draft connection config.
-    pub fn parse_uri(uri: String) -> Result<String, String> {
+    pub fn parse_uri(uri: String) -> Result<BridgeOut<ParsedUriResult>, String> {
         let parsed = parse_connection_uri(&uri).map_err(|e| e.to_string())?;
-        to_json(&ParsedUriResult {
+        Ok(BridgeOut(ParsedUriResult {
             config: parsed.config,
             password: parsed.password,
-        })
+        }))
     }
 
     /// Checks whether a connection has a saved password in the encrypted vault without prompting.
@@ -640,53 +604,55 @@ impl NavidogConfig {
     }
 
     /// Returns the secret vault's encryption mode (`"machine"` or `"master"`) and lock status.
-    pub fn vault_status() -> Result<String, String> {
+    pub fn vault_status() -> Result<BridgeOut<VaultStatus>, String> {
         let status = credential_vault().status().map_err(|e| e.to_string())?;
-        to_json(&status)
+        Ok(BridgeOut(status))
     }
 
     /// Unlocks a master-password-protected vault once for the current session.
-    pub fn unlock_vault(password: String) -> Result<String, String> {
+    pub fn unlock_vault(password: String) -> Result<BridgeOut<VaultStatus>, String> {
         let status = credential_vault()
             .unlock_master(&password)
             .map_err(|e| e.to_string())?;
-        to_json(&status)
+        Ok(BridgeOut(status))
     }
 
     /// Locks the vault in memory (clears cached key).
-    pub fn lock_vault() -> Result<String, String> {
+    pub fn lock_vault() -> Result<BridgeOut<VaultStatus>, String> {
         let status = credential_vault().lock().map_err(|e| e.to_string())?;
-        to_json(&status)
+        Ok(BridgeOut(status))
     }
 
     /// Sets or changes the single Master Password, re-encrypting all stored secrets atomically.
     pub fn set_master_password(
         new_password: String,
         current_password: Option<String>,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<VaultStatus>, String> {
         let status = credential_vault()
             .set_master_password(&new_password, current_password.as_deref())
             .map_err(|e| e.to_string())?;
-        to_json(&status)
+        Ok(BridgeOut(status))
     }
 
     /// Removes the Master Password and switches back to the single per-machine keychain key.
-    pub fn clear_master_password(current_password: Option<String>) -> Result<String, String> {
+    pub fn clear_master_password(
+        current_password: Option<String>,
+    ) -> Result<BridgeOut<VaultStatus>, String> {
         let status = credential_vault()
             .clear_master_password(current_password.as_deref())
             .map_err(|e| e.to_string())?;
-        to_json(&status)
+        Ok(BridgeOut(status))
     }
 
     /// Lists recent SQL execution history entries.
-    pub fn list_history(limit: u32) -> Result<String, String> {
+    pub fn list_history(limit: u32) -> Result<Vec<BridgeOut<SqlHistoryEntry>>, String> {
         let root = app_data_root();
         let mut state = history_state()
             .lock()
             .map_err(|_| "history lock poisoned".to_owned())?;
         ensure_history_loaded(&mut state, &root)?;
         let take = (limit as usize).min(state.entries.len());
-        to_json(&state.entries[..take])
+        Ok(state.entries[..take].iter().cloned().map(BridgeOut).collect())
     }
 
     /// Clears all SQL execution history.
@@ -702,10 +668,9 @@ impl NavidogConfig {
     }
 
     /// Saves or updates a reusable SQL snippet.
-    pub fn save_snippet(snippet_json: String) -> Result<String, String> {
+    pub fn save_snippet(snippet: Bridge<SqlSnippet>) -> Result<Bridge<SqlSnippet>, String> {
         let store = ConfigStore::new(app_data_root());
-        let mut snippet: SqlSnippet =
-            serde_json::from_str(&snippet_json).map_err(|e| format!("invalid snippet JSON: {e}"))?;
+        let mut snippet = snippet.0;
         if snippet.id.trim().is_empty() {
             snippet.id = Uuid::new_v4().to_string();
         }
@@ -717,7 +682,7 @@ impl NavidogConfig {
             snippets.push(snippet);
         }
         store.save_snippets(&snippets).map_err(|e| e.to_string())?;
-        to_json(&saved)
+        Ok(Bridge(saved))
     }
 
     /// Removes a saved SQL snippet.
@@ -735,9 +700,13 @@ impl NavidogConfig {
         connection_id: String,
         database: String,
         schema: Option<String>,
-    ) -> Result<String, String> {
+    ) -> Result<Vec<BridgeOut<SavedQueryFile>>, String> {
         let store = QueryStore::new(app_data_root());
-        to_json(&store.list(&connection_id, &database, schema.as_deref()))
+        Ok(store
+            .list(&connection_id, &database, schema.as_deref())
+            .into_iter()
+            .map(BridgeOut)
+            .collect())
     }
 
     /// Reads the SQL contents of a saved `.sql` query file.
@@ -760,12 +729,12 @@ impl NavidogConfig {
         schema: Option<String>,
         name: String,
         sql: String,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<SavedQueryFile>, String> {
         let store = QueryStore::new(app_data_root());
         let saved = store
             .write(&connection_id, &database, schema.as_deref(), &name, &sql)
             .map_err(|e| e.to_string())?;
-        to_json(&saved)
+        Ok(BridgeOut(saved))
     }
 
     /// Deletes a saved `.sql` query file.
@@ -788,7 +757,7 @@ impl NavidogConfig {
         schema: Option<String>,
         old_name: String,
         new_name: String,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<SavedQueryFile>, String> {
         let store = QueryStore::new(app_data_root());
         let renamed = store
             .rename(
@@ -799,7 +768,7 @@ impl NavidogConfig {
                 &new_name,
             )
             .map_err(|e| e.to_string())?;
-        to_json(&renamed)
+        Ok(BridgeOut(renamed))
     }
 
     /// Duplicates a saved `.sql` query file to `<name>_copyN.sql`.
@@ -808,12 +777,12 @@ impl NavidogConfig {
         database: String,
         schema: Option<String>,
         name: String,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<SavedQueryFile>, String> {
         let store = QueryStore::new(app_data_root());
         let copy = store
             .duplicate(&connection_id, &database, schema.as_deref(), &name)
             .map_err(|e| e.to_string())?;
-        to_json(&copy)
+        Ok(BridgeOut(copy))
     }
 }
 
@@ -825,14 +794,13 @@ pub struct NavidogDb;
 impl NavidogDb {
     /// Tests a connection config without persisting it to the active pool.
     pub async fn test_connection(
-        config_json: String,
+        config: Bridge<ConnectionConfig>,
         db_password: Option<String>,
         ssh_secret: Option<String>,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<ConnectionStatusResult>, String> {
         let root = app_data_root();
+        let cfg = config.0;
         run_bg(async move {
-            let cfg: ConnectionConfig = serde_json::from_str(&config_json)
-                .map_err(|e| format!("invalid connection JSON: {e}"))?;
             let creds = open_credential_store(&root);
             let resolved_pwd = match db_password.filter(|s| !s.is_empty()) {
                 Some(p) => Some(p),
@@ -864,12 +832,12 @@ impl NavidogDb {
                 .server_version()
                 .await
                 .unwrap_or_else(|_| cfg.dialect.display_name().to_owned());
-            to_json(&ConnectionStatusResult {
+            Ok(BridgeOut(ConnectionStatusResult {
                 ok: true,
                 version,
                 latency_ms,
                 dialect: cfg.dialect,
-            })
+            }))
         })
         .await
     }
@@ -879,7 +847,7 @@ impl NavidogDb {
         connection_id: String,
         db_password: Option<String>,
         ssh_secret: Option<String>,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<ConnectionStatusResult>, String> {
         let root = app_data_root();
         run_bg(async move {
             let store = ConfigStore::new(&root);
@@ -939,12 +907,12 @@ impl NavidogDb {
                 );
             }
 
-            to_json(&ConnectionStatusResult {
+            Ok(BridgeOut(ConnectionStatusResult {
                 ok: true,
                 version,
                 latency_ms,
                 dialect: cfg.dialect,
-            })
+            }))
         })
         .await
     }
@@ -967,11 +935,13 @@ impl NavidogDb {
     }
 
     /// Lists databases available on the connected server.
-    pub async fn list_databases(connection_id: String) -> Result<String, String> {
+    pub async fn list_databases(
+        connection_id: String,
+    ) -> Result<Vec<BridgeOut<DatabaseInfo>>, String> {
         let session = get_session(&connection_id)?;
         run_bg(async move {
             let dbs = session.list_databases().await.map_err(|e| format!("{e:#}"))?;
-            to_json(&dbs)
+            Ok(dbs.into_iter().map(BridgeOut).collect())
         })
         .await
     }
@@ -980,14 +950,14 @@ impl NavidogDb {
     pub async fn list_schemas(
         connection_id: String,
         database: Option<String>,
-    ) -> Result<String, String> {
+    ) -> Result<Vec<BridgeOut<SchemaInfo>>, String> {
         let session = get_session(&connection_id)?;
         run_bg(async move {
             let schemas = session
                 .list_schemas(database.as_deref())
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            to_json(&schemas)
+            Ok(schemas.into_iter().map(BridgeOut).collect())
         })
         .await
     }
@@ -997,16 +967,16 @@ impl NavidogDb {
         connection_id: String,
         database: Option<String>,
         schema: Option<String>,
-        kind: String,
-    ) -> Result<String, String> {
+        kind: Bridge<ObjectKind>,
+    ) -> Result<Vec<BridgeOut<ObjectSummary>>, String> {
         let session = get_session(&connection_id)?;
-        let obj_kind = parse_object_kind(&kind)?;
+        let obj_kind = kind.0;
         run_bg(async move {
             let items = session
                 .list_objects(database.as_deref(), schema.as_deref(), obj_kind)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            to_json(&items)
+            Ok(items.into_iter().map(BridgeOut).collect())
         })
         .await
     }
@@ -1017,7 +987,7 @@ impl NavidogDb {
         database: Option<String>,
         schema: Option<String>,
         table: String,
-    ) -> Result<String, String> {
+    ) -> Result<Bridge<TableMetadata>, String> {
         let (session_id, session) = get_session_with_id(&connection_id)?;
         run_bg(async move {
             let meta_gen = meta_cache_generation(&connection_id);
@@ -1034,7 +1004,7 @@ impl NavidogDb {
                 meta.clone(),
                 meta_gen,
             );
-            to_json(&meta)
+            Ok(Bridge(meta))
         })
         .await
     }
@@ -1044,11 +1014,11 @@ impl NavidogDb {
         connection_id: String,
         database: Option<String>,
         schema: Option<String>,
-        kind: String,
+        kind: Bridge<ObjectKind>,
         name: String,
     ) -> Result<String, String> {
         let session = get_session(&connection_id)?;
-        let obj_kind = parse_object_kind(&kind)?;
+        let obj_kind = kind.0;
         run_bg(async move {
             session
                 .object_ddl(database.as_deref(), schema.as_deref(), obj_kind, &name)
@@ -1059,14 +1029,13 @@ impl NavidogDb {
     }
 
     /// Reads a paginated, filtered, multi-sorted page into the in-process Rust dataset store
-    /// and returns lightweight metadata (no row payload crosses JSON/JS).
+    /// and returns lightweight metadata (no row payload crosses JS).
     pub async fn read_page(
         connection_id: String,
-        request_json: String,
-    ) -> Result<String, String> {
+        request: Bridge<TableReadRequest>,
+    ) -> Result<BridgeOut<PageDatasetMeta>, String> {
         let (session_id, session) = get_session_with_id(&connection_id)?;
-        let req: TableReadRequest =
-            serde_json::from_str(&request_json).map_err(|e| format!("invalid page request: {e}"))?;
+        let req = request.0;
         run_bg(async move {
             let cached_meta = match get_cached_table_meta(
                 &connection_id,
@@ -1103,50 +1072,45 @@ impl NavidogDb {
             let row_count = page.rows.len();
             let columns = page.columns.clone();
             let dataset_id = insert_dataset(GridDataset::new(page.columns, page.rows));
-            to_json(&PageDatasetMeta {
+            Ok(BridgeOut(PageDatasetMeta {
                 dataset_id,
                 columns,
                 row_count,
                 total_rows: page.total_rows,
                 elapsed_ms: page.elapsed_ms,
                 executed_sql: page.executed_sql,
-            })
+            }))
         })
         .await
     }
 
     /// Previews dialect-accurate SQL statements for staged Table Viewer edits without executing.
     pub fn preview_changes(
-        dialect: String,
+        dialect: Bridge<Dialect>,
         schema: Option<String>,
         table: String,
-        changes_json: String,
-    ) -> Result<String, String> {
-        let d = parse_dialect(&dialect)?;
-        let changes: Vec<RowChange> =
-            serde_json::from_str(&changes_json).map_err(|e| format!("invalid row changes: {e}"))?;
-        let stmts = build_row_change_sql(d, schema.as_deref(), &table, &changes)
-            .map_err(|e| format!("{e:#}"))?;
-        to_json(&stmts)
+        changes: Vec<Bridge<RowChange>>,
+    ) -> Result<Vec<String>, String> {
+        let changes: Vec<RowChange> = changes.into_iter().map(|c| c.0).collect();
+        build_row_change_sql(dialect.0, schema.as_deref(), &table, &changes)
+            .map_err(|e| format!("{e:#}"))
     }
 
     /// Previews dialect-accurate SQL statements directly from a Rust `GridDataset`.
     pub fn preview_dataset_changes(
         dataset_id: u64,
-        dialect: String,
+        dialect: Bridge<Dialect>,
         schema: Option<String>,
         table: String,
-    ) -> Result<String, String> {
-        let d = parse_dialect(&dialect)?;
+    ) -> Result<Vec<String>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let changes = ds
             .read()
             .map_err(|_| "dataset lock poisoned".to_owned())?
             .build_row_changes();
-        let stmts = build_row_change_sql(d, schema.as_deref(), &table, &changes)
-            .map_err(|e| format!("{e:#}"))?;
-        to_json(&stmts)
+        build_row_change_sql(dialect.0, schema.as_deref(), &table, &changes)
+            .map_err(|e| format!("{e:#}"))
     }
 
     /// Applies staged Table Viewer edits inside a single database transaction.
@@ -1155,17 +1119,15 @@ impl NavidogDb {
         database: Option<String>,
         schema: Option<String>,
         table: String,
-        changes_json: String,
-    ) -> Result<String, String> {
+        changes: Vec<Bridge<RowChange>>,
+    ) -> Result<Vec<String>, String> {
         let session = get_session(&connection_id)?;
-        let changes: Vec<RowChange> =
-            serde_json::from_str(&changes_json).map_err(|e| format!("invalid row changes: {e}"))?;
+        let changes: Vec<RowChange> = changes.into_iter().map(|c| c.0).collect();
         run_bg(async move {
-            let executed = session
+            session
                 .apply_changes(database.as_deref(), schema.as_deref(), &table, &changes)
                 .await
-                .map_err(|e| format!("{e:#}"))?;
-            to_json(&executed)
+                .map_err(|e| format!("{e:#}"))
         })
         .await
     }
@@ -1177,7 +1139,7 @@ impl NavidogDb {
         database: Option<String>,
         schema: Option<String>,
         table: String,
-    ) -> Result<String, String> {
+    ) -> Result<Vec<String>, String> {
         let session = get_session(&connection_id)?;
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
@@ -1195,7 +1157,7 @@ impl NavidogDb {
             if let Ok(mut guard) = ds.write() {
                 guard.mark_changes_applied();
             }
-            to_json(&executed)
+            Ok(executed)
         })
         .await
     }
@@ -1206,7 +1168,7 @@ impl NavidogDb {
         connection_id: String,
         database: Option<String>,
         sql: String,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<QueryExecutionMeta>, String> {
         let (session_id, conn_name, dialect, session) = get_active(&connection_id)?;
         let root = app_data_root();
         let conn_id_for_log = connection_id.clone();
@@ -1319,10 +1281,10 @@ impl NavidogDb {
                             }
                         })
                         .collect();
-                    to_json(&QueryExecutionMeta {
+                    Ok(BridgeOut(QueryExecutionMeta {
                         results: meta_results,
                         total_elapsed_ms: exec.total_elapsed_ms,
-                    })
+                    }))
                 }
                 Err(err) => {
                     let msg = format!("{err:#}");
@@ -1350,7 +1312,7 @@ impl NavidogDb {
         connection_id: String,
         database: Option<String>,
         sql: String,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<QueryResultDatasetMeta>, String> {
         let session = get_session(&connection_id)?;
         run_bg(async move {
             let plan = session
@@ -1364,7 +1326,7 @@ impl NavidogDb {
             } else {
                 None
             };
-            to_json(&QueryResultDatasetMeta {
+            Ok(BridgeOut(QueryResultDatasetMeta {
                 dataset_id,
                 statement: plan.statement,
                 columns,
@@ -1374,7 +1336,7 @@ impl NavidogDb {
                 message: plan.message,
                 editable_table: plan.editable_table,
                 editable_schema: plan.editable_schema,
-            })
+            }))
         })
         .await
     }
@@ -1409,16 +1371,16 @@ impl NavidogDb {
         database: Option<String>,
         schema: Option<String>,
         table: String,
-        action: String,
-    ) -> Result<String, String> {
+        action: Bridge<MaintenanceAction>,
+    ) -> Result<BridgeOut<MaintenanceOutput>, String> {
         let session = get_session(&connection_id)?;
-        let act = parse_maintenance_action(&action)?;
+        let act = action.0;
         run_bg(async move {
             let out = session
                 .maintain_table(database.as_deref(), schema.as_deref(), &table, act)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            to_json(&out)
+            Ok(BridgeOut(out))
         })
         .await
     }
@@ -1462,11 +1424,11 @@ impl NavidogDb {
         connection_id: String,
         database: Option<String>,
         schema: Option<String>,
-        kind: String,
+        kind: Bridge<ObjectKind>,
         name: String,
     ) -> Result<(), String> {
         let session = get_session(&connection_id)?;
-        let obj_kind = parse_object_kind(&kind)?;
+        let obj_kind = kind.0;
         run_bg(async move {
             session
                 .drop_object(database.as_deref(), schema.as_deref(), obj_kind, &name)
@@ -1483,12 +1445,12 @@ impl NavidogDb {
         connection_id: String,
         database: Option<String>,
         schema: Option<String>,
-        kind: String,
+        kind: Bridge<ObjectKind>,
         old_name: String,
         new_name: String,
     ) -> Result<(), String> {
         let session = get_session(&connection_id)?;
-        let obj_kind = parse_object_kind(&kind)?;
+        let obj_kind = kind.0;
         run_bg(async move {
             session
                 .rename_object(
@@ -1579,61 +1541,70 @@ impl NavidogDataset {
     }
 
     /// Returns lightweight row count and pending staged-edit counts for a dataset.
-    pub fn stats(dataset_id: u64) -> Result<String, String> {
+    pub fn stats(dataset_id: u64) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let guard = ds
             .read()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
-        to_json(&guard.stats())
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Reads one typed `CellValue` on demand.
-    pub fn get_cell(dataset_id: u64, row: u32, col: u32) -> Result<String, String> {
+    pub fn get_cell(
+        dataset_id: u64,
+        row: u32,
+        col: u32,
+    ) -> Result<Option<Bridge<CellValue>>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let guard = ds
             .read()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
-        to_json(&guard.cell(row as usize, col as usize))
+        Ok(guard.cell(row as usize, col as usize).cloned().map(Bridge))
     }
 
     /// Reads lossless cell text, kind, and raw bytes (if binary) without JS numeric rounding.
-    pub fn get_cell_detail(dataset_id: u64, row: u32, col: u32) -> Result<String, String> {
+    pub fn get_cell_detail(
+        dataset_id: u64,
+        row: u32,
+        col: u32,
+    ) -> Result<Option<BridgeOut<DatasetCellDetail>>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let guard = ds
             .read()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
-        to_json(&guard.cell_detail(row as usize, col as usize))
+        Ok(guard.cell_detail(row as usize, col as usize).map(BridgeOut))
     }
 
     /// Reads one row's values, original values, dirty columns, and delete status (Inspector Row Details).
-    pub fn get_row_snapshot(dataset_id: u64, row: u32) -> Result<String, String> {
+    pub fn get_row_snapshot(
+        dataset_id: u64,
+        row: u32,
+    ) -> Result<Option<BridgeOut<DatasetRowSnapshot>>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let guard = ds
             .read()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
-        to_json(&guard.row_snapshot(row as usize))
+        Ok(guard.row_snapshot(row as usize).map(BridgeOut))
     }
 
-    /// Sets a single cell to a typed `CellValue` JSON payload and returns updated `DatasetStats`.
+    /// Sets a single cell to a typed `CellValue` and returns updated `DatasetStats`.
     pub fn set_cell(
         dataset_id: u64,
         row: u32,
         col: u32,
-        value_json: String,
-    ) -> Result<String, String> {
+        value: Bridge<CellValue>,
+    ) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
-        let value: CellValue = serde_json::from_str(&value_json)
-            .map_err(|e| format!("invalid cell value JSON: {e}"))?;
         let mut guard = ds
             .write()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
-        guard.set_cell_value(row as usize, col as usize, value);
-        to_json(&guard.stats())
+        guard.set_cell_value(row as usize, col as usize, value.0);
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Commits raw text input into a single cell (preserving SQL/existing type) and returns `DatasetStats`.
@@ -1642,36 +1613,36 @@ impl NavidogDataset {
         row: u32,
         col: u32,
         text: String,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let mut guard = ds
             .write()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
         guard.set_cell_from_input(row as usize, col as usize, &text);
-        to_json(&guard.stats())
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Appends a blank pending insert row and returns updated `DatasetStats`.
-    pub fn add_row(dataset_id: u64) -> Result<String, String> {
+    pub fn add_row(dataset_id: u64) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let mut guard = ds
             .write()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
         guard.add_empty_row();
-        to_json(&guard.stats())
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Duplicates an existing row into pending inserts and returns updated `DatasetStats`.
-    pub fn duplicate_row(dataset_id: u64, row: u32) -> Result<String, String> {
+    pub fn duplicate_row(dataset_id: u64, row: u32) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let mut guard = ds
             .write()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
         guard.duplicate_row(row as usize);
-        to_json(&guard.stats())
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Marks or toggles row deletion (and drops pending inserted rows), returning `DatasetStats`.
@@ -1679,7 +1650,7 @@ impl NavidogDataset {
         dataset_id: u64,
         rows: Vec<u32>,
         toggle: bool,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let indices: Vec<usize> = rows.into_iter().map(|r| r as usize).collect();
@@ -1687,18 +1658,18 @@ impl NavidogDataset {
             .write()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
         guard.delete_rows(&indices, toggle);
-        to_json(&guard.stats())
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Discards all staged edits, pending inserts, and pending deletes, returning `DatasetStats`.
-    pub fn discard_changes(dataset_id: u64) -> Result<String, String> {
+    pub fn discard_changes(dataset_id: u64) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let mut guard = ds
             .write()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
         guard.discard_changes();
-        to_json(&guard.stats())
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Applies a TSV clipboard matrix directly into the dataset in Rust and returns `DatasetStats`.
@@ -1709,7 +1680,7 @@ impl NavidogDataset {
         anchor_col: u32,
         display_to_orig: Vec<u32>,
         treat_null_literal: bool,
-    ) -> Result<String, String> {
+    ) -> Result<BridgeOut<DatasetStats>, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let map: Vec<usize> = display_to_orig.into_iter().map(|c| c as usize).collect();
@@ -1723,7 +1694,7 @@ impl NavidogDataset {
             &map,
             treat_null_literal,
         );
-        to_json(&guard.stats())
+        Ok(BridgeOut(guard.stats()))
     }
 
     /// Formats a rectangular selection (`tsv`, `csv`, `json`, `insert`) directly from Rust memory.
@@ -1732,17 +1703,23 @@ impl NavidogDataset {
         format: String,
         rows: Vec<u32>,
         cols: Vec<u32>,
-        dialect: String,
+        dialect: Bridge<Dialect>,
         table: String,
     ) -> Result<String, String> {
         let ds = get_dataset(dataset_id)
             .ok_or_else(|| format!("dataset {dataset_id} not found"))?;
         let row_indices: Vec<usize> = rows.into_iter().map(|r| r as usize).collect();
         let col_indices: Vec<usize> = cols.into_iter().map(|c| c as usize).collect();
+        let dialect_str = match dialect.0 {
+            Dialect::MySql => "mysql",
+            Dialect::MariaDb => "mariadb",
+            Dialect::Postgres => "postgres",
+            Dialect::Sqlite => "sqlite",
+        };
         let guard = ds
             .read()
             .map_err(|_| "dataset lock poisoned".to_owned())?;
-        Ok(guard.format_selection(&format, &row_indices, &col_indices, &dialect, &table))
+        Ok(guard.format_selection(&format, &row_indices, &col_indices, dialect_str, &table))
     }
 }
 
@@ -1753,44 +1730,49 @@ pub struct NavidogSql;
 #[module]
 impl NavidogSql {
     /// Splits a SQL script into individual statements with byte offsets.
-    pub fn split_statements(dialect: String, sql: String) -> Result<String, String> {
-        let d = parse_dialect(&dialect)?;
-        to_json(&split_statements(d, &sql))
+    pub fn split_statements(
+        dialect: Bridge<Dialect>,
+        sql: String,
+    ) -> Result<Vec<BridgeOut<SqlStatement>>, String> {
+        Ok(split_statements(dialect.0, &sql)
+            .into_iter()
+            .map(BridgeOut)
+            .collect())
     }
 
     /// Returns the statement enclosing `offset`, or `null` if none.
     pub fn statement_at_offset(
-        dialect: String,
+        dialect: Bridge<Dialect>,
         sql: String,
         offset: u32,
-    ) -> Result<String, String> {
-        let d = parse_dialect(&dialect)?;
-        to_json(&statement_at_offset(d, &sql, offset as usize))
+    ) -> Result<Option<BridgeOut<SqlStatement>>, String> {
+        Ok(statement_at_offset(dialect.0, &sql, offset as usize).map(BridgeOut))
     }
 
     /// Formats a SQL script with normalized keyword casing and clause line breaks.
-    pub fn format(dialect: String, sql: String) -> Result<String, String> {
-        let d = parse_dialect(&dialect)?;
-        Ok(format_sql(d, &sql))
+    pub fn format(dialect: Bridge<Dialect>, sql: String) -> Result<String, String> {
+        Ok(format_sql(dialect.0, &sql))
     }
 
     /// Computes context-aware SQL completion candidates at `offset`.
     pub fn complete(
-        dialect: String,
+        dialect: Bridge<Dialect>,
         sql: String,
         offset: u32,
-        catalog_json: String,
-    ) -> Result<String, String> {
-        let d = parse_dialect(&dialect)?;
-        let catalog: CompletionCatalog =
-            serde_json::from_str(&catalog_json).unwrap_or_default();
-        to_json(&complete_sql(d, &sql, offset as usize, &catalog))
+        catalog: Bridge<CompletionCatalog>,
+    ) -> Result<Vec<BridgeOut<CompletionItem>>, String> {
+        Ok(complete_sql(dialect.0, &sql, offset as usize, &catalog.0)
+            .into_iter()
+            .map(BridgeOut)
+            .collect())
     }
 
     /// Classifies the execution risk level (`read-only`, `dml-write`, `ddl`, `destructive`) of SQL statements.
-    pub fn classify_risk(dialect: String, sql: String) -> Result<String, String> {
-        let d = parse_dialect(&dialect)?;
-        to_json(&classify_sql_risk(d, &sql))
+    pub fn classify_risk(
+        dialect: Bridge<Dialect>,
+        sql: String,
+    ) -> Result<BridgeOut<SqlRiskClassification>, String> {
+        Ok(BridgeOut(classify_sql_risk(dialect.0, &sql)))
     }
 }
 
@@ -1843,20 +1825,22 @@ pub struct NavidogAi;
 #[module]
 impl NavidogAi {
     /// Lists all configured AI provider profiles with `hasApiKey` populated from the vault.
-    pub fn list_profiles() -> Result<String, String> {
+    pub fn list_profiles() -> Result<Vec<Bridge<AiProfile>>, String> {
         let store = AiStore::new(app_data_root());
         let profiles = store.load_profiles().map_err(|e| format!("{e:#}"))?;
-        to_json(&enrich_ai_profiles(profiles))
+        Ok(enrich_ai_profiles(profiles)
+            .into_iter()
+            .map(Bridge)
+            .collect())
     }
 
     /// Saves or updates an AI provider profile and optionally stores or clears its API key in the secret vault.
     pub fn save_profile(
-        profile_json: String,
+        profile: Bridge<AiProfile>,
         api_key: Option<String>,
         clear_api_key: bool,
-    ) -> Result<String, String> {
-        let mut profile: AiProfile =
-            serde_json::from_str(&profile_json).map_err(|e| format!("invalid AI profile: {e}"))?;
+    ) -> Result<Vec<Bridge<AiProfile>>, String> {
+        let mut profile = profile.0;
         if profile.id.trim().is_empty() {
             profile.id = Uuid::new_v4().to_string();
         }
@@ -1882,7 +1866,12 @@ impl NavidogAi {
                 vault.delete_named_secret(&slot).map_err(format_vault_err)?;
             }
             match store.upsert_profile(profile) {
-                Ok(updated) => return to_json(&enrich_ai_profiles(updated)),
+                Ok(updated) => {
+                    return Ok(enrich_ai_profiles(updated)
+                        .into_iter()
+                        .map(Bridge)
+                        .collect());
+                }
                 Err(err) => {
                     if let Some(old) = prev_key {
                         if let Err(restore_err) = vault.set_named_secret(&slot, &old) {
@@ -1909,7 +1898,10 @@ impl NavidogAi {
                 .map_err(format_vault_err)?;
         }
         match store.upsert_profile(profile) {
-            Ok(updated) => to_json(&enrich_ai_profiles(updated)),
+            Ok(updated) => Ok(enrich_ai_profiles(updated)
+                .into_iter()
+                .map(Bridge)
+                .collect()),
             Err(err) => {
                 if new_key.is_some() {
                     if let Some(old) = prev_key {
@@ -1924,7 +1916,7 @@ impl NavidogAi {
     }
 
     /// Deletes an AI provider profile and its stored API key.
-    pub fn delete_profile(id: String) -> Result<String, String> {
+    pub fn delete_profile(id: String) -> Result<Vec<Bridge<AiProfile>>, String> {
         let store = AiStore::new(app_data_root());
         let slot = ai_profile_secret_slot(&id);
         // Fail before deleting the profile if the vault cannot remove the stored key (idempotent if absent).
@@ -1939,70 +1931,72 @@ impl NavidogAi {
             settings.active_model = updated.first().map(|p| p.primary_model().to_owned());
             let _ = store.save_settings(&settings);
         }
-        to_json(&enrich_ai_profiles(updated))
+        Ok(enrich_ai_profiles(updated)
+            .into_iter()
+            .map(Bridge)
+            .collect())
     }
 
     /// Loads global AI assistant settings.
-    pub fn get_settings() -> Result<String, String> {
+    pub fn get_settings() -> Result<Bridge<AiSettingsConfig>, String> {
         let store = AiStore::new(app_data_root());
         let settings = store.load_settings().map_err(|e| format!("{e:#}"))?;
-        to_json(&settings)
+        Ok(Bridge(settings))
     }
 
     /// Saves global AI assistant settings.
-    pub fn save_settings(settings_json: String) -> Result<(), String> {
-        let settings: AiSettingsConfig = serde_json::from_str(&settings_json)
-            .map_err(|e| format!("invalid AI settings: {e}"))?;
+    pub fn save_settings(settings: Bridge<AiSettingsConfig>) -> Result<(), String> {
         let store = AiStore::new(app_data_root());
-        store.save_settings(&settings).map_err(|e| format!("{e:#}"))
+        store
+            .save_settings(&settings.0)
+            .map_err(|e| format!("{e:#}"))
     }
 
     /// Tests connectivity and credentials for an AI profile.
     pub async fn test_profile(
-        profile_json: String,
+        profile: Bridge<AiProfile>,
         api_key_override: Option<String>,
-    ) -> Result<String, String> {
-        let profile: AiProfile =
-            serde_json::from_str(&profile_json).map_err(|e| format!("invalid AI profile: {e}"))?;
+    ) -> Result<BridgeOut<AiTestResult>, String> {
+        let profile = profile.0;
         let api_key = resolve_profile_api_key(&profile, api_key_override)?;
         run_bg(async move {
             let res = test_profile(&profile, api_key).await;
-            to_json(&res)
+            Ok(BridgeOut(res))
         })
         .await
     }
 
     /// Dynamically fetches available model names for an AI profile, falling back to built-in presets.
     pub async fn fetch_models(
-        profile_json: String,
+        profile: Bridge<AiProfile>,
         api_key_override: Option<String>,
-    ) -> Result<String, String> {
-        let profile: AiProfile =
-            serde_json::from_str(&profile_json).map_err(|e| format!("invalid AI profile: {e}"))?;
+    ) -> Result<Vec<String>, String> {
+        let profile = profile.0;
         let api_key = resolve_profile_api_key(&profile, api_key_override)?;
         run_bg(async move {
-            let models = fetch_models(&profile, api_key)
+            fetch_models(&profile, api_key)
                 .await
-                .map_err(|e| format!("{e:#}"))?;
-            to_json(&models)
+                .map_err(|e| format!("{e:#}"))
         })
         .await
     }
 
     /// Lists persisted conversation headers scoped to a connection id (or `"__global__"`).
-    pub fn list_conversations(connection_id: String) -> Result<String, String> {
+    pub fn list_conversations(
+        connection_id: String,
+    ) -> Result<Vec<BridgeOut<AiConversationSummary>>, String> {
         let store = AiStore::new(app_data_root());
         let list = store
             .list_conversations(&connection_id)
             .map_err(|e| format!("{e:#}"))?;
-        to_json(&list)
+        Ok(list.into_iter().map(BridgeOut).collect())
     }
 
     /// Loads a full persisted AI conversation by id.
-    pub fn load_conversation(id: String) -> Result<String, String> {
+    pub fn load_conversation(id: String) -> Result<Option<BridgeOut<AiConversation>>, String> {
         let store = AiStore::new(app_data_root());
         let conv = store.load_conversation(&id).map_err(|e| format!("{e:#}"))?;
-        to_json(&conv)
+        Ok(conv.map(BridgeOut))
     }
 
     /// Deletes a single persisted AI conversation by id.
@@ -2019,14 +2013,13 @@ impl NavidogAi {
             .map_err(|e| format!("{e:#}"))
     }
 
-    /// Executes one streaming AI turn (and Agent tool loop when enabled), pushing JSON events to `on_event`.
+    /// Executes one streaming AI turn (and Agent tool loop when enabled), pushing typed events to `on_event`.
     pub async fn run_turn(
         run_id: String,
-        request_json: String,
-        #[args(eventJson)] on_event: Callback<String>,
-    ) -> Result<String, String> {
-        let mut req: AiTurnRequest = serde_json::from_str(&request_json)
-            .map_err(|e| format!("invalid AI turn request: {e}"))?;
+        request: Bridge<AiTurnRequest>,
+        #[args(event)] on_event: Callback<Bridge<AiStreamEvent>>,
+    ) -> Result<(), String> {
+        let mut req = request.0;
         let root = app_data_root();
         let ai_store = AiStore::new(&root);
         let settings = ai_store.load_settings().map_err(|e| format!("{e:#}"))?;
@@ -2080,12 +2073,10 @@ impl NavidogAi {
             runs.insert(run_id.clone(), cancel.clone());
         }
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<AiStreamEvent>();
         let emit_tx = tx.clone();
         let emit: navidog_ai::EventSink = Arc::new(move |ev: AiStreamEvent| {
-            if let Ok(json) = serde_json::to_string(&ev) {
-                let _ = emit_tx.send(json);
-            }
+            let _ = emit_tx.send(ev);
         });
 
         let register_approval: navidog_ai::ApprovalRegistrar = Arc::new(|approval_id: String| {
@@ -2134,15 +2125,15 @@ impl NavidogAi {
         });
 
         // Pump events onto the NSH engine thread in real time so UI receives streaming chunks.
-        while let Some(ev_json) = rx.recv().await {
-            on_event.post(ev_json);
+        while let Some(ev) = rx.recv().await {
+            on_event.post(Bridge(ev));
         }
 
         let _ = bg_handle.await;
         if let Ok(mut runs) = active_ai_runs().lock() {
             runs.remove(&run_id);
         }
-        Ok("ok".to_owned())
+        Ok(())
     }
 
     /// Cancels an in-flight AI streaming turn immediately.
@@ -2174,43 +2165,27 @@ pub struct NavidogSchema;
 impl NavidogSchema {
     /// Diffs an optional existing `TableMetadata` against a `TableDraft` and returns a `SchemaDiffPlan`.
     pub fn diff_table(
-        before_json: Option<String>,
-        after_json: String,
-    ) -> Result<String, String> {
-        let before: Option<TableMetadata> = match before_json.filter(|s| !s.trim().is_empty()) {
-            Some(raw) => Some(
-                serde_json::from_str(&raw)
-                    .map_err(|e| format!("invalid existing table metadata: {e}"))?,
-            ),
-            None => None,
-        };
-        let after: TableDraft = serde_json::from_str(&after_json)
-            .map_err(|e| format!("invalid table draft: {e}"))?;
-        let plan = diff_table_draft(before.as_ref(), &after).map_err(|e| format!("{e:#}"))?;
-        to_json(&plan)
+        before: Option<Bridge<TableMetadata>>,
+        after: Bridge<TableDraft>,
+    ) -> Result<BridgeOut<SchemaDiffPlan>, String> {
+        let before = before.map(|b| b.0);
+        let plan = diff_table_draft(before.as_ref(), &after.0).map_err(|e| format!("{e:#}"))?;
+        Ok(BridgeOut(plan))
     }
 
     /// Applies a `TableDraft` diff plan to an active database connection.
     pub async fn apply_table_draft(
         connection_id: String,
         database: Option<String>,
-        before_json: Option<String>,
-        after_json: String,
-    ) -> Result<String, String> {
+        before: Option<Bridge<TableMetadata>>,
+        after: Bridge<TableDraft>,
+    ) -> Result<BridgeOut<SchemaDiffPlan>, String> {
         let session = get_session(&connection_id)?;
-        let before: Option<TableMetadata> = match before_json.filter(|s| !s.trim().is_empty()) {
-            Some(raw) => Some(
-                serde_json::from_str(&raw)
-                    .map_err(|e| format!("invalid existing table metadata: {e}"))?,
-            ),
-            None => None,
-        };
-        let after: TableDraft = serde_json::from_str(&after_json)
-            .map_err(|e| format!("invalid table draft: {e}"))?;
-        let plan = diff_table_draft(before.as_ref(), &after).map_err(|e| format!("{e:#}"))?;
+        let before = before.map(|b| b.0);
+        let plan = diff_table_draft(before.as_ref(), &after.0).map_err(|e| format!("{e:#}"))?;
         run_bg(async move {
             if plan.statements.is_empty() {
-                return to_json(&plan);
+                return Ok(BridgeOut(plan));
             }
             let script = plan.statements.join("\n");
             let res = session
@@ -2219,7 +2194,7 @@ impl NavidogSchema {
                 .map_err(|e| format!("{e:#}"));
             invalidate_connection_meta_cache(&connection_id);
             res?;
-            to_json(&plan)
+            Ok(BridgeOut(plan))
         })
         .await
     }
@@ -2249,6 +2224,7 @@ mod tests {
             comment: None,
         }
     }
+
 
     #[test]
     fn table_meta_cache_rejects_stale_session_even_with_current_generation() {
