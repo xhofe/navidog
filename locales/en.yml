@@ -429,38 +429,80 @@ designer:
   col_name: Column Name
   col_type: Data Type
   col_length: Length
+  col_scale: Decimal
+  col_unique: Unique
+  col_not_null: Not Null
+  col_key: Key
+  col_identity: Identity
+  col_identity_none: None
+  col_identity_by_default: By Default
+  col_identity_always: Always
+  col_unsigned: Unsigned
+  col_type_schema: Type Schema
+  col_type_custom: Custom type…
+  col_type_done: Done
+  col_type_invalid: Invalid type for this dialect
+  columns_count: "%{count} column(s)"
   col_nullable: Nullable
   col_pk: Primary Key
   col_auto_inc: Auto Inc
   col_default: Default
   col_comment: Comment
-  add_column: Add Column
+  add_column: Add Field
+  insert_column: Insert Field
+  delete_column: Delete Field
+  field_properties: Field Properties
   move_up: Move Up
   move_down: Move Down
   idx_name: Index Name
   idx_columns: Columns
   idx_unique: Unique
   idx_method: Method
+  idx_include: INCLUDE Columns
+  idx_predicate: WHERE Predicate
+  idx_constraint: Constraint
+  idx_properties: Index Properties
+  idx_primary_managed: Managed via Columns tab
+  indexes_count: "%{count} index(es)"
   add_index: Add Index
   fk_name: Constraint Name
   fk_columns: Columns
+  fk_ref_schema: Ref Schema
   fk_ref_table: Referenced Table
   fk_ref_columns: Referenced Columns
   fk_on_update: On Update
   fk_on_delete: On Delete
+  fk_properties: Foreign Key Properties
+  fks_count: "%{count} foreign key(s)"
   add_fk: Add Foreign Key
+  pick_columns: Pick Columns
+  select_table: Select table…
+  select_schema: Select schema…
+  no_columns_available: No columns available
   check_name: Check Name
   check_expr: Expression
+  check_properties: Check Properties
+  checks_count: "%{count} check(s)"
   add_check: Add Check
   trigger_name: Trigger Name
   trigger_timing: Timing
   trigger_event: Event
-  trigger_body: Body
+  trigger_body: Definition
+  trigger_properties: Trigger Definition
+  triggers_count: "%{count} trigger(s)"
   add_trigger: Add Trigger
   table_name_label: Table Name
   table_engine_label: Engine
   table_charset_label: Charset
+  table_collation_label: Collation
+  table_owner_label: Owner
   table_comment_label: Table Comment
+  copy_sql: Copy SQL
+  applied_statements: "Applied %{count} DDL statement(s)."
+  empty_indexes: No indexes defined yet.
+  empty_fks: No foreign keys defined yet.
+  empty_checks: No check constraints defined yet.
+  empty_triggers: No triggers defined yet.
   no_ddl_changes: No schema changes detected.
   sqlite_rebuild_notice: This alteration requires a transactional SQLite table rebuild.
   object_designer_title: "Design %{kind}: %{name}"

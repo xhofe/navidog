@@ -2183,11 +2183,25 @@ impl NavidogSchema {
         let session = get_session(&connection_id)?;
         let before = before.map(|b| b.0);
         let plan = diff_table_draft(before.as_ref(), &after.0).map_err(|e| format!("{e:#}"))?;
+        let wrap_pg_tx = after.0.dialect == Dialect::Postgres && plan.statements.len() > 1;
+        // Multi-statement PostgreSQL plans execute atomically inside BEGIN/COMMIT.
+        // Refuse if a user transaction is already open so our COMMIT cannot commit
+        // their work prematurely; single-statement DDL is already atomic in PostgreSQL.
+        if wrap_pg_tx && session.in_transaction(database.as_deref()).await {
+            return Err(
+                "Commit or roll back the current transaction before applying table designer changes."
+                    .to_string(),
+            );
+        }
         run_bg(async move {
             if plan.statements.is_empty() {
                 return Ok(BridgeOut(plan));
             }
-            let script = plan.statements.join("\n");
+            let script = if wrap_pg_tx {
+                format!("BEGIN;\n{}\nCOMMIT;", plan.statements.join("\n"))
+            } else {
+                plan.statements.join("\n")
+            };
             let res = session
                 .execute_sql(database.as_deref(), &script)
                 .await
@@ -2222,6 +2236,8 @@ mod tests {
             charset: None,
             collation: None,
             comment: None,
+            owner: None,
+            primary_key_name: None,
         }
     }
 

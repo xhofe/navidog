@@ -1,4 +1,11 @@
 import { open, test } from "nsh/test";
+import {
+  formatStatementsSql,
+  isCustomTypeValidForDialect,
+  parseCustomType,
+  renderTypeText,
+  toggleUnsignedModifier,
+} from "./src/features/designer/columnTypes";
 import { groupAssistantSegments } from "./src/lib/aiSegments";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 
@@ -88,6 +95,15 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
   await app.waitFor("Database File");
   await app.waitFor("Back");
 
+  // Typing continuously into SQLite Database File must keep focus (no branch rebuild on draft edits)
+  await app.clear("label:Database File");
+  await app.type("label:Database File", "d");
+  await app.keyboard.press("b");
+  assert(
+    app.value("label:Database File") === "db",
+    `expected SQLite Database File to stay focused while typing, got ${JSON.stringify(app.value("label:Database File"))}`,
+  );
+
   // Back -> select PostgreSQL -> Next -> Step 2 shows URI / SSL / SSH tabs
   await app.press("Back");
   await app.press("PostgreSQL");
@@ -95,6 +111,25 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
   await app.waitFor("Parse URI");
   await app.waitFor("SSL / TLS");
   await app.waitFor("SSH Tunnel");
+
+  // Typing continuously into Host and SSH Host must keep focus across keystrokes
+  await app.clear("label:Host");
+  await app.type("label:Host", "p");
+  await app.keyboard.press("g");
+  assert(
+    app.value("label:Host") === "pg",
+    `expected Host input to stay focused while typing, got ${JSON.stringify(app.value("label:Host"))}`,
+  );
+
+  await app.press("SSH Tunnel");
+  await app.press("Use SSH Tunnel");
+  await app.waitFor("SSH Host");
+  await app.type("label:SSH Host", "h");
+  await app.keyboard.press("i");
+  assert(
+    app.value("label:SSH Host") === "hi",
+    `expected SSH Host input to stay focused while typing, got ${JSON.stringify(app.value("label:SSH Host"))}`,
+  );
 
   await app.press("Cancel");
   await app.waitUntil(() => !app.windowIds().includes("connection-editor"));
@@ -304,11 +339,28 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
   await app.press("id:ai-history-btn");
   await app.waitUntil(() => !app.texts().includes("Conversation History"));
 
-  // Mention popover opens reliably on single press and shows search input
+  // Mention popover opens reliably on single press, dismisses on Escape, and auto-focuses search on `@`
   await app.press("id:ai-mention-btn");
   await app.waitFor("id:ai-mention-search-input");
-  await app.press("id:ai-mention-btn");
+  await app.keyboard.press("escape");
   await app.waitUntil(() => app.layout("id:ai-mention-search-input") === null);
+
+  await app.type("id:ai-prompt-input", "@");
+  await app.waitFor("id:ai-mention-search-input");
+  await app.wait(60);
+  await app.keyboard.press("u");
+  await app.keyboard.press("s");
+  assert(
+    app.value("id:ai-prompt-input") === "@",
+    `expected typing after '@' to stay out of prompt input, got ${JSON.stringify(app.value("id:ai-prompt-input"))}`,
+  );
+  assert(
+    app.value("id:ai-mention-search-input") === "us",
+    `expected '@' mention search input to auto-focus and receive 'us', got ${JSON.stringify(app.value("id:ai-mention-search-input"))}`,
+  );
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.layout("id:ai-mention-search-input") === null);
+  await app.clear("id:ai-prompt-input");
 
   // Switch Ask/Agent mode cleanly
   await app.press("id:ai-mode-ask");
@@ -370,5 +422,71 @@ test("groups interleaved AI reasoning, tool calls, and visible text in chronolog
     "Final answer",
   );
   assert(fallback.length === 2 && fallback[1]!.kind === "text" && fallback[1]!.text === "Final answer", "fallback content should append after thinking steps");
+});
+
+test("table designer type helpers parse, render, and format DDL statements without duplicate semicolons", () => {
+  const formatted = formatStatementsSql([
+    'ALTER TABLE "public"."orders"\n  ALTER COLUMN "order_number" DROP NOT NULL;',
+    'COMMENT ON TABLE "public"."orders" IS \'Orders\'',
+  ]);
+  assert(!formatted.includes(";;"), `must not duplicate semicolons: ${formatted}`);
+  assert(
+    formatted ===
+      'ALTER TABLE "public"."orders"\n  ALTER COLUMN "order_number" DROP NOT NULL;\n\nCOMMENT ON TABLE "public"."orders" IS \'Orders\';',
+    `unexpected formatted SQL: ${formatted}`,
+  );
+
+  const pgEnum = parseCustomType('"public"."address_kind"');
+  assert(pgEnum.typeSchema === "public" && pgEnum.typeBase === "address_kind", "should parse schema-qualified enum");
+  assert(isCustomTypeValidForDialect("postgres", pgEnum), "schema-qualified enum valid on postgres");
+  assert(!isCustomTypeValidForDialect("mysql", pgEnum), "schema-qualified enum invalid on mysql");
+
+  const mysqlDec = parseCustomType("decimal(10, 2) unsigned");
+  assert(
+    mysqlDec.typeBase === "decimal" &&
+      mysqlDec.typeLength === 10 &&
+      mysqlDec.typeScale === 2 &&
+      mysqlDec.typeSuffix === "unsigned",
+    "should parse MySQL decimal with unsigned suffix",
+  );
+  assert(
+    toggleUnsignedModifier(mysqlDec.typeSuffix, false) === null &&
+      toggleUnsignedModifier(null, true) === "unsigned",
+    "should toggle unsigned modifier cleanly",
+  );
+
+  const rendered = renderTypeText({
+    name: "amount",
+    dataType: "",
+    typeBase: "decimal",
+    typeSchema: null,
+    typeLength: 10,
+    typeScale: 2,
+    typeSuffix: "unsigned",
+    identityKind: null,
+    nullable: false,
+    primaryKey: false,
+    autoIncrement: false,
+    defaultValue: null,
+    comment: null,
+  });
+  assert(rendered === "decimal(10,2) unsigned", `unexpected rendered type: ${rendered}`);
+
+  const sqliteInt = renderTypeText({
+    name: "id",
+    dataType: "",
+    typeBase: "INTEGER",
+    typeSchema: null,
+    typeLength: null,
+    typeScale: null,
+    typeSuffix: null,
+    identityKind: null,
+    nullable: false,
+    primaryKey: true,
+    autoIncrement: true,
+    defaultValue: null,
+    comment: null,
+  });
+  assert(sqliteInt === "INTEGER", `bare dialect type must stay unquoted: ${sqliteInt}`);
 });
 

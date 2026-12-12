@@ -5,6 +5,7 @@ import { Button, IconButton } from "./Button";
 export interface ModalDialogProps {
   open: boolean;
   onClose: () => void;
+  onOpen?: () => void;
   title: string;
   description?: string;
   size?: "sm" | "md" | "lg" | "xl";
@@ -32,6 +33,7 @@ export function ModalDialog(props: ModalDialogProps) {
       accessibilityDescription={props.description}
       closeOnEscape
       closeOnBackdropPress
+      onOpen={props.onOpen}
       onOpenChange={({ open }) => {
         if (!open) props.onClose();
       }}

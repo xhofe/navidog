@@ -97,8 +97,11 @@ export interface FieldProps {
   multiline?: boolean;
   monospace?: boolean;
   disabled?: boolean;
+  autoFocus?: boolean;
+  submitBehavior?: BaseInputProps["submitBehavior"];
   onSubmit?: () => void;
   ref?: (input: InputRef) => void;
+  testID?: string;
   class?: string;
 }
 
@@ -112,6 +115,7 @@ export function Field(props: FieldProps) {
       <Text class="text-xs font-medium text-foreground">{props.label}</Text>
       <TextInput
         ref={props.ref}
+        testID={props.testID}
         value={props.value}
         onChange={props.onChange}
         placeholder={props.placeholder}
@@ -119,6 +123,8 @@ export function Field(props: FieldProps) {
         multiline={props.multiline}
         monospace={props.monospace}
         disabled={props.disabled}
+        autoFocus={props.autoFocus}
+        submitBehavior={props.submitBehavior}
         invalid={!!props.error}
         accessibilityLabel={props.label}
         accessibilityDescribedBy={message() ? hintRef() ?? null : null}

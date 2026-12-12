@@ -1,4 +1,4 @@
-import { Scroll, Text, View, effect, platform, signal } from "nsh";
+import { Scroll, Text, View, computed, effect, platform, signal, untracked } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -59,7 +59,7 @@ export function ConnectionDialog() {
     dbPassword.set("");
     sshSecret.set("");
     if (state.editId) {
-      const existing = getConnectionById(state.editId);
+      const existing = untracked(() => getConnectionById(state.editId));
       if (existing) {
         draft.set({
           ...existing,
@@ -190,13 +190,15 @@ export function ConnectionDialog() {
     }
   };
 
-  const isEditing = () => Boolean(connectionDialogState().editId);
-  const isSqlite = () => draft().dialect === "sqlite";
-  const selectedMeta = () => DIALECTS.find((d) => d.value === draft().dialect) ?? DIALECTS[0];
-  const windowTitle = () => {
+  const isEditing = computed(() => Boolean(connectionDialogState().editId));
+  const isSqlite = computed(() => draft().dialect === "sqlite");
+  const selectedMeta = computed(
+    () => DIALECTS.find((d) => d.value === draft().dialect) ?? DIALECTS[0],
+  );
+  const windowTitle = computed(() => {
     const base = isEditing() ? t("connection.title_edit") : t("connection.title_new");
     return step() === "form" ? `${base} — ${selectedMeta().label}` : base;
-  };
+  });
 
   const formTabs = () =>
     isSqlite()
@@ -263,25 +265,27 @@ export function ConnectionDialog() {
             patch={patch}
           />
 
-          {testResult() && (
-            <View
-              class="flex-row items-center gap-2 border border-border bg-card px-3 py-2"
-              style={{ borderRadius: 8, borderCurve: "continuous" }}
-            >
-              <Badge
-                label={testResult()!.ok ? "OK" : "ERR"}
-                tone={testResult()!.ok ? "success" : "danger"}
-              />
-              <Text class="flex-1 text-xs text-foreground">{testResult()!.message}</Text>
-              <If when={!testResult()!.ok}>
-                <CopyErrorButton text={testResult()!.message} />
-              </If>
-            </View>
-          )}
+          <If when={testResult()}>
+            {(res) => (
+              <View
+                class="flex-row items-center gap-2 border border-border bg-card px-3 py-2"
+                style={{ borderRadius: 8, borderCurve: "continuous" }}
+              >
+                <Badge
+                  label={res().ok ? "OK" : "ERR"}
+                  tone={res().ok ? "success" : "danger"}
+                />
+                <Text class="flex-1 text-xs text-foreground">{res().message}</Text>
+                <If when={!res().ok}>
+                  <CopyErrorButton text={res().message} />
+                </If>
+              </View>
+            )}
+          </If>
 
-          {formError() && (
-            <ErrorBanner message={formError()!} variant="box" />
-          )}
+          <If when={formError()}>
+            {(err) => <ErrorBanner message={err()} variant="box" />}
+          </If>
         </>
       </If>
     </View>

@@ -69,6 +69,10 @@ pub trait Session: Send + Sync {
     async fn begin_tx(&self) -> Result<()>;
     async fn commit_tx(&self) -> Result<()>;
     async fn rollback_tx(&self) -> Result<()>;
+    /// Whether this session holds an open explicit transaction on `database`.
+    async fn in_transaction(&self, _database: Option<&str>) -> bool {
+        false
+    }
     async fn maintain_table(
         &self,
         database: Option<&str>,

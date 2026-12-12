@@ -48,7 +48,7 @@ export interface ConnectionFormTabsProps {
 export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
   return (
     <>
-      {props.tab === "general" && (
+      <If when={props.tab === "general"}>
         <View class="gap-3">
           <FormCard>
             <View class="flex-row gap-3">
@@ -73,7 +73,7 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
               </View>
             </View>
 
-            {props.isSqlite && (
+            <If when={props.isSqlite}>
               <Field
                 label={t("connection.sqlite_path")}
                 value={props.draft.sqlitePath ?? ""}
@@ -81,9 +81,9 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                 placeholder="/path/to/database.db or :memory:"
                 monospace
               />
-            )}
+            </If>
 
-            {!props.isSqlite && (
+            <If when={!props.isSqlite}>
               <View class="gap-3">
                 <View class="flex-row gap-3">
                   <Field
@@ -139,7 +139,7 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                   </View>
                 </View>
               </View>
-            )}
+            </If>
 
             <View class="flex-row items-center justify-between border-t border-hairline pt-2.5">
               <Text class="text-xs text-muted-foreground">{t("connection.color")}</Text>
@@ -161,9 +161,9 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
             </View>
           </FormCard>
         </View>
-      )}
+      </If>
 
-      {props.tab === "ssl" && (
+      <If when={props.tab === "ssl"}>
         <FormCard>
           <View class="gap-1">
             <Text class="text-xs font-medium text-foreground">{t("connection.ssl_mode")}</Text>
@@ -207,9 +207,9 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
             monospace
           />
         </FormCard>
-      )}
+      </If>
 
-      {props.tab === "ssh" && (
+      <If when={props.tab === "ssh"}>
         <FormCard>
           <Switch
             checked={props.draft.ssh.enabled}
@@ -218,7 +218,7 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
             }
             label={t("connection.ssh_enable")}
           />
-          {props.draft.ssh.enabled && (
+          <If when={props.draft.ssh.enabled}>
             <View class="gap-3">
               <View class="flex-row gap-3">
                 <Field
@@ -271,7 +271,7 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                   />
                 </View>
               </View>
-              {props.draft.ssh.authMethod === "privateKey" && (
+              <If when={props.draft.ssh.authMethod === "privateKey"}>
                 <Field
                   label={t("connection.ssh_key_path")}
                   value={props.draft.ssh.privateKeyPath ?? ""}
@@ -281,7 +281,7 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                   placeholder="~/.ssh/id_ed25519"
                   monospace
                 />
-              )}
+              </If>
               <View class="flex-row items-end gap-3">
                 <Field
                   label={
@@ -305,11 +305,11 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                 </View>
               </View>
             </View>
-          )}
+          </If>
         </FormCard>
-      )}
+      </If>
 
-      {props.tab === "advanced" && (
+      <If when={props.tab === "advanced"}>
         <FormCard>
           <View class="flex-row gap-3">
             <Field
@@ -359,7 +359,7 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
             multiline
           />
         </FormCard>
-      )}
+      </If>
     </>
   );
 }

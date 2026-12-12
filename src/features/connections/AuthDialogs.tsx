@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { Text, View, effect, signal, type InputRef } from "nsh";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { Button, ErrorBanner, Field, ModalDialog } from "../../components";
@@ -23,6 +23,26 @@ export function PasswordPromptDialog() {
   const pwd = signal("");
   const ssh = signal("");
   const busy = signal(false);
+  let pwdRef: InputRef | null = null;
+  let wasOpen = false;
+  let needsInitialFocus = false;
+
+  const focusPassword = () => {
+    pwdRef?.focus();
+  };
+
+  effect(() => {
+    const isOpen = passwordPrompt() !== null;
+    if (isOpen && !wasOpen) {
+      needsInitialFocus = true;
+      setTimeout(() => {
+        if (passwordPrompt() !== null) focusPassword();
+      }, 0);
+    } else if (!isOpen) {
+      needsInitialFocus = false;
+    }
+    wasOpen = isOpen;
+  });
 
   const dismiss = () => {
     passwordPrompt.set(null);
@@ -43,6 +63,8 @@ export function PasswordPromptDialog() {
     if (ok) {
       pwd.set("");
       ssh.set("");
+    } else if (passwordPrompt() !== null) {
+      setTimeout(focusPassword, 0);
     }
   };
 
@@ -54,24 +76,33 @@ export function PasswordPromptDialog() {
   const Body = () => (
     <View class="gap-3">
       <Field
+        testID="password-prompt-input"
+        ref={(node) => {
+          pwdRef = node;
+          if (needsInitialFocus) setTimeout(focusPassword, 0);
+        }}
         label={t("connection.password")}
         value={pwd()}
         onChange={(v: string) => pwd.set(v)}
         onSubmit={() => void submit()}
+        autoFocus
+        submitBehavior="submit"
         masked
       />
-      {Boolean(passwordPrompt()?.needsSshSecret) && (
+      <If when={Boolean(passwordPrompt()?.needsSshSecret)}>
         <Field
+          testID="password-prompt-ssh-input"
           label={t("connection.ssh_password")}
           value={ssh()}
           onChange={(v: string) => ssh.set(v)}
           onSubmit={() => void submit()}
+          submitBehavior="submit"
           masked
         />
-      )}
-      {passwordPrompt()?.error && (
-        <ErrorBanner message={passwordPrompt()!.error!} variant="inline" />
-      )}
+      </If>
+      <If when={passwordPrompt()?.error}>
+        {(err) => <ErrorBanner message={err()} variant="inline" />}
+      </If>
     </View>
   );
 
@@ -99,6 +130,12 @@ export function PasswordPromptDialog() {
         onOpenChange={({ open }) => {
           if (!open) dismiss();
         }}
+        onFocusChange={({ focused }) => {
+          if (focused && needsInitialFocus) {
+            needsInitialFocus = false;
+            setTimeout(focusPassword, 0);
+          }
+        }}
         title={t("connection.ask_password_title")}
         defaultSize={{
           width: 400,
@@ -110,9 +147,9 @@ export function PasswordPromptDialog() {
       >
         <View testID="password-prompt-dialog" class="flex-1 justify-between bg-background">
           <View class="gap-3 p-4">
-            {description() && (
-              <Text class="text-xs text-muted-foreground">{description()}</Text>
-            )}
+            <If when={description()}>
+              {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+            </If>
             <Body />
           </View>
           <View class="border-t border-hairline bg-surface-subtle/60 px-4 py-2.5">
@@ -127,6 +164,7 @@ export function PasswordPromptDialog() {
     <ModalDialog
       testID="password-prompt-dialog"
       open={passwordPrompt() !== null}
+      onOpen={focusPassword}
       onClose={dismiss}
       title={t("connection.ask_password_title")}
       description={description()}
@@ -142,6 +180,26 @@ export function PasswordPromptDialog() {
 export function MasterUnlockDialog() {
   const masterPwd = signal("");
   const busy = signal(false);
+  let masterPwdRef: InputRef | null = null;
+  let wasOpen = false;
+  let needsInitialFocus = false;
+
+  const focusMasterPassword = () => {
+    masterPwdRef?.focus();
+  };
+
+  effect(() => {
+    const isOpen = masterUnlockPrompt() !== null;
+    if (isOpen && !wasOpen) {
+      needsInitialFocus = true;
+      setTimeout(() => {
+        if (masterUnlockPrompt() !== null) focusMasterPassword();
+      }, 0);
+    } else if (!isOpen) {
+      needsInitialFocus = false;
+    }
+    wasOpen = isOpen;
+  });
 
   const dismiss = () => {
     masterUnlockPrompt.set(null);
@@ -163,6 +221,7 @@ export function MasterUnlockDialog() {
       masterUnlockPrompt.update((p) =>
         p ? { ...p, error: err instanceof Error ? err.message : String(err) } : null,
       );
+      setTimeout(focusMasterPassword, 0);
     } finally {
       busy.set(false);
     }
@@ -171,15 +230,22 @@ export function MasterUnlockDialog() {
   const Body = () => (
     <View class="gap-3">
       <Field
+        testID="master-unlock-input"
+        ref={(node) => {
+          masterPwdRef = node;
+          if (needsInitialFocus) setTimeout(focusMasterPassword, 0);
+        }}
         label={t("security.unlock_field")}
         value={masterPwd()}
         onChange={(v: string) => masterPwd.set(v)}
         onSubmit={submit}
+        autoFocus
+        submitBehavior="submit"
         masked
       />
-      {masterUnlockPrompt()?.error && (
-        <ErrorBanner message={masterUnlockPrompt()!.error!} variant="inline" />
-      )}
+      <If when={masterUnlockPrompt()?.error}>
+        {(err) => <ErrorBanner message={err()} variant="inline" />}
+      </If>
     </View>
   );
 
@@ -206,6 +272,12 @@ export function MasterUnlockDialog() {
         open={masterUnlockPrompt() !== null}
         onOpenChange={({ open }) => {
           if (!open) dismiss();
+        }}
+        onFocusChange={({ focused }) => {
+          if (focused && needsInitialFocus) {
+            needsInitialFocus = false;
+            setTimeout(focusMasterPassword, 0);
+          }
         }}
         title={t("security.unlock_title")}
         defaultSize={{ width: 380, height: 188 }}
@@ -234,6 +306,7 @@ export function MasterUnlockDialog() {
     <ModalDialog
       testID="master-unlock-dialog"
       open={masterUnlockPrompt() !== null}
+      onOpen={focusMasterPassword}
       onClose={dismiss}
       title={t("security.unlock_title")}
       description={t("security.unlock_prompt")}

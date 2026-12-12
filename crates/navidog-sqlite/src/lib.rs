@@ -108,9 +108,17 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
             let notnull: i64 = row.get(3)?;
             let default_value: Option<String> = row.get(4)?;
             let pk: i64 = row.get(5)?;
+            let (type_base, type_length, type_scale, type_suffix) =
+                navidog_db::split_type_args(&data_type);
             columns.push(ColumnInfo {
                 name,
                 data_type,
+                type_base,
+                type_schema: None,
+                type_length,
+                type_scale,
+                type_suffix,
+                identity_kind: None,
                 nullable: notnull == 0 && pk == 0,
                 primary_key: pk > 0,
                 auto_increment: false,
@@ -160,6 +168,9 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
                 unique: unique != 0,
                 primary: origin == "pk",
                 method: Some("BTREE".to_owned()),
+                predicate: None,
+                constraint_name: None,
+                include_columns: Vec::new(),
             });
         }
     }
@@ -221,6 +232,8 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
         charset: Some("UTF-8".to_owned()),
         collation: None,
         comment: None,
+        owner: None,
+        primary_key_name: None,
         columns,
         indexes,
         foreign_keys: fk_map.into_values().collect(),

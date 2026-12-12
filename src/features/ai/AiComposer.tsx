@@ -1,7 +1,16 @@
-import { effect, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { effect, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Button, Icon, Popover, Select, TextInput } from "../../components";
+import {
+  Button,
+  CommandPopoverList,
+  Icon,
+  Popover,
+  Select,
+  TextInput,
+  type CommandItem,
+  type IconName,
+} from "../../components";
 import { type AiApprovalMode, type AiMode } from "../../lib/native";
 import {
   addAiMention,
@@ -36,7 +45,7 @@ export function AiComposer(props: AiComposerProps) {
   const mentionOpen = signal(false);
   const mentionFilter = signal("");
   let promptInputRef: InputRef | null = null;
-  let mentionSearchRef: InputRef | null = null;
+  let shouldRefocusPrompt = false;
   let lastCatalogScopeKey = "";
 
   // Drop stale table/view mention chips whenever the active target database scope changes.
@@ -47,6 +56,14 @@ export function AiComposer(props: AiComposerProps) {
     lastCatalogScopeKey = key;
     pruneMismatchedCatalogMentions(scope);
   });
+
+  const mentionId = (item: AiDraftMention): string =>
+    item.kind === "query"
+      ? "query:current"
+      : `${item.kind}:${item.schema ?? ""}:${item.label}`;
+
+  const mentionIcon = (kind: AiDraftMention["kind"]): IconName =>
+    kind === "query" ? "terminal" : kind === "view" ? "eye" : "table";
 
   const availableMentions = (): AiDraftMention[] => {
     const out: AiDraftMention[] = [];
@@ -100,9 +117,27 @@ export function AiComposer(props: AiComposerProps) {
         });
       }
     }
-    const q = mentionFilter().trim().toLowerCase();
-    if (!q) return out.slice(0, 40);
-    return out.filter((m) => m.label.toLowerCase().includes(q)).slice(0, 40);
+    return out;
+  };
+
+  const mentionItems = (): CommandItem[] =>
+    availableMentions().map((m) => ({
+      id: mentionId(m),
+      label: m.label,
+      keywords: [m.kind, ...(m.schema ? [m.schema] : [])],
+    }));
+
+  const mentionIcons = (): Record<string, IconName> => {
+    const map: Record<string, IconName> = {};
+    for (const m of availableMentions()) {
+      map[mentionId(m)] = mentionIcon(m.kind);
+    }
+    return map;
+  };
+
+  const closeMentionPopover = (refocusPrompt = false) => {
+    shouldRefocusPrompt = refocusPrompt;
+    mentionOpen.set(false);
   };
 
   const handlePromptChange = (val: string) => {
@@ -120,8 +155,12 @@ export function AiComposer(props: AiComposerProps) {
     if (aiDraftPrompt().endsWith("@")) {
       aiDraftPrompt.update((cur) => cur.slice(0, -1));
     }
-    mentionOpen.set(false);
-    setTimeout(() => promptInputRef?.focus(), 0);
+    closeMentionPopover(true);
+  };
+
+  const pickMentionById = (id: string) => {
+    const found = availableMentions().find((m) => mentionId(m) === id);
+    if (found) pickMention(found);
   };
 
   const approvalOptions: Array<{ value: AiApprovalMode; label: string }> = [
@@ -212,17 +251,24 @@ export function AiComposer(props: AiComposerProps) {
       <View class="flex-row items-center justify-between gap-1.5">
         <View class="flex-row items-center gap-1">
           <Popover
+            glass
             open={mentionOpen()}
-            onOpenChange={(o) => {
+            onOpenChange={(o, reason) => {
+              if (!o && reason === "cancel") {
+                shouldRefocusPrompt = true;
+              }
               mentionOpen.set(o);
               if (o) mentionFilter.set("");
             }}
-            onOpen={() => {
-              mentionSearchRef?.focus();
+            onClose={() => {
+              if (shouldRefocusPrompt) {
+                shouldRefocusPrompt = false;
+                setTimeout(() => promptInputRef?.focus(), 0);
+              }
             }}
             placement="top"
             align="start"
-            class="w-60 p-2"
+            class="w-64 p-0"
             trigger={
               <Button
                 testID="ai-mention-btn"
@@ -234,57 +280,20 @@ export function AiComposer(props: AiComposerProps) {
               />
             }
           >
-            <View class="gap-1.5">
-              <TextInput
-                ref={(node) => {
-                  mentionSearchRef = node;
-                }}
-                testID="ai-mention-search-input"
-                size="xs"
-                autoFocus
-                value={mentionFilter()}
-                onChange={(v) => mentionFilter.set(v)}
-                onSubmit={() => {
-                  const first = availableMentions()[0];
-                  if (first) pickMention(first);
-                }}
-                placeholder={t("ai.mention_search")}
-              />
-              <Scroll class="max-h-48">
-                <View class="gap-0.5">
-                  <If
-                    when={availableMentions().length > 0}
-                    else={
-                      <Text class="px-2 py-2 text-center text-[11px] text-muted-foreground">
-                        {t("ai.mention_empty")}
-                      </Text>
-                    }
-                  >
-                    {availableMentions().map((item) => (
-                      <BaseButton
-                        onPress={() => pickMention(item)}
-                        class="flex-row items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-accent"
-                      >
-                        <Icon
-                          name={
-                            item.kind === "query"
-                              ? "terminal"
-                              : item.kind === "view"
-                                ? "eye"
-                                : "table"
-                          }
-                          size={11}
-                          tone="muted-foreground"
-                        />
-                        <Text class="flex-1 truncate text-xs text-foreground">
-                          {item.label}
-                        </Text>
-                      </BaseButton>
-                    ))}
-                  </If>
-                </View>
-              </Scroll>
-            </View>
+            <CommandPopoverList
+              glass
+              testID="ai-mention-search-input"
+              items={mentionItems()}
+              icons={mentionIcons()}
+              query={mentionFilter()}
+              onQueryChange={(v) => mentionFilter.set(v)}
+              placeholder={t("ai.mention_search")}
+              accessibilityLabel={t("ai.mention_search")}
+              emptyText={t("ai.mention_empty")}
+              autoFocus
+              onSelect={pickMentionById}
+              onCancel={() => closeMentionPopover(true)}
+            />
           </Popover>
 
           {/* Ask / Agent mode toggle */}

@@ -239,6 +239,9 @@ export function InspectorPanel() {
                             mono
                           />
                         </If>
+                        <If when={item().metadata?.owner}>
+                          {(owner) => <MetaRow label={t("designer.table_owner_label")} value={owner()} mono />}
+                        </If>
                         <If when={item().metadata?.collation}>
                           {(col) => <MetaRow label={t("inspector.prop_collation")} value={col()} mono />}
                         </If>
