@@ -1,12 +1,14 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::config::Dialect;
 
 /// One executed SQL statement recorded in the local history log.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct SqlHistoryEntry {
     pub id: String,
     pub connection_id: String,
@@ -14,8 +16,11 @@ pub struct SqlHistoryEntry {
     pub database: Option<String>,
     pub dialect: Dialect,
     pub sql: String,
+    #[ts(type = "string")]
     pub executed_at: DateTime<Utc>,
+    #[ts(type = "number")]
     pub elapsed_ms: u64,
+    #[ts(type = "number | null")]
     pub rows_affected: Option<u64>,
     pub error: Option<String>,
 }
@@ -87,8 +92,9 @@ impl SqlHistoryEntry {
 }
 
 /// Reusable SQL snippet stored locally by the user.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct SqlSnippet {
     pub id: String,
     pub title: String,

@@ -3,15 +3,16 @@ use std::collections::BTreeMap;
 
 use navidog_core::Dialect;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Lossless typed cell value exchanged across drivers, data grid, and query workbench.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum CellValue {
     Null,
     Bool(bool),
-    Int(i64),
-    Uint(u64),
+    Int(#[ts(type = "number")] i64),
+    Uint(#[ts(type = "number")] u64),
     Float(f64),
     Text(String),
     Bytes(Vec<u8>),
@@ -57,7 +58,7 @@ impl CellValue {
 }
 
 /// Object category inside a database or schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ObjectKind {
     Table,
@@ -68,28 +69,33 @@ pub enum ObjectKind {
     Event,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct DatabaseInfo {
     pub name: String,
     pub charset: Option<String>,
     pub collation: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct SchemaInfo {
     pub name: String,
     pub owner: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ObjectSummary {
     pub name: String,
     pub kind: ObjectKind,
     pub schema: Option<String>,
+    #[ts(type = "number | null")]
     pub row_count: Option<u64>,
+    #[ts(type = "number | null")]
     pub data_length: Option<u64>,
     pub engine: Option<String>,
     pub comment: Option<String>,
@@ -100,8 +106,9 @@ pub struct ObjectSummary {
     pub identity_args: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ColumnInfo {
     pub name: String,
     pub data_type: String,
@@ -228,8 +235,9 @@ pub fn join_type_text(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct IndexInfo {
     pub name: String,
     pub columns: Vec<String>,
@@ -247,8 +255,9 @@ pub struct IndexInfo {
     pub include_columns: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ForeignKeyInfo {
     pub name: String,
     pub columns: Vec<String>,
@@ -259,14 +268,14 @@ pub struct ForeignKeyInfo {
     pub on_delete: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckConstraintInfo {
     pub name: String,
     pub expression: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TriggerInfo {
     pub name: String,
@@ -275,8 +284,9 @@ pub struct TriggerInfo {
     pub body: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct TableMetadata {
     pub dialect: Dialect,
     pub database: Option<String>,
@@ -300,21 +310,21 @@ pub struct TableMetadata {
     pub triggers: Vec<TriggerInfo>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SortDirection {
     Asc,
     Desc,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SortSpec {
     pub column: String,
     pub direction: SortDirection,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FilterOperator {
     Eq,
@@ -331,15 +341,16 @@ pub enum FilterOperator {
     In,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct FilterCondition {
     pub column: String,
     pub operator: FilterOperator,
     pub value: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FilterCombinator {
     #[default]
@@ -347,13 +358,16 @@ pub enum FilterCombinator {
     Or,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct TableReadRequest {
     pub database: Option<String>,
     pub schema: Option<String>,
     pub table: String,
+    #[ts(type = "number")]
     pub page: u64,
+    #[ts(type = "number")]
     pub page_size: u64,
     pub raw_where: Option<String>,
     pub filters: Vec<FilterCondition>,
@@ -361,8 +375,9 @@ pub struct TableReadRequest {
     pub sorts: Vec<SortSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ResultColumn {
     pub name: String,
     pub data_type: String,
@@ -384,17 +399,21 @@ pub struct PageResult {
 }
 
 /// Staged row mutation generated by Table Viewer editing.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RowChange {
     Insert {
+        #[ts(type = "Record<string, CellValue>")]
         values: BTreeMap<String, CellValue>,
     },
     Update {
+        #[ts(type = "Record<string, CellValue>")]
         key: BTreeMap<String, CellValue>,
+        #[ts(type = "Record<string, CellValue>")]
         changes: BTreeMap<String, CellValue>,
     },
     Delete {
+        #[ts(type = "Record<string, CellValue>")]
         key: BTreeMap<String, CellValue>,
     },
 }
@@ -423,7 +442,7 @@ pub struct QueryExecution {
     pub total_elapsed_ms: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum MaintenanceAction {
     Analyze,
@@ -435,12 +454,13 @@ pub enum MaintenanceAction {
     IntegrityCheck,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MaintenanceOutput {
     pub action: MaintenanceAction,
     pub sql: String,
     pub succeeded: bool,
     pub lines: Vec<String>,
+    #[ts(type = "number")]
     pub elapsed_ms: u64,
 }

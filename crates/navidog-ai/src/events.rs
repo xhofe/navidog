@@ -3,12 +3,15 @@
 use navidog_core::{AiApprovalMode, AiMode, AiUsage};
 use navidog_sql::SqlRiskLevel;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Explicit `@` mention attached to a user prompt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct AiMentionInput {
     /// `"table"`, `"view"`, or `"query"`.
+    #[ts(type = "\"table\" | \"view\" | \"query\"")]
     pub kind: String,
     pub label: String,
     #[serde(default)]
@@ -18,8 +21,9 @@ pub struct AiMentionInput {
 }
 
 /// Request payload to run one AI turn (streaming response + optional Agent tool loop).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct AiTurnRequest {
     pub conversation_id: Option<String>,
     pub profile_id: Option<String>,
@@ -41,20 +45,22 @@ pub struct AiTurnRequest {
     pub last_error: Option<String>,
     /// True when continuing after a `StepLimitReached` pause without adding a new user message.
     #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
     pub continue_turn: bool,
 }
 
 /// Result of testing an AI profile's endpoint and credentials.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AiTestResult {
     pub ok: bool,
     pub message: String,
+    #[ts(type = "number")]
     pub latency_ms: u64,
 }
 
 /// Incremental event streamed from Rust to the UI over `Callback<String>`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AiStreamEvent {
     #[serde(rename_all = "camelCase")]
@@ -74,8 +80,10 @@ pub enum AiStreamEvent {
     ToolStart {
         call_id: String,
         name: String,
+        #[ts(type = "Record<string, unknown>")]
         arguments: serde_json::Value,
         #[serde(default)]
+        #[ts(optional = nullable)]
         risk_level: Option<SqlRiskLevel>,
     },
     #[serde(rename_all = "camelCase")]
@@ -88,6 +96,7 @@ pub enum AiStreamEvent {
         risk_reason: String,
         connection_id: String,
         #[serde(default)]
+        #[ts(optional = nullable)]
         database: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
@@ -95,10 +104,13 @@ pub enum AiStreamEvent {
         call_id: String,
         name: String,
         #[serde(default)]
+        #[ts(optional = nullable)]
         output: Option<String>,
         #[serde(default)]
+        #[ts(optional = nullable)]
         error: Option<String>,
         #[serde(default)]
+        #[ts(optional = nullable)]
         approved: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]

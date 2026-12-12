@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Percent-encodes filesystem-unsafe characters (`/`, `\`, `:`, `%`, `*`, `?`, `"`, `<`, `>`, `|`),
 /// control characters, and a leading `.` so segments always stay inside their directory.
@@ -50,11 +51,14 @@ pub fn decode_segment(name: &str) -> String {
 }
 
 /// Metadata for a saved `.sql` query file on disk.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct SavedQueryFile {
     pub name: String,
+    #[ts(type = "number")]
     pub size: u64,
+    #[ts(type = "number | null")]
     pub modified_at_ms: Option<u64>,
     pub path: String,
 }
