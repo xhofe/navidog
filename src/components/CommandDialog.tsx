@@ -82,7 +82,7 @@ export function CommandPopoverList(props: CommandPopoverListProps) {
       groupClass="px-2 pt-1.5 pb-0.5 text-[10.5px] font-semibold text-muted-foreground"
       itemClass={`group h-7 flex-row items-center rounded-[8px] px-2 transition-colors duration-140 disabled:opacity-40 ${
         props.glass
-          ? "hover:bg-foreground/10 focus:bg-foreground/14"
+          ? "hover:bg-glass-tint-hover focus:bg-glass-tint-active"
           : "hover:bg-accent focus:bg-accent"
       }`}
       separatorClass={`my-1 h-px ${props.glass ? "bg-border/40" : "bg-border/60"}`}

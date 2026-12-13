@@ -471,10 +471,10 @@ export function AppShell(props: AppShellSlots) {
             : "bg-surface-subtle/80";
           const pillCls = dockTab.active
             ? inSideDock
-              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/60 bg-foreground/12 px-2"
-              : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/80 bg-card px-2 shadow-xs"
+              ? "h-[26px] flex-row items-center gap-1.5 rounded-[8px] border border-border/60 bg-glass-tint-active px-2"
+              : "h-[26px] flex-row items-center gap-1.5 rounded-[8px] border border-border/80 bg-card px-2 shadow-xs"
             : inSideDock
-              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-foreground/10"
+              ? "h-[26px] flex-row items-center gap-1.5 rounded-[8px] px-2 hover:bg-glass-tint-hover"
               : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-accent/70";
 
           if (dockTab.panel === NAVIGATOR_PANEL_ID) {
