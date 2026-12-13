@@ -32,13 +32,13 @@ export const ACCENT_PRESETS: Record<AccentPreset, AccentPalette> = {
       selectionBorder: "#007AFF",
     },
     dark: {
-      primary: "#0A84FF",
+      primary: "#5C94FA",
       primaryForeground: "#FFFFFF",
-      ring: "rgba(10, 132, 255, 0.45)",
+      ring: "rgba(92, 148, 250, 0.45)",
       selection: "#1C3B63",
-      selectionBorder: "#0A84FF",
+      selectionBorder: "#5C94FA",
     },
-    swatch: "#007AFF",
+    swatch: "#5C94FA",
   },
   indigo: {
     light: {
@@ -49,13 +49,13 @@ export const ACCENT_PRESETS: Record<AccentPreset, AccentPalette> = {
       selectionBorder: "#5856D6",
     },
     dark: {
-      primary: "#5E5CE6",
-      primaryForeground: "#FFFFFF",
-      ring: "rgba(94, 92, 230, 0.45)",
-      selection: "#262558",
-      selectionBorder: "#5E5CE6",
+      primary: "#AD8FFF",
+      primaryForeground: "#241243",
+      ring: "rgba(173, 143, 255, 0.45)",
+      selection: "#32265E",
+      selectionBorder: "#AD8FFF",
     },
-    swatch: "#5856D6",
+    swatch: "#AD8FFF",
   },
   graphite: {
     light: {
@@ -83,13 +83,13 @@ export const ACCENT_PRESETS: Record<AccentPreset, AccentPalette> = {
       selectionBorder: "#138A5A",
     },
     dark: {
-      primary: "#30D158",
+      primary: "#4CDB90",
       primaryForeground: "#0B2915",
-      ring: "rgba(48, 209, 88, 0.4)",
+      ring: "rgba(76, 219, 144, 0.4)",
       selection: "#133A25",
-      selectionBorder: "#30D158",
+      selectionBorder: "#4CDB90",
     },
-    swatch: "#138A5A",
+    swatch: "#4CDB90",
   },
 };
 

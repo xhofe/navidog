@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### ⚡ Improvements
+
+- Restyle the workbench to the Liquid Glass Design Spec: converged radii/control heights/spacing, luminous dark accents, glass-tint states on vibrancy controls, spec motion tokens, and dark aurora layered window shells with single-layer inset cards (solid blue primary buttons retained).
+
 ## 0.1.0-alpha.1 - 2026-12-11
 
 ### ✨ New Features
