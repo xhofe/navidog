@@ -93,13 +93,40 @@ export const ACCENT_PRESETS: Record<AccentPreset, AccentPalette> = {
   },
 };
 
-export function buildThemeForAccent(accent: AccentPreset): Theme {
+/**
+ * Reduced-transparency fallbacks (spec state 3): glass-tint and surface
+ * tokens become solid fills so tint classes need no per-component branching.
+ */
+const SOLID_GLASS_LIGHT = {
+  "glass-tint": "#ECECF0",
+  "glass-tint-hover": "#E2E2E8",
+  "glass-tint-active": "#D8D8E0",
+  "glass-tint-disabled": "#F0F0F4",
+  "inset-card": "#E8E8EC",
+  "status-pill": "#E8E8EC",
+  "segment-track": "#E0E0E6",
+  "input-field": "#FFFFFF",
+} as const;
+
+const SOLID_GLASS_DARK = {
+  "glass-tint": "#2C2C30",
+  "glass-tint-hover": "#38383E",
+  "glass-tint-active": "#44444C",
+  "glass-tint-disabled": "#26262A",
+  "inset-card": "rgba(0, 0, 0, 0.40)",
+  "status-pill": "#1A1A1C",
+  "segment-track": "#222226",
+  "input-field": "#101012",
+} as const;
+
+export function buildThemeForAccent(accent: AccentPreset, solidGlass = false): Theme {
   const palette = ACCENT_PRESETS[accent];
   return {
     cssVars: {
       theme: { ...baseTheme.cssVars.theme },
       light: {
         ...baseTheme.cssVars.light,
+        ...(solidGlass ? SOLID_GLASS_LIGHT : {}),
         primary: palette.light.primary,
         "primary-foreground": palette.light.primaryForeground,
         ring: palette.light.ring,
@@ -111,6 +138,7 @@ export function buildThemeForAccent(accent: AccentPreset): Theme {
       },
       dark: {
         ...baseTheme.cssVars.dark,
+        ...(solidGlass ? SOLID_GLASS_DARK : {}),
         primary: palette.dark.primary,
         "primary-foreground": palette.dark.primaryForeground,
         ring: palette.dark.ring,
@@ -124,7 +152,11 @@ export function buildThemeForAccent(accent: AccentPreset): Theme {
   };
 }
 
-export function applyAppearanceAndAccent(appearance: AppearanceMode, accent: AccentPreset): void {
+export function applyAppearanceAndAccent(
+  appearance: AppearanceMode,
+  accent: AccentPreset,
+  solidGlass = false,
+): void {
   setColorScheme(appearance);
-  setTheme(buildThemeForAccent(accent));
+  setTheme(buildThemeForAccent(accent, solidGlass));
 }

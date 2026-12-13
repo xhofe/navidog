@@ -134,6 +134,8 @@ settings:
   accent_indigo: Indigo
   accent_graphite: Graphite
   accent_emerald: Emerald
+  reduce_transparency: Reduce Transparency
+  reduce_transparency_desc: Use solid surfaces instead of translucent glass and aurora effects.
   language: Language
   language_system: Follow System
   language_en: English

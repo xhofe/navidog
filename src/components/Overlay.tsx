@@ -5,6 +5,7 @@ import {
   Tooltip as BaseTooltip,
   type OpenChangeReason,
 } from "nsh/base";
+import { settings } from "../stores/settings";
 import { IconButton } from "./Button";
 
 export interface AppTooltipProps {
@@ -59,16 +60,18 @@ export function Popover(props: AppPopoverProps) {
     props.glass
       ? `${isMac ? "border-border/45 bg-status-pill" : "border-border/60 bg-popover/85"} border p-3 shadow-lg ${props.class ?? ""}`
       : `rounded-lg border border-border bg-popover p-3 shadow-lg ${props.class ?? ""}`;
-  const popupStyle = () =>
-    props.glass
-      ? {
-          borderRadius: 10,
-          borderCurve: "continuous" as const,
-          ...(isMac
-            ? { glassEffect: "regular" as const }
-            : { backdropFilter: "blur(20px)" }),
-        }
-      : { borderCurve: "continuous" as const };
+  const popupStyle = () => {
+    if (!props.glass || settings().reduceTransparency) {
+      return { borderRadius: 10, borderCurve: "continuous" as const };
+    }
+    return {
+      borderRadius: 10,
+      borderCurve: "continuous" as const,
+      ...(isMac
+        ? { glassEffect: "regular" as const }
+        : { backdropFilter: "blur(20px)" }),
+    };
+  };
 
   return (
     <BasePopover

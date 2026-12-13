@@ -118,23 +118,30 @@ function AuroraBackdrop() {
     if (Object.values(connectedStatus()).some(Boolean)) return "activeEmerald";
     return "brandBlue";
   };
+  const solid = () => settings().reduceTransparency;
+  const isDark = () => colorScheme() === "dark";
   return (
-    <If when={colorScheme() === "dark"}>
-      <View class="absolute inset-0" style={{ position: "absolute", pointerEvents: "none" }}>
-        <View
-          class="absolute inset-0"
-          style={{ position: "absolute", backgroundImage: auroraBackground(preset()) }}
-        />
-        <View
-          class="absolute inset-0"
-          style={{ position: "absolute", backgroundImage: SCRIM_GRADIENT }}
-        />
-        <View
-          class="absolute inset-x-0 top-0 h-px"
-          style={{ position: "absolute", backgroundImage: TOP_LIT_GRADIENT }}
-        />
-      </View>
-    </If>
+    <View class="absolute inset-0" style={{ position: "absolute", pointerEvents: "none" }}>
+      <If when={isDark() && solid()}>
+        <View class="absolute inset-0 bg-background" />
+      </If>
+      <If when={isDark() && !solid()}>
+        <View class="absolute inset-0" style={{ position: "absolute" }}>
+          <View
+            class="absolute inset-0"
+            style={{ position: "absolute", backgroundImage: auroraBackground(preset()) }}
+          />
+          <View
+            class="absolute inset-0"
+            style={{ position: "absolute", backgroundImage: SCRIM_GRADIENT }}
+          />
+          <View
+            class="absolute inset-x-0 top-0 h-px"
+            style={{ position: "absolute", backgroundImage: TOP_LIT_GRADIENT }}
+          />
+        </View>
+      </If>
+    </View>
   );
 }
 

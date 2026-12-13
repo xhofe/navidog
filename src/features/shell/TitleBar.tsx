@@ -3,6 +3,7 @@ import { TitleBar as WindowTitleBar } from "nsh/base";
 import { t } from "nsh/i18n";
 import { AppTooltip, Button, IconButton, Separator, type IconName } from "../../components";
 import { SHORTCUTS, shortcutLabel, triggerNewQuery } from "../../lib/shortcuts";
+import { settings } from "../../stores/settings";
 import {
   activeObjectCategory,
   activeTabId,
@@ -40,12 +41,17 @@ const CLUSTER_INSET = 2;
  */
 export function TitleBar() {
   const isMac = platform.os === "macos";
-  const clusterStyle = {
-    borderRadius: CLUSTER_RADIUS,
-    borderCurve: "continuous" as const,
-    ...(isMac
-      ? { glassEffect: "regular" as const }
-      : { backdropFilter: "blur(20px)" }),
+  const makeClusterStyle = () => {
+    const solid = settings().reduceTransparency;
+    return {
+      borderRadius: CLUSTER_RADIUS,
+      borderCurve: "continuous" as const,
+      ...(solid
+        ? {}
+        : isMac
+          ? { glassEffect: "regular" as const }
+          : { backdropFilter: "blur(20px)" }),
+    };
   };
   const innerStyle = {
     borderRadius: CLUSTER_RADIUS - CLUSTER_INSET,
@@ -68,7 +74,7 @@ export function TitleBar() {
         {/* Primary actions pill */}
         <View
           class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-glass-tint p-0.5"
-          style={clusterStyle}
+          style={makeClusterStyle()}
         >
           <IconButton
             icon="sidebar-left"
@@ -101,7 +107,7 @@ export function TitleBar() {
         {/* Navicat-aligned object category segmented pill */}
         <View
           class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-glass-tint p-0.5"
-          style={clusterStyle}
+          style={makeClusterStyle()}
         >
           {TOOLBAR_CATEGORIES.map((cat) => {
             const isSelected = () =>
@@ -134,7 +140,7 @@ export function TitleBar() {
           />
         }
         class="mx-3 h-8 max-w-72 min-w-24 flex-1 justify-between border border-border/60 bg-glass-tint px-3 hover:bg-glass-tint-hover"
-        style={clusterStyle}
+        style={makeClusterStyle()}
       >
         <Text class="flex-1 truncate text-xs text-muted-foreground">
           {t("command.quick_open_placeholder")}
@@ -150,7 +156,7 @@ export function TitleBar() {
       <View
         testID="titlebar-trailing"
         class="mr-3 h-8 shrink-0 flex-row items-center gap-0.5 border border-border/60 bg-glass-tint p-0.5"
-        style={clusterStyle}
+        style={makeClusterStyle()}
       >
         <IconButton
           icon="command"

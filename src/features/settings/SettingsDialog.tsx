@@ -214,6 +214,17 @@ export function SettingsDialog() {
                       })}
                     </View>
                   </SettingsItem>
+
+                  <SettingsItem
+                    label={t("settings.reduce_transparency")}
+                    description={t("settings.reduce_transparency_desc")}
+                  >
+                    <Switch
+                      checked={settings().reduceTransparency}
+                      accessibilityLabel={t("settings.reduce_transparency")}
+                      onChange={(checked) => updateSettings({ reduceTransparency: checked })}
+                    />
+                  </SettingsItem>
                 </SettingsGroup>
 
                 <SettingsGroup title={t("settings.language")}>

@@ -12,6 +12,8 @@ export type UpdateChannel = "stable" | "nightly";
 export interface AppSettings {
   appearance: AppearanceMode;
   accent: AccentPreset;
+  /** Solid-surface fallback state (spec: reduced transparency). */
+  reduceTransparency: boolean;
   language: LanguageMode;
   pageSize: number;
   editorFontSize: number;
@@ -26,6 +28,7 @@ const STORAGE_KEY = "navidog.settings.v1";
 export const DEFAULT_SETTINGS: AppSettings = {
   appearance: "system",
   accent: "blue",
+  reduceTransparency: false,
   language: "system",
   pageSize: 1000,
   editorFontSize: 12,
@@ -68,7 +71,7 @@ export function bindSettingsEffects(): void {
   effectsBound = true;
   effect(() => {
     const s = settings();
-    applyAppearanceAndAccent(s.appearance, s.accent);
+    applyAppearanceAndAccent(s.appearance, s.accent, s.reduceTransparency);
     setLocale(s.language === "system" ? null : s.language);
   });
   // The effect is owned by the caller. A Dock reopen mounts a new shell after

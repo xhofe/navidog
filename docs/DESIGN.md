@@ -58,6 +58,7 @@ From the Liquid Glass spec (`src/theme/motion.ts`), all `easeOut` unless noted:
 - **Stage transition**: `380ms` on the same curve — dialog/palette stage changes.
 - **Linear spinner cycle**: `800ms` full turn (`400ms` minimum half-turn guarantee on `<RefreshButton />`).
 - **Reduced motion**: When `reduceMotion()` is true, all transitions and spin loops collapse cleanly without losing functional state (hover/press scales lock to `1.0`).
+- **Reduced transparency**: NSH exposes no reduce-transparency / increased-contrast accessor, so the solid fallback state is driven by the user setting (`settings.reduceTransparency`, applied in `buildThemeForAccent`): glass-tint and surface tokens become solid fills, the aurora backdrop is replaced by a solid surface, and native `glassEffect`/`backdropFilter` blurs are dropped. This is the known ceiling until NSH exposes the accessibility signal (the `high-contrast-stroke` token is reserved for that state).
 
 ## Motion Inventory
 
