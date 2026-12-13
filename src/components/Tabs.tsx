@@ -16,7 +16,7 @@ export interface SegmentedTabsProps {
   onChange: (id: string) => void;
   variant?: "segmented" | "underline";
   accessibilityLabel?: string;
-  /** Translucent track and a stronger selected pill, for a vibrancy surface. */
+  /** Spec `segment-track` track and glass-tint selected pill, for a vibrancy surface. */
   glass?: boolean;
   class?: string;
 }
@@ -32,14 +32,14 @@ export function Tabs(props: SegmentedTabsProps) {
       indicatorClass={
         variant() === "segmented"
           ? props.glass
-            ? "inset-y-0.5 rounded-[6px] bg-foreground/14"
-            : "inset-y-0.5 rounded-[6px] bg-card shadow-xs"
+            ? "inset-y-0.5 rounded-[8px] bg-glass-tint-active"
+            : "inset-y-0.5 rounded-[8px] bg-card shadow-xs"
           : "bottom-0 h-[2px] bg-primary"
       }
       class={
         variant() === "segmented"
-          ? `flex-row items-center gap-0.5 rounded-[8px] p-0.5 ${
-              props.glass ? "bg-foreground/10" : "bg-muted/90"
+          ? `flex-row items-center gap-0.5 rounded-[10px] p-0.5 ${
+              props.glass ? "bg-segment-track" : "bg-muted/90"
             } ${props.class ?? ""}`
           : `flex-row items-center gap-1 border-b border-hairline px-2 ${props.class ?? ""}`
       }
@@ -54,12 +54,12 @@ export function Tabs(props: SegmentedTabsProps) {
               onPress={() => props.onChange(item().id)}
               class={
                 variant() === "segmented"
-                  ? `h-6 flex-row items-center gap-1.5 rounded-[6px] px-2.5 transition-colors duration-120 hover:text-foreground disabled:opacity-40 ${
+                  ? `h-7 flex-row items-center gap-1.5 rounded-[8px] px-2.5 transition-colors duration-140 hover:text-foreground disabled:opacity-40 ${
                       props.glass
-                        ? "selected:bg-foreground/14"
+                        ? "selected:bg-glass-tint-active"
                         : "selected:bg-background selected:shadow-xs"
                     }`
-                  : "h-8 flex-row items-center gap-1.5 border-b-2 border-transparent px-2.5 transition-colors duration-120 hover:text-foreground selected:border-primary disabled:opacity-40"
+                  : "h-8 flex-row items-center gap-1.5 border-b-2 border-transparent px-2.5 transition-colors duration-140 hover:text-foreground selected:border-primary disabled:opacity-40"
               }
             >
               <If when={item().icon}>
@@ -78,7 +78,10 @@ export function Tabs(props: SegmentedTabsProps) {
               </Text>
               <If when={item().badge !== undefined}>
                 <View class="rounded-full bg-muted px-1.5 py-0.25">
-                  <Text class="text-[10px] font-medium text-muted-foreground">
+                  <Text
+                    class="text-[10px] font-medium text-muted-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
                     {String(item().badge)}
                   </Text>
                 </View>

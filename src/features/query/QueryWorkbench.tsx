@@ -918,7 +918,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
                 <Button size="xs" variant="outline" busy={txBusy()} label={t("query.tx_begin")} onPress={() => void handleTx("begin")} />
               </If>
               <If when={inTransaction()}>
-                <Badge label="TX OPEN" tone="warning" />
+                <Badge label="TX OPEN" tone="warning" variant="status" />
                 <Button size="xs" variant="primary" busy={txBusy()} label={t("query.tx_commit")} onPress={() => void handleTx("commit")} />
                 <Button size="xs" variant="danger" busy={txBusy()} label={t("query.tx_rollback")} onPress={() => void handleTx("rollback")} />
               </If>

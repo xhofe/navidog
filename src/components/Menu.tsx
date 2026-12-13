@@ -25,7 +25,7 @@ export function DropdownMenuItem(props: AppMenuItemProps) {
       disabled={props.disabled}
       checked={props.checked}
       onSelect={props.onSelect}
-      class="group h-7 flex-row items-center justify-between gap-4 rounded-[5px] px-2.5 transition-colors duration-120 hover:bg-accent focus:bg-accent data-destructive:hover:bg-destructive/10 disabled:opacity-40"
+      class="group h-7 flex-row items-center justify-between gap-4 rounded-[8px] px-2.5 transition-colors duration-140 hover:bg-accent focus:bg-accent data-destructive:hover:bg-destructive/10 disabled:opacity-40"
     >
       <View class="flex-row items-center gap-2">
         <If when={props.icon}>
@@ -56,7 +56,7 @@ export function DropdownMenuItem(props: AppMenuItemProps) {
 
 /** Hairline separator for dropdown and context menus. */
 export function DropdownMenuSeparator() {
-  return <BaseMenuSeparator class="my-1 h-px bg-border" />;
+  return <BaseMenuSeparator class="my-1 h-px bg-hairline" />;
 }
 
 export interface DropdownMenuProps {
@@ -72,7 +72,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
       trigger={props.trigger}
       align={props.align ?? "start"}
       offset={4}
-      popupClass="min-w-44 rounded-lg border border-border bg-popover p-1 shadow-lg"
+      popupClass="min-w-44 rounded-[10px] border border-border bg-popover p-1 shadow-lg"
     >
       {props.children}
     </BaseMenu>
@@ -92,7 +92,7 @@ export function AppContextMenu(props: ContextMenuProps) {
       trigger={props.trigger}
       disabled={props.disabled}
       offset={2}
-      popupClass="min-w-44 rounded-lg border border-border bg-popover p-1 shadow-lg"
+      popupClass="min-w-44 rounded-[10px] border border-border bg-popover p-1 shadow-lg"
     >
       {props.children}
     </BaseContextMenu>

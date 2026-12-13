@@ -541,7 +541,7 @@ export function DataGrid(props: DataGridProps) {
           headerCell: "border-r border-hairline px-2 text-xs font-medium text-foreground",
           headerCellSorted: "bg-accent/50",
           headerCellSelected: "bg-primary/18 text-primary",
-          sortIndicator: "rounded-[4px] hover:bg-accent active:bg-accent/80 transition-colors duration-120",
+          sortIndicator: "rounded-[4px] hover:bg-accent active:bg-accent/80 transition-colors duration-140",
           sortAscending: "text-muted-foreground/45 selected:text-primary",
           sortDescending: "text-muted-foreground/45 selected:text-primary",
           row: "border-b border-hairline/50",

@@ -23,8 +23,8 @@ export function Switch(props: AppSwitchProps) {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onChange={({ checked }) => props.onChange(checked)}
       class={`flex-row items-center gap-2 ${props.class ?? ""}`}
-      trackClass="h-4.5 w-8 rounded-full bg-input p-0.5 transition-colors duration-120 checked:bg-primary disabled:opacity-45"
-      thumbClass="size-3.5 rounded-full bg-background shadow-xs transition-transform duration-120 checked:translate-x-3.5"
+      trackClass="h-4.5 w-8 rounded-full bg-input p-0.5 transition-colors duration-140 checked:bg-primary disabled:opacity-45"
+      thumbClass="size-3.5 rounded-full bg-background shadow-xs transition-transform duration-140 checked:translate-x-3.5"
     >
       <If when={props.label}>
         {(label) => <Text class="text-xs text-foreground">{label()}</Text>}
@@ -53,7 +53,7 @@ export function Checkbox(props: AppCheckboxProps) {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onChange={({ checked }) => props.onChange(checked)}
       class={`flex-row items-center gap-2 ${props.class ?? ""}`}
-      indicatorClass="size-4 items-center justify-center rounded-[4px] border border-input bg-background transition-colors duration-120 checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary disabled:opacity-45"
+      indicatorClass="size-4 items-center justify-center rounded-[4px] border border-input bg-background transition-colors duration-140 checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary disabled:opacity-45"
       indicator={
         <View class="items-center justify-center">
           <If when={props.indeterminate}>

@@ -163,7 +163,7 @@ export function CommandDialog(props: CommandDialogProps) {
           searchClass="flex-1 bg-transparent text-sm text-popover-foreground placeholder:text-muted-foreground"
           listClass="max-h-[360px] p-1.5"
           groupClass="px-2.5 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
-          itemClass="group h-8 flex-row items-center justify-between rounded-[7px] px-2.5 transition-colors duration-120 hover:bg-accent focus:bg-accent disabled:opacity-40"
+          itemClass="group h-8 flex-row items-center justify-between rounded-[7px] px-2.5 transition-colors duration-140 hover:bg-accent focus:bg-accent disabled:opacity-40"
           separatorClass="my-1 h-px bg-border/60"
           renderItem={(entry) => (
             <View

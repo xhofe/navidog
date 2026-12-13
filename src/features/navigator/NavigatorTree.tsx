@@ -298,7 +298,7 @@ export function NavigatorTree() {
                     name="chevron-right"
                     size={12}
                     tone="muted-foreground"
-                    class="transition-transform duration-120 group-aria-expanded:rotate-90"
+                    class="transition-transform duration-240 group-aria-expanded:rotate-90"
                   />
                 </If>
                 <If when={!entry.folder}>

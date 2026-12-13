@@ -10,20 +10,22 @@ export interface TextInputProps extends Omit<BaseInputProps, "onChange"> {
   invalid?: boolean;
   monospace?: boolean;
   size?: "xs" | "sm" | "md";
-  /** Translucent fill for a field sitting on vibrancy instead of an opaque card. */
+  /** Translucent spec `input-field` fill for a field sitting on vibrancy instead of an opaque card. */
   glass?: boolean;
 }
 
+/** Spec field heights: xs 20 / sm 28 (compact) / md 44 (standard code-style field). */
 const INPUT_SIZE_CLASSES = {
-  xs: "h-6 px-2 text-xs",
+  xs: "h-5 px-2 text-[11px]",
   sm: "h-7 px-2.5 text-xs",
-  md: "h-8 px-2.5 text-sm",
+  md: "h-11 px-3.5 text-sm",
 } as const;
 
 /** Styled single-line or multiline text input wrapping `nsh/base` Input. */
 export function TextInput(props: TextInputProps) {
   const [own, rest] = split(props, ["value", "onChange", "invalid", "monospace", "size", "glass", "class"]);
   const size = () => own.size ?? "sm";
+  const radiusClass = () => (size() === "md" || rest.multiline ? "rounded-[12px]" : "rounded-[10px]");
 
   return (
     <BaseInput
@@ -31,12 +33,16 @@ export function TextInput(props: TextInputProps) {
       value={own.value}
       onChange={({ value }) => own.onChange(value)}
       accessibilityState={{ invalid: !!own.invalid }}
-      class={`rounded-[7px] border text-foreground placeholder:text-muted-foreground transition-colors duration-120 ${
-        own.glass ? "border-border/50 bg-foreground/8" : "border-border bg-card"
+      class={`${radiusClass()} border text-foreground placeholder:text-muted-foreground transition-colors duration-140 ${
+        own.glass ? "border-border/50 bg-input-field" : "border-border bg-card"
       } ${
         rest.multiline ? "min-h-20 p-2 text-xs" : INPUT_SIZE_CLASSES[size()]
       } ${own.monospace ? "font-mono" : ""} ${
-        own.invalid ? "border-destructive" : "focus-visible:border-primary"
+        own.invalid
+          ? "border-destructive"
+          : own.glass
+            ? "focus-visible:border-glass-focus-ring"
+            : "focus-visible:border-primary"
       } ${own.class ?? ""}`}
       style={{ borderCurve: "continuous" }}
     />
@@ -50,7 +56,7 @@ export interface SearchInputProps {
   accessibilityLabel?: string;
   onSubmit?: () => void;
   ref?: (node: InputRef) => void;
-  /** Translucent fill for a field sitting on vibrancy instead of an opaque card. */
+  /** Translucent spec `input-field` fill for a field sitting on vibrancy instead of an opaque card. */
   glass?: boolean;
   class?: string;
 }
@@ -59,8 +65,10 @@ export interface SearchInputProps {
 export function SearchInput(props: SearchInputProps) {
   return (
     <View
-      class={`h-7 flex-row items-center gap-1.5 rounded-[7px] border px-2 focus-within:border-primary ${
-        props.glass ? "border-border/50 bg-foreground/8" : "border-border/80 bg-card"
+      class={`h-7 flex-row items-center gap-1.5 rounded-[10px] border px-2 ${
+        props.glass
+          ? "border-border/50 bg-input-field focus-within:border-glass-focus-ring"
+          : "border-border/80 bg-card focus-within:border-primary"
       } ${props.class ?? ""}`}
       style={{ borderCurve: "continuous" }}
     >
