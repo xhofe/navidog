@@ -48,7 +48,7 @@ export function CommandPopoverList(props: CommandPopoverListProps) {
   }
 
   const searchBarClass = () =>
-    `h-8 flex-row items-center gap-1.5 border-b px-2.5 ${
+    `h-9 flex-row items-center gap-1.5 border-b px-2.5 ${
       props.glass ? "border-border/50" : "border-border/70"
     }`;
 
@@ -80,7 +80,7 @@ export function CommandPopoverList(props: CommandPopoverListProps) {
       searchClass="flex-1 bg-transparent text-xs text-popover-foreground placeholder:text-muted-foreground"
       listClass="max-h-52 p-1"
       groupClass="px-2 pt-1.5 pb-0.5 text-[10.5px] font-semibold text-muted-foreground"
-      itemClass={`group h-7 flex-row items-center rounded-[5px] px-2 transition-colors duration-100 disabled:opacity-40 ${
+      itemClass={`group h-7 flex-row items-center rounded-[8px] px-2 transition-colors duration-140 disabled:opacity-40 ${
         props.glass
           ? "hover:bg-foreground/10 focus:bg-foreground/14"
           : "hover:bg-accent focus:bg-accent"
@@ -141,7 +141,7 @@ export function CommandDialog(props: CommandDialogProps) {
         macos={{ backdrop: { material: "popover", blending: "behindWindow", state: "active" } }}
         class="w-[560px] max-h-[440px] overflow-hidden border border-border bg-popover shadow-2xl"
         style={{
-          borderRadius: 14,
+          borderRadius: 22,
           borderCurve: "continuous",
           pointerEvents: "auto",
         }}
@@ -163,7 +163,7 @@ export function CommandDialog(props: CommandDialogProps) {
           searchClass="flex-1 bg-transparent text-sm text-popover-foreground placeholder:text-muted-foreground"
           listClass="max-h-[360px] p-1.5"
           groupClass="px-2.5 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
-          itemClass="group h-8 flex-row items-center justify-between rounded-[7px] px-2.5 transition-colors duration-140 hover:bg-accent focus:bg-accent disabled:opacity-40"
+          itemClass="group h-8 flex-row items-center justify-between rounded-[8px] px-2.5 transition-colors duration-140 hover:bg-accent focus:bg-accent disabled:opacity-40"
           separatorClass="my-1 h-px bg-border/60"
           renderItem={(entry) => (
             <View

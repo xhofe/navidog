@@ -96,13 +96,13 @@ export function SettingsDialog() {
               ? { backdrop: { material: "sidebar", blending: "behindWindow", state: "followsWindowActiveState" } }
               : undefined
           }
-          class={`w-48 shrink-0 border-r border-hairline ${
+          class={`w-[180px] shrink-0 border-r border-hairline ${
             isMac && desktopAvailable ? "bg-transparent" : "bg-sidebar"
           }`}
         >
           <View
             desktop={{ windowDrag: true }}
-            class="h-11 flex-row items-center px-3"
+            class="h-13 flex-row items-center px-3"
             style={{ paddingLeft: leftTrafficLightInset() }}
           />
           <View class="gap-0.5 px-2.5 pb-3">
@@ -114,13 +114,13 @@ export function SettingsDialog() {
                   class={`flex-row items-center gap-2.5 px-2.5 py-1.5 ${
                     selected() ? "bg-primary/14" : "hover:bg-accent active:bg-accent"
                   }`}
-                  style={{ borderRadius: 7, borderCurve: "continuous" }}
+                  style={{ borderRadius: 8, borderCurve: "continuous" }}
                 >
                   <View
                     class="size-5 items-center justify-center"
                     style={{
                       backgroundColor: item.tileBg,
-                      borderRadius: 5,
+                      borderRadius: 6,
                       borderCurve: "continuous",
                     }}
                   >
@@ -143,7 +143,7 @@ export function SettingsDialog() {
         <View class="min-w-0 flex-1 bg-background">
           <View
             desktop={{ windowDrag: true }}
-            class="h-11 shrink-0 flex-row items-center justify-between border-b border-hairline px-5"
+            class="h-13 shrink-0 flex-row items-center justify-between border-b border-hairline px-5"
           >
             <Text class="text-[14px] font-semibold text-foreground">{activeLabel()}</Text>
             {!desktopAvailable && (
@@ -156,7 +156,7 @@ export function SettingsDialog() {
             )}
           </View>
 
-          <Scroll class="flex-1" contentClass="gap-5 p-5">
+          <Scroll class="flex-1" contentClass="w-full max-w-[560px] gap-5 self-center p-5">
             {tab() === "general" && (
               <View class="gap-5">
                 <SettingsGroup title={t("settings.appearance")}>
@@ -200,7 +200,7 @@ export function SettingsDialog() {
                                 ? "border-primary bg-primary/10"
                                 : "border-border bg-card hover:bg-accent"
                             }`}
-                            style={{ borderRadius: 6, borderCurve: "continuous" }}
+                            style={{ borderRadius: 8, borderCurve: "continuous" }}
                           >
                             <View
                               class="size-3 rounded-full"
@@ -329,13 +329,13 @@ export function SettingsDialog() {
               <SettingsGroup>
                 <View class="items-center gap-3 px-6 py-8">
                   <View
-                    class="size-14 items-center justify-center bg-primary"
-                    style={{ borderRadius: 14, borderCurve: "continuous" }}
+                    class="size-[68px] items-center justify-center bg-primary"
+                    style={{ borderRadius: 16, borderCurve: "continuous" }}
                   >
-                    <Icon name="database" size={28} color="#FFFFFF" />
+                    <Icon name="database" size={34} color="#FFFFFF" />
                   </View>
                   <View class="items-center gap-1">
-                    <Text class="text-lg font-bold text-foreground">{t("app.name")}</Text>
+                    <Text class="text-xl font-semibold text-foreground">{t("app.name")}</Text>
                     <Text class="text-xs text-muted-foreground">{t("app.tagline")}</Text>
                   </View>
                   <Badge
@@ -363,8 +363,8 @@ export function SettingsDialog() {
         open={settingsOpen()}
         onOpenChange={({ open }) => settingsOpen.set(open)}
         title={t("settings.title")}
-        defaultSize={{ width: 720, height: 540 }}
-        minSize={{ width: 600, height: 460 }}
+        defaultSize={{ width: 820, height: 680 }}
+        minSize={{ width: 640, height: 520 }}
         defaultPosition="center"
         titleBar={
           isMac
