@@ -324,7 +324,7 @@ export function ConnectionDialog() {
         <If when={step() === "pick"}>
           <Button
             variant="primary"
-            size="lg"
+            size="sm"
             iconRight="arrow-right"
             label={t("common.next")}
             onPress={() => step.set("form")}
@@ -333,7 +333,7 @@ export function ConnectionDialog() {
         <If when={step() === "form"}>
           <Button
             variant="primary"
-            size="lg"
+            size="sm"
             busy={saving()}
             label={t("common.save")}
             onPress={() => void handleSave()}
