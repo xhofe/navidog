@@ -117,7 +117,7 @@ export function SecuritySettingsTab() {
         )}
       </SettingsGroup>
 
-      {vaultStatus().mode === "master" && vaultStatus().locked && (
+      <If when={vaultStatus().mode === "master" && vaultStatus().locked}>
         <SettingsGroup title={t("security.unlock_title")}>
           <View class="gap-3 p-3.5">
             <Field
@@ -137,23 +137,23 @@ export function SecuritySettingsTab() {
             </View>
           </View>
         </SettingsGroup>
-      )}
+      </If>
 
-      {!vaultStatus().locked && (
+      <If when={!vaultStatus().locked}>
         <SettingsGroup
           title={
             vaultStatus().mode === "master" ? t("security.change_master") : t("security.set_master")
           }
         >
           <View class="gap-3 p-3.5">
-            {vaultStatus().mode === "master" && (
+            <If when={vaultStatus().mode === "master"}>
               <Field
                 label={t("security.current_password")}
                 value={currentMasterPwd()}
                 onChange={(v: string) => currentMasterPwd.set(v)}
                 masked
               />
-            )}
+            </If>
             <Field
               label={t("security.new_password")}
               value={newMasterPwd()}
@@ -191,7 +191,7 @@ export function SecuritySettingsTab() {
             </View>
           </View>
         </SettingsGroup>
-      )}
+      </If>
 
       {securityError() && (
         <ErrorBanner message={securityError()!} variant="box" />

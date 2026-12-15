@@ -37,6 +37,18 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
   await app.waitFor("PASSWORD ENCRYPTION");
   await app.waitFor("Encryption Mode");
 
+  // A locked vault shows the unlock field; an unlocked one shows the new-password field.
+  // Either way the field must keep focus (no && branch rebuild).
+  const masterPwdLabel = app.texts().includes("UNLOCK VAULT")
+    ? "Current Master Password"
+    : "New Master Password";
+  await app.type(`label:${masterPwdLabel}`, "p");
+  await app.keyboard.press("w");
+  assert(
+    app.value(`label:${masterPwdLabel}`) === "pw",
+    `expected ${masterPwdLabel} to stay focused while typing, got ${JSON.stringify(app.value(`label:${masterPwdLabel}`))}`,
+  );
+
   // Switch to Updates tab and verify Stable/Nightly channel controls
   await app.press("Updates");
   await app.waitFor("Release Channel");
@@ -133,6 +145,23 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
 
   await app.press("Cancel");
   await app.waitUntil(() => !app.windowIds().includes("connection-editor"));
+});
+
+test("keeps the new group name field focused while typing", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+  await app.waitFor("id:navigator");
+
+  await app.rightClick("label:Filter connections & objects…");
+  await app.chooseMenuItem("New Group…");
+  await app.waitFor("New Group…");
+
+  await app.type("label:Name", "a");
+  await app.keyboard.press("b");
+  assert(
+    app.value("label:Name") === "ab",
+    `expected group name to stay focused while typing, got ${JSON.stringify(app.value("label:Name"))}`,
+  );
 });
 
 test("opens SQL Query Workbench and supports saving local .sql query files", async () => {

@@ -31,11 +31,13 @@ export interface ColumnsGridProps {
 
 const CUSTOM_TYPE_VALUE = "__custom__";
 
-/** Stable per-column keys so row-local state follows the column across moves/deletes. */
+/** Stable per-column keys so row-local state follows an existing column across renames.
+ * A new column has no originalName; key it by index so typing the name does not remount the row.
+ */
 function withColumnKeys(columns: ColumnDraft[]): Array<{ key: string; col: ColumnDraft }> {
   const seen = new Map<string, number>();
-  return columns.map((col) => {
-    const base = col.originalName ?? col.name;
+  return columns.map((col, index) => {
+    const base = col.originalName ?? `new:${index}`;
     const occurrence = seen.get(base) ?? 0;
     seen.set(base, occurrence + 1);
     return { key: `${base}#${occurrence}`, col };

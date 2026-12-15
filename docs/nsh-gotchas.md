@@ -122,7 +122,25 @@ A practical log of Native Shell (`nsh` v0.9.x) pitfalls encountered while buildi
 
 ---
 
-## 10. CI, Packaging & Auto-Updater
+## 10. Typing Blurs an Input When the Keystroke Rebuilds It
+
+**Symptom**: Each character in New Group, Rename Saved Query, a master-password field, or a new table-designer column name is committed, then the field blurs. The next key does not land in it. New Connection fields used to do the same.
+
+**Cause**: NSH rebuilds a view, and drops its focus, in three cases that all showed up here.
+
+1. `<Dialog>` tracks `open`. `open={modal().open}` is a getter over the whole signal, so writing `name` on that same object notifies `open`. The dialog node is created again, and a dialog that just opened focuses its first control (the header close button).
+2. `cond && <Field value={text()} />` and a ternary rebuild the branch whenever anything they read changes, including `text()`. `<If>` rebuilds only when its condition's truthiness flips.
+3. `<Each>` remounts a row when its `key` changes. A new column has `originalName: null`, so a key of `col.name` changes on every character.
+
+**Fix**:
+
+- Pass dialog `open` through a `computed` that returns only the boolean (`groupModalOpen` in `NavigatorTree`). Name edits then do not notify the dialog. Prefer a separate signal for the text when `open` is already its own signal (connection `draft`, object rename, create-database name).
+- Put inputs in `<If>`, not in `&&` or a ternary.
+- Key a new designer column by index (`new:${index}`), not by the name being typed. Existing columns keep `originalName`, so a rename still preserves row-local state.
+
+---
+
+## 11. CI, Packaging & Auto-Updater
 
 - **Pinning `nsh` CLI version**: `https://nsh.dev/install.sh` reads the `NSH_VERSION` environment variable (e.g. `NSH_VERSION="v0.9.0"`), **not** a `--version` CLI flag. On Windows, install with `irm https://nsh.dev/install.ps1 | iex`. From 0.8.x, `nsh update` upgrades the CLI one last time; after that, `nsh upgrade` upgrades NSH and `nsh update` only updates the app's nshm.
 - **Stale `.nsh/rust/Cargo.lock` after upgrading `nsh`**: Generated `.nsh/rust/Cargo.lock` can retain older `nsh-core` versions (e.g. `0.8.1`) for nshms with open semver ranges such as `nsh-icon` (`nsh-core = ">=0.7"`), causing `E0308: mismatched types ... multiple different versions of crate nsh_core` during `nsh test` / `nsh build`. Delete `.nsh/rust/Cargo.lock` so `nsh` resolves a single `nsh-core` version.

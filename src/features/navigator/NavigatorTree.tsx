@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 import type { TreeEntry } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -106,6 +106,10 @@ export function NavigatorTree() {
     newName: "",
     error: null,
   });
+  // Dialog `open` is a getter. Reading the modal object here would rebuild the
+  // dialog on every keystroke; notify only when the boolean actually flips.
+  const groupModalOpen = computed(() => groupModal().open);
+  const renameQueryOpen = computed(() => renameQueryModal().open);
   const pendingConfirm = signal<PendingConfirmAction | null>(null);
   const confirmBusy = signal(false);
 
@@ -265,6 +269,7 @@ export function NavigatorTree() {
 
   return (
     <View
+      testID="navigator"
       class="flex-1 bg-transparent"
       onContextMenu={(e) => openMenu(undefined, e.pagePosition)}
     >
@@ -362,7 +367,7 @@ export function NavigatorTree() {
       </View>
 
       <ModalDialog
-        open={groupModal().open}
+        open={groupModalOpen()}
         onClose={() => groupModal.set({ open: false, id: "", name: "" })}
         title={groupModal().id ? t("common.rename") : t("ctx.new_group")}
         size="sm"
@@ -395,7 +400,7 @@ export function NavigatorTree() {
       </ModalDialog>
 
       <ModalDialog
-        open={renameQueryModal().open}
+        open={renameQueryOpen()}
         onClose={() => renameQueryModal.update((m) => ({ ...m, open: false, error: null }))}
         title={t("common.rename")}
         size="sm"
