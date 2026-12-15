@@ -298,17 +298,17 @@ export function AiComposer(props: AiComposerProps) {
 
           {/* Ask / Agent mode toggle */}
           <View
-            class="flex-row items-center border border-border/50 bg-foreground/10 p-0.5"
-            style={{ borderRadius: 8, borderCurve: "continuous" }}
+            class="flex-row items-center border border-border/50 bg-segment-track p-0.5"
+            style={{ borderRadius: 10, borderCurve: "continuous" }}
           >
             {(["ask", "agent"] as AiMode[]).map((m) => (
               <BaseButton
                 testID={`ai-mode-${m}`}
                 onPress={() => setAiMode(m)}
                 class={`px-2 py-0.5 ${
-                  aiMode() === m ? "bg-foreground/16" : "hover:bg-foreground/10"
+                  aiMode() === m ? "bg-glass-tint-active" : "hover:bg-glass-tint-hover"
                 }`}
-                style={{ borderRadius: 6, borderCurve: "continuous" }}
+                style={{ borderRadius: 8, borderCurve: "continuous" }}
               >
                 <Text
                   class={`text-[11px] ${

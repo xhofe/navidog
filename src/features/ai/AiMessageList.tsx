@@ -77,7 +77,7 @@ function CodeBlockCard(props: { block: TextViewCodeBlock }) {
 
   return (
     <View
-      class="my-1.5 w-full min-w-0 overflow-hidden rounded-lg border border-border/60 bg-foreground/8"
+      class="my-1.5 w-full min-w-0 overflow-hidden rounded-lg border border-border/60 bg-inset-card"
       style={{ borderCurve: "continuous" }}
     >
       <View class="flex-row items-center justify-between gap-2 border-b border-hairline bg-foreground/6 px-2.5 py-1">
@@ -163,7 +163,7 @@ function ThinkingProcessBlock(props: { steps: AssistantThinkingStep[]; active?: 
   return (
     <View
       testID="ai-thinking-block"
-      class="w-full min-w-0 overflow-hidden rounded-md border border-hairline bg-foreground/8"
+      class="w-full min-w-0 overflow-hidden rounded-md border border-hairline bg-inset-card"
       style={{ borderCurve: "continuous" }}
     >
       <BaseButton
@@ -223,7 +223,7 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
 
   return (
     <View
-      class="w-full min-w-0 overflow-hidden rounded-md border border-hairline bg-foreground/8"
+      class="w-full min-w-0 overflow-hidden rounded-md border border-hairline bg-inset-card"
       style={{ borderCurve: "continuous" }}
     >
       <BaseButton
@@ -262,7 +262,7 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
       <If when={expanded()}>
         <View class="min-w-0 gap-1.5 overflow-hidden border-t border-hairline p-2">
           <If when={Object.keys(props.call.arguments ?? {}).length > 0}>
-            <Scroll class="max-h-28 min-w-0 overflow-hidden rounded bg-foreground/8 p-1.5">
+            <Scroll class="max-h-28 min-w-0 overflow-hidden rounded bg-inset-card p-1.5">
               <Text class="select-text font-mono text-[10.5px] text-muted-foreground">
                 {JSON.stringify(props.call.arguments, null, 2)}
               </Text>
@@ -276,7 +276,7 @@ function ToolCallRow(props: { call: AiToolCallRecord }) {
             </Scroll>
           </If>
           <If when={Boolean(props.call.output)}>
-            <Scroll class="max-h-40 min-w-0 overflow-hidden rounded bg-foreground/8 p-1.5">
+            <Scroll class="max-h-40 min-w-0 overflow-hidden rounded bg-inset-card p-1.5">
               <Text class="select-text font-mono text-[10.5px] text-foreground">
                 {props.call.output!.slice(0, 2400)}
               </Text>
@@ -433,7 +433,7 @@ export function AiMessageList(props: AiMessageListProps) {
                 {quickPrompts().map((qp) => (
                   <BaseButton
                     onPress={() => props.onQuickPrompt(qp)}
-                    class="flex-row items-center gap-2 rounded-lg border border-hairline bg-foreground/8 px-2.5 py-2 hover:bg-foreground/14"
+                    class="flex-row items-center gap-2 rounded-lg border border-hairline bg-inset-card px-2.5 py-2 hover:bg-glass-tint-hover"
                     style={{ borderCurve: "continuous" }}
                   >
                     <Icon name="sparkles" size={12} tone="primary" />

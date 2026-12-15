@@ -27,20 +27,48 @@ const BADGE_TEXT_CLASSES: Record<BadgeTone, string> = {
   fk: "text-fk-badge",
 };
 
+const BADGE_DOT_CLASSES: Record<BadgeTone, string> = {
+  neutral: "bg-muted-foreground",
+  primary: "bg-primary",
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+  pk: "bg-pk-badge",
+  fk: "bg-fk-badge",
+};
+
 export interface BadgeProps {
   label: string;
   tone?: BadgeTone;
+  /**
+   * `micro` (default): spec 20pt capsule badge for inline chips.
+   * `status`: spec 28pt status/version pill on the `status-pill` surface with a glowing dot.
+   */
+  variant?: "micro" | "status";
   class?: string;
 }
 
-/** Compact pill badge using semantic theme tones. */
+/** Compact pill badge using semantic theme tones; numbers render with tabular digits. */
 export function Badge(props: BadgeProps) {
   const tone = () => props.tone ?? "neutral";
+  const isStatus = () => props.variant === "status";
   return (
     <View
-      class={`rounded-full px-1.5 py-0.5 ${BADGE_BG_CLASSES[tone()]} ${props.class ?? ""}`}
+      class={`flex-row items-center gap-1.5 ${
+        isStatus()
+          ? "h-7 rounded-[10px] bg-status-pill px-2.5"
+          : `h-5 rounded-full px-2 ${BADGE_BG_CLASSES[tone()]}`
+      } ${props.class ?? ""}`}
     >
-      <Text class={`truncate text-[10px] font-medium ${BADGE_TEXT_CLASSES[tone()]}`}>
+      <If when={isStatus()}>
+        <View class={`size-1.5 shrink-0 rounded-full ${BADGE_DOT_CLASSES[tone()]}`} />
+      </If>
+      <Text
+        class={`truncate ${
+          isStatus() ? "text-[11px] font-medium" : "text-[10px] font-semibold"
+        } ${BADGE_TEXT_CLASSES[tone()]}`}
+        style={{ fontVariant: ["tabular-nums"] }}
+      >
         {props.label}
       </Text>
     </View>
@@ -56,10 +84,9 @@ export function CopyErrorButton(props: { text: string; class?: string }) {
   });
 
   const copy = () => {
-    if (!props.text) return;
+    if (timer !== null) clearTimeout(timer);
     void Clipboard.writeText(props.text);
     copied.set(true);
-    if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       copied.set(false);
       timer = null;
@@ -107,7 +134,7 @@ export function ErrorBanner(props: ErrorBannerProps) {
     <View
       testID={props.testID}
       class={`${containerClass()} ${props.class ?? ""}`}
-      style={variant() === "box" ? { borderRadius: 8, borderCurve: "continuous" } : undefined}
+      style={variant() === "box" ? { borderRadius: 12, borderCurve: "continuous" } : undefined}
     >
       <If when={variant() === "box"}>
         <Icon name="alert-triangle" size={14} tone="destructive" class="shrink-0" />
@@ -140,8 +167,8 @@ export function Separator(props: { vertical?: boolean; class?: string }) {
     <View
       class={
         props.vertical
-          ? `h-4 w-px self-center bg-border/80 ${props.class ?? ""}`
-          : `h-px w-full bg-border/80 ${props.class ?? ""}`
+          ? `h-4 w-px self-center bg-hairline ${props.class ?? ""}`
+          : `h-px w-full bg-hairline ${props.class ?? ""}`
       }
     />
   );
@@ -165,7 +192,7 @@ export function LoadingOverlay(props: { label?: string }) {
     <View class="flex-1 items-center justify-center bg-background/60 p-6">
       <View
         class="flex-row items-center gap-2 border border-hairline bg-card/95 px-3 py-1.5 shadow-sm"
-        style={{ borderRadius: 9, borderCurve: "continuous" }}
+        style={{ borderRadius: 10, borderCurve: "continuous" }}
       >
         <Spinner size={13} tone="primary" />
         <Text class="text-xs font-medium text-foreground">{props.label ?? "Loading…"}</Text>

@@ -322,7 +322,7 @@ export function InspectorPanel() {
                           <Each of={item().metadata?.columns ?? []} key={(c) => c.name}>
                             {(col) => (
                               <View
-                                class="border border-hairline bg-foreground/8 px-2.5 py-1.5"
+                                class="border border-hairline bg-glass-tint px-2.5 py-1.5"
                                 style={{ borderRadius: 7, borderCurve: "continuous" }}
                               >
                                 <View class="flex-row items-center justify-between gap-2">
@@ -433,7 +433,7 @@ function RowDetailField(props: {
   return (
     <View
       class={`gap-1.5 border px-2.5 py-2 ${
-        props.dirty ? "border-warning/60 bg-dirty/35" : "border-hairline bg-foreground/8"
+        props.dirty ? "border-warning/60 bg-dirty/35" : "border-hairline bg-glass-tint"
       }`}
       style={{ borderRadius: 7, borderCurve: "continuous" }}
     >

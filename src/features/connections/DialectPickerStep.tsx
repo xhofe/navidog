@@ -95,7 +95,7 @@ export function DialectPickerStep(props: DialectPickerStepProps) {
             <BaseButton
               onPress={() => handlePress(d.value)}
               accessibilityLabel={d.label}
-              class={`w-[48%] flex-row items-center gap-3 border p-3.5 transition-all duration-120 ${
+              class={`w-[48%] flex-row items-center gap-3 border p-3.5 transition-all duration-140 ${
                 active()
                   ? "border-primary bg-primary/10 shadow-xs"
                   : "border-border bg-card hover:bg-accent/50"

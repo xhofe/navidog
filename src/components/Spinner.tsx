@@ -11,7 +11,12 @@ import {
 } from "nsh";
 import { Button as BaseButton, Tooltip as BaseTooltip } from "nsh/base";
 import { Icon, type IconName, type IconTone } from "./Icon";
-import type { ButtonSize } from "./Button";
+import {
+  BUTTON_ICON_SIZES,
+  BUTTON_SIZE_CLASSES,
+  ICON_BUTTON_SIZE_CLASSES,
+  type ButtonSize,
+} from "./Button";
 
 /** One full revolution of linear spin (aligned with GPUI Spinner's 800ms cycle). */
 export const SPIN_CYCLE_MS = 800;
@@ -94,31 +99,20 @@ export interface RefreshButtonProps {
   class?: string;
 }
 
-const ICON_BTN_SIZES: Record<ButtonSize, string> = {
-  xs: "size-6 rounded-[6px]",
-  sm: "size-7 rounded-[7px]",
-  md: "size-8 rounded-[8px]",
-};
-
-const LABEL_BTN_SIZES: Record<ButtonSize, string> = {
-  xs: "h-6 px-2 gap-1 rounded-[6px]",
-  sm: "h-7 px-2.5 gap-1.5 rounded-[7px]",
-  md: "h-8 px-3 gap-1.5 rounded-[8px]",
-};
-
 const VARIANT_CLASSES: Record<"ghost" | "outline" | "secondary", string> = {
   ghost:
-    "bg-transparent hover:bg-accent/70 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
+    "bg-transparent hover:bg-accent/70 focus-visible:border-ring disabled:opacity-45",
   outline:
-    "bg-card/80 border border-border/80 hover:bg-accent/60 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
+    "bg-card/80 border border-border/80 hover:bg-accent/60 focus-visible:border-ring disabled:opacity-45",
   secondary:
-    "bg-card border border-border/80 shadow-xs hover:bg-accent/60 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
+    "bg-card border border-border/80 shadow-xs hover:bg-accent/60 focus-visible:border-ring disabled:opacity-45",
 };
 
-const GLYPH_SIZES: Record<ButtonSize, number> = {
-  xs: 13,
-  sm: 14,
-  md: 15,
+const LABEL_TEXT_CLASSES: Record<ButtonSize, string> = {
+  xs: "text-[11px]",
+  sm: "text-[13px]",
+  md: "text-[13px]",
+  lg: "text-sm",
 };
 
 /**
@@ -126,7 +120,7 @@ const GLYPH_SIZES: Record<ButtonSize, number> = {
  * (`400ms`) on every load/click—even when a local query completes in <5ms.
  *
  * Intentionally stays enabled visually while spinning (re-clicks are ignored) so disabled
- * opacity never hides the rotation.
+ * opacity never hides the rotation. Sizes come from the single source in `Button.tsx`.
  */
 export function RefreshButton(props: RefreshButtonProps) {
   const spinUntil = signal<number | null>(null);
@@ -201,27 +195,27 @@ export function RefreshButton(props: RefreshButtonProps) {
       }}
       tooltip={
         props.tooltip ? (
-          <BaseTooltip class="rounded-[7px] border border-border/80 bg-popover px-2 py-1 shadow-md">
+          <BaseTooltip class="rounded-[10px] border border-border/80 bg-popover px-2 py-1 shadow-md">
             <Text class="text-xs text-popover-foreground">{props.tooltip}</Text>
           </BaseTooltip>
         ) : undefined
       }
-      class={`flex-row items-center justify-center transition-all duration-120 ${
-        props.label ? LABEL_BTN_SIZES[size()] : ICON_BTN_SIZES[size()]
+      class={`transition-all duration-120 hover:scale-[1.04] active:scale-[0.96] ${
+        props.label
+          ? `flex-row items-center justify-center ${BUTTON_SIZE_CLASSES[size()]}`
+          : `items-center justify-center ${ICON_BUTTON_SIZE_CLASSES[size()]}`
       } ${VARIANT_CLASSES[variant()]} ${props.class ?? ""}`}
       style={{ borderCurve: "continuous" }}
     >
       <Spinner
         icon="refresh"
-        size={GLYPH_SIZES[size()]}
+        size={BUTTON_ICON_SIZES[size()]}
         tone={spinning() ? "primary" : "muted-foreground"}
         spinning={spinning()}
       />
       <If when={props.label}>
         {(lbl) => (
-          <Text class={size() === "xs" ? "text-xs text-foreground" : "text-[12.5px] text-foreground"}>
-            {lbl()}
-          </Text>
+          <Text class={`${LABEL_TEXT_CLASSES[size()]} text-foreground`}>{lbl()}</Text>
         )}
       </If>
     </BaseButton>

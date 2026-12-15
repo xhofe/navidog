@@ -1,4 +1,4 @@
-import { cleanup, effect, platform, Text, View, type JSX } from "nsh";
+import { cleanup, colorScheme, effect, platform, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -59,6 +59,7 @@ import { ObjectDdlDesigner } from "../designer/ObjectDdlDesigner";
 import { TableDesigner } from "../designer/TableDesigner";
 import { InspectorPanel } from "../inspector/InspectorPanel";
 import { CreateDbSchemaDialog, MaintenanceView } from "../maintenance/MaintenanceView";
+import { auroraBackground, TOP_LIT_GRADIENT, type AuroraPreset } from "../../theme/glass";
 import { NavigatorTree } from "../navigator/NavigatorTree";
 import { ObjectListView } from "../objects/ObjectListView";
 import { QueryWorkbench } from "../query/QueryWorkbench";
@@ -96,6 +97,52 @@ function tabIcon(tab: WorkspaceTab): IconName {
     case "maintenance":
       return "sparkles";
   }
+}
+
+/**
+ * Spec scrim gradient over the aurora (`scrimTop` white 0.062 @ 0.84 →
+ * `scrimBottom` white 0.080 @ 0.90; near-black equivalents of those luminances).
+ */
+const SCRIM_GRADIENT =
+  "linear-gradient(to bottom, rgba(16, 16, 16, 0.84), rgba(20, 20, 20, 0.90))";
+
+/**
+ * Dark-only aurora shell backdrop (spec layers 1–2): static aurora gradient,
+ * scrim, and the top-lit window edge. Light mode degrades to the solid
+ * window backdrop (spec fallback state 3). ponytail: static gradient stands
+ * in for the spec Metal micro-aurora; see `src/theme/glass.ts`.
+ */
+function AuroraBackdrop() {
+  const preset = (): AuroraPreset => {
+    if (Object.values(connectionErrorById()).some(Boolean)) return "warningAmber";
+    if (Object.values(connectedStatus()).some(Boolean)) return "activeEmerald";
+    return "brandBlue";
+  };
+  const solid = () => settings().reduceTransparency;
+  const isDark = () => colorScheme() === "dark";
+  return (
+    <View class="absolute inset-0" style={{ position: "absolute", pointerEvents: "none" }}>
+      <If when={isDark() && solid()}>
+        <View class="absolute inset-0 bg-background" />
+      </If>
+      <If when={isDark() && !solid()}>
+        <View class="absolute inset-0" style={{ position: "absolute" }}>
+          <View
+            class="absolute inset-0"
+            style={{ position: "absolute", backgroundImage: auroraBackground(preset()) }}
+          />
+          <View
+            class="absolute inset-0"
+            style={{ position: "absolute", backgroundImage: SCRIM_GRADIENT }}
+          />
+          <View
+            class="absolute inset-x-0 top-0 h-px"
+            style={{ position: "absolute", backgroundImage: TOP_LIT_GRADIENT }}
+          />
+        </View>
+      </If>
+    </View>
+  );
 }
 
 /** Keeps tab titles crisp without leaving trailing whitespace from CSS max-width ellipsis. */
@@ -276,7 +323,10 @@ function StatusBar() {
 
       <View class="shrink-0 flex-row items-center gap-3">
         <If when={(statusInfo().pendingChanges ?? 0) > 0}>
-          <Text class="text-[11px] font-medium text-warning">
+          <Text
+            class="text-[11px] font-medium text-warning"
+            style={{ fontVariant: ["tabular-nums"] }}
+          >
             {t("shell.status_changes", { count: statusInfo().pendingChanges ?? 0 })}
           </Text>
         </If>
@@ -362,7 +412,9 @@ export function AppShell(props: AppShellSlots) {
     <View
       testID="navidog-shell"
       class={`flex-1 ${isMac ? "bg-transparent" : "bg-background"}`}
+      style={{ position: "relative" }}
     >
+      <AuroraBackdrop />
       <TitleBar />
 
       {/* Unified DockArea: vibrant draggable left/right utility docks (collapsing tab bar when single-tab) + opaque center workspace */}
@@ -419,10 +471,10 @@ export function AppShell(props: AppShellSlots) {
             : "bg-surface-subtle/80";
           const pillCls = dockTab.active
             ? inSideDock
-              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/60 bg-foreground/12 px-2"
-              : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] border border-border/80 bg-card px-2 shadow-xs"
+              ? "h-[26px] flex-row items-center gap-1.5 rounded-[8px] border border-border/60 bg-glass-tint-active px-2"
+              : "h-[26px] flex-row items-center gap-1.5 rounded-[8px] border border-border/80 bg-card px-2 shadow-xs"
             : inSideDock
-              ? "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-foreground/10"
+              ? "h-[26px] flex-row items-center gap-1.5 rounded-[8px] px-2 hover:bg-glass-tint-hover"
               : "h-[26px] flex-row items-center gap-1.5 rounded-[6px] px-2 hover:bg-accent/70";
 
           if (dockTab.panel === NAVIGATOR_PANEL_ID) {
@@ -509,7 +561,11 @@ export function AppShell(props: AppShellSlots) {
           );
         }}
         renderPanel={(panel) => {
-          const sidebarSurface = isMac ? "bg-transparent" : "bg-sidebar";
+          const sidebarSurface = isMac
+            ? colorScheme() === "dark"
+              ? "bg-inset-card"
+              : "bg-transparent"
+            : "bg-sidebar";
           const sidebarBackdrop = isMac
             ? {
                 backdrop: {

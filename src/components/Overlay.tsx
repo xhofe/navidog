@@ -5,6 +5,7 @@ import {
   Tooltip as BaseTooltip,
   type OpenChangeReason,
 } from "nsh/base";
+import { settings } from "../stores/settings";
 import { IconButton } from "./Button";
 
 export interface AppTooltipProps {
@@ -22,7 +23,7 @@ export function AppTooltip(props: AppTooltipProps) {
     <BaseTooltip
       delay={props.delay ?? 350}
       placement={props.placement}
-      class={`max-w-[360px] rounded-[7px] border border-border/80 bg-popover px-2.5 py-1.5 shadow-md ${props.class ?? ""}`}
+      class={`max-w-[360px] rounded-[10px] border border-border/80 bg-popover px-2.5 py-1.5 shadow-md ${props.class ?? ""}`}
     >
       {"children" in props ? (
         props.children
@@ -57,18 +58,20 @@ export function Popover(props: AppPopoverProps) {
   const isMac = platform.os === "macos";
   const popupClass = () =>
     props.glass
-      ? `${isMac ? "border-border/45 bg-popover/25" : "border-border/60 bg-popover/85"} border p-3 shadow-lg ${props.class ?? ""}`
+      ? `${isMac ? "border-border/45 bg-status-pill" : "border-border/60 bg-popover/85"} border p-3 shadow-lg ${props.class ?? ""}`
       : `rounded-lg border border-border bg-popover p-3 shadow-lg ${props.class ?? ""}`;
-  const popupStyle = () =>
-    props.glass
-      ? {
-          borderRadius: 10,
-          borderCurve: "continuous" as const,
-          ...(isMac
-            ? { glassEffect: "regular" as const }
-            : { backdropFilter: "blur(20px)" }),
-        }
-      : { borderCurve: "continuous" as const };
+  const popupStyle = () => {
+    if (!props.glass || settings().reduceTransparency) {
+      return { borderRadius: 10, borderCurve: "continuous" as const };
+    }
+    return {
+      borderRadius: 10,
+      borderCurve: "continuous" as const,
+      ...(isMac
+        ? { glassEffect: "regular" as const }
+        : { backdropFilter: "blur(20px)" }),
+    };
+  };
 
   return (
     <BasePopover
@@ -111,12 +114,12 @@ export function DrawerSheet(props: DrawerSheetProps) {
         if (!open) props.onClose();
       }}
       backdropClass="bg-foreground/15"
-      popupClass={`border-l border-border bg-card shadow-xl ${
+      popupClass={`border-l border-hairline bg-card shadow-xl ${
         (props.side ?? "right") === "bottom" ? "max-h-[70%]" : "w-[420px]"
       } ${props.class ?? ""}`}
     >
       <View class="flex-1">
-        <View class="flex-row items-center justify-between border-b border-border bg-surface-subtle px-4 py-2.5">
+        <View class="flex-row items-center justify-between border-b border-hairline bg-surface-subtle px-4 py-2.5">
           <Text class="text-sm font-semibold text-card-foreground">{props.title}</Text>
           <IconButton icon="x" size="xs" accessibilityLabel="Close drawer" onPress={props.onClose} />
         </View>

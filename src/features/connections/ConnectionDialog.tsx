@@ -311,6 +311,7 @@ export function ConnectionDialog() {
           <Button
             variant="outline"
             size="sm"
+            glass
             busy={testing()}
             label={testing() ? t("connection.testing") : t("connection.test_connection")}
             onPress={() => void handleTest()}
@@ -319,7 +320,7 @@ export function ConnectionDialog() {
       </View>
 
       <View class="flex-row items-center gap-2">
-        <Button variant="outline" size="sm" label={t("common.cancel")} onPress={closeConnectionDialog} />
+        <Button variant="outline" size="sm" glass label={t("common.cancel")} onPress={closeConnectionDialog} />
         <If when={step() === "pick"}>
           <Button
             variant="primary"

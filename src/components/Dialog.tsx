@@ -14,10 +14,11 @@ export interface ModalDialogProps {
   testID?: string;
 }
 
+/** Spec floating-shell widths: compact 432 / reading 456; lg follows the 820 settings skeleton. */
 const DIALOG_WIDTHS = {
-  sm: "w-[400px]",
-  md: "w-[540px]",
-  lg: "w-[700px]",
+  sm: "w-[432px]",
+  md: "w-[456px]",
+  lg: "w-[820px]",
   xl: "w-[840px]",
 } as const;
 
@@ -46,12 +47,12 @@ export function ModalDialog(props: ModalDialogProps) {
         macos={{ backdrop: { material: "popover", blending: "behindWindow", state: "active" } }}
         class={`${DIALOG_WIDTHS[size()]} max-h-[85%] overflow-hidden border border-border bg-popover shadow-2xl`}
         style={{
-          borderRadius: 14,
+          borderRadius: 22,
           borderCurve: "continuous",
           pointerEvents: "auto",
         }}
       >
-        <View class="flex-row items-center justify-between border-b border-hairline bg-surface-subtle/70 px-4 py-3">
+        <View class="flex-row items-center justify-between border-b border-hairline px-4 py-3">
           <View class="gap-0.5">
             <Text class="text-[13px] font-semibold text-card-foreground">{props.title}</Text>
             <If when={props.description}>
@@ -64,7 +65,7 @@ export function ModalDialog(props: ModalDialogProps) {
         <View class="flex-1 p-4">{props.children}</View>
 
         {"footer" in props && (
-          <View class="flex-row items-center justify-end gap-2 border-t border-hairline bg-surface-subtle/60 px-4 py-2.5">
+          <View class="flex-row items-center justify-end gap-2 border-t border-hairline px-4 py-2.5">
             {props.footer}
           </View>
         )}
@@ -95,9 +96,10 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       size="sm"
       footer={
         <View class="flex-row items-center gap-2">
-          <Button variant="outline" label={props.cancelLabel} onPress={props.onClose} />
+          <Button variant="outline" size="md" label={props.cancelLabel} onPress={props.onClose} />
           <Button
             variant={props.destructive ? "danger" : "primary"}
+            size="md"
             label={props.confirmLabel}
             disabled={props.busy}
             busy={props.busy}

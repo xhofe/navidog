@@ -3,6 +3,7 @@ import { TitleBar as WindowTitleBar } from "nsh/base";
 import { t } from "nsh/i18n";
 import { AppTooltip, Button, IconButton, Separator, type IconName } from "../../components";
 import { SHORTCUTS, shortcutLabel, triggerNewQuery } from "../../lib/shortcuts";
+import { settings } from "../../stores/settings";
 import {
   activeObjectCategory,
   activeTabId,
@@ -40,10 +41,17 @@ const CLUSTER_INSET = 2;
  */
 export function TitleBar() {
   const isMac = platform.os === "macos";
-  const clusterStyle = {
-    borderRadius: CLUSTER_RADIUS,
-    borderCurve: "continuous" as const,
-    ...(isMac ? { glassEffect: "regular" as const } : {}),
+  const makeClusterStyle = () => {
+    const solid = settings().reduceTransparency;
+    return {
+      borderRadius: CLUSTER_RADIUS,
+      borderCurve: "continuous" as const,
+      ...(solid
+        ? {}
+        : isMac
+          ? { glassEffect: "regular" as const }
+          : { backdropFilter: "blur(20px)" }),
+    };
   };
   const innerStyle = {
     borderRadius: CLUSTER_RADIUS - CLUSTER_INSET,
@@ -61,12 +69,12 @@ export function TitleBar() {
     >
       <WindowTitleBar class="min-h-12 flex-row items-center justify-between">
         {/* Leading toolbar cluster: never put pl-/pr-/px-/p- on WindowTitleBar itself or it overwrites OS window-control insets */}
-        <View class={`h-8 shrink-0 flex-row items-center gap-2 ${isMac ? "pl-1" : "pl-3"}`}>
+        <View class={`h-8 shrink-0 flex-row items-center gap-2.5 ${isMac ? "pl-1" : "pl-3"}`}>
 
         {/* Primary actions pill */}
         <View
-          class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
-          style={clusterStyle}
+          class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-glass-tint p-0.5"
+          style={makeClusterStyle()}
         >
           <IconButton
             icon="sidebar-left"
@@ -98,8 +106,8 @@ export function TitleBar() {
 
         {/* Navicat-aligned object category segmented pill */}
         <View
-          class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
-          style={clusterStyle}
+          class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-glass-tint p-0.5"
+          style={makeClusterStyle()}
         >
           {TOOLBAR_CATEGORIES.map((cat) => {
             const isSelected = () =>
@@ -111,7 +119,7 @@ export function TitleBar() {
                 icon={cat.icon}
                 label={cat.label()}
                 onPress={() => focusObjectsTab(cat.kind)}
-                class={isSelected() ? "border-border/70 bg-foreground/12 shadow-xs" : ""}
+                class={isSelected() ? "border-border/70 bg-glass-tint-active shadow-xs" : ""}
                 style={innerStyle}
               />
             );
@@ -131,8 +139,8 @@ export function TitleBar() {
             text={`${t("command.quick_open_placeholder")} (${shortcutLabel(SHORTCUTS.quickOpen)})`}
           />
         }
-        class="mx-3 h-8 max-w-72 min-w-24 flex-1 justify-between border border-border/60 bg-secondary/70 px-3 hover:bg-accent/70"
-        style={clusterStyle}
+        class="mx-3 h-8 max-w-72 min-w-24 flex-1 justify-between border border-border/60 bg-glass-tint px-3 hover:bg-glass-tint-hover"
+        style={makeClusterStyle()}
       >
         <Text class="flex-1 truncate text-xs text-muted-foreground">
           {t("command.quick_open_placeholder")}
@@ -147,8 +155,8 @@ export function TitleBar() {
       {/* Trailing utility capsule: Command Palette, Settings | Inspector toggle */}
       <View
         testID="titlebar-trailing"
-        class="mr-3 h-8 shrink-0 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
-        style={clusterStyle}
+        class="mr-3 h-8 shrink-0 flex-row items-center gap-0.5 border border-border/60 bg-glass-tint p-0.5"
+        style={makeClusterStyle()}
       >
         <IconButton
           icon="command"
