@@ -137,6 +137,7 @@ A practical log of Native Shell (`nsh` v0.9.x) pitfalls encountered while buildi
 - Pass dialog `open` through a `computed` that returns only the boolean (`groupModalOpen` in `NavigatorTree`). Name edits then do not notify the dialog. Prefer a separate signal for the text when `open` is already its own signal (connection `draft`, object rename, create-database name).
 - Put inputs in `<If>`, not in `&&` or a ternary.
 - Key a new designer column by index (`new:${index}`), not by the name being typed. Existing columns keep `originalName`, so a rename still preserves row-local state.
+- A dialog focuses its first control, which is the header close button. Set `autoFocus` on the name field of a dialog opened in order to type (new group, rename, duplicate, save query, new snippet, create database or schema). An input with `autoFocus` keeps that focus; the dialog does not move it to the close button.
 
 ---
 

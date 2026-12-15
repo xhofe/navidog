@@ -1147,6 +1147,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
               saveDialogName.set(v);
               saveDialogError.set(null);
             }}
+            autoFocus
           />
           <If when={saveDialogError()}>
             {(err) => <ErrorBanner message={err()} variant="inline" />}

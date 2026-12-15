@@ -156,11 +156,12 @@ test("keeps the new group name field focused while typing", async () => {
   await app.chooseMenuItem("New Group…");
   await app.waitFor("New Group…");
 
-  await app.type("label:Name", "a");
+  // The name field is focused on open, so keys land without clicking it, and stay there.
+  await app.keyboard.press("a");
   await app.keyboard.press("b");
   assert(
     app.value("label:Name") === "ab",
-    `expected group name to stay focused while typing, got ${JSON.stringify(app.value("label:Name"))}`,
+    `expected group name to be focused on open and stay focused, got ${JSON.stringify(app.value("label:Name"))}`,
   );
 });
 

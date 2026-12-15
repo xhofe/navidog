@@ -491,6 +491,7 @@ export function ObjectListView(props: ObjectListViewProps) {
           value={renameValue()}
           onChange={(v) => renameValue.set(v)}
           monospace
+          autoFocus
         />
       </ModalDialog>
 
@@ -513,6 +514,7 @@ export function ObjectListView(props: ObjectListViewProps) {
             value={duplicateName()}
             onChange={(v) => duplicateName.set(v)}
             monospace
+            autoFocus
           />
           <Switch
             checked={duplicateWithData()}

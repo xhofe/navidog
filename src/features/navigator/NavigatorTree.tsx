@@ -396,6 +396,7 @@ export function NavigatorTree() {
           label={t("common.name")}
           value={groupModal().name}
           onChange={(name) => groupModal.update((g) => ({ ...g, name }))}
+          autoFocus
         />
       </ModalDialog>
 
@@ -438,6 +439,7 @@ export function NavigatorTree() {
             label={t("query.save_name_label")}
             value={renameQueryModal().newName}
             onChange={(newName) => renameQueryModal.update((m) => ({ ...m, newName, error: null }))}
+            autoFocus
           />
           <If when={renameQueryModal().error}>
             {(err) => <ErrorBanner message={err()} variant="inline" />}
