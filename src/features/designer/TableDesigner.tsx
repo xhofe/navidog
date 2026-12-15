@@ -22,7 +22,7 @@ import { registerGlobalActionHandlers } from "../../lib/shortcuts";
 import { connections, refreshAllObjects } from "../../stores/connections";
 import { activeTabId, updateWorkspaceTab, type WorkspaceTab } from "../../stores/workspace";
 import { ColumnsGrid } from "./ColumnsGrid";
-import { createEmptyDraft, defaultColumnType, metadataToDraft } from "./columnTypes";
+import { createEmptyDraft, defaultColumnType, metadataToDraft, tagNewColumn } from "./columnTypes";
 import { DesignerSubTabs } from "./DesignerSubTabs";
 import { ForeignKeysTab } from "./ForeignKeysTab";
 import { IndexesTab } from "./IndexesTab";
@@ -186,7 +186,7 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
       while (d.columns.some((c) => c.name === colName)) {
         colName = `col_${++n}`;
       }
-      const nextCol: ColumnDraft = {
+      const nextCol = tagNewColumn({
         originalName: null,
         name: colName,
         ...defaultColumnType(d.dialect),
@@ -199,7 +199,7 @@ export function TableDesigner(props: { tab: WorkspaceTab }) {
         autoIncrement: false,
         defaultValue: null,
         comment: null,
-      };
+      });
       const columns = [...d.columns];
       if (
         insertAfterIdx !== undefined &&

@@ -3,6 +3,7 @@ import { t } from "nsh/i18n";
 import { Button, Checkbox, IconButton, Select, TextInput } from "../../components";
 import type { ColumnDraft, Dialect, TableDraft } from "../../lib/native";
 import {
+  columnRowKeys,
   hasUnsignedModifier,
   isCustomTypeValidForDialect,
   parseCustomType,
@@ -31,17 +32,10 @@ export interface ColumnsGridProps {
 
 const CUSTOM_TYPE_VALUE = "__custom__";
 
-/** Stable per-column keys so row-local state follows an existing column across renames.
- * A new column has no originalName; key it by index so typing the name does not remount the row.
- */
+/** Stable per-column keys so row-local state follows the column across rename and reorder. */
 function withColumnKeys(columns: ColumnDraft[]): Array<{ key: string; col: ColumnDraft }> {
-  const seen = new Map<string, number>();
-  return columns.map((col, index) => {
-    const base = col.originalName ?? `new:${index}`;
-    const occurrence = seen.get(base) ?? 0;
-    seen.set(base, occurrence + 1);
-    return { key: `${base}#${occurrence}`, col };
-  });
+  const keys = columnRowKeys(columns);
+  return columns.map((col, index) => ({ key: keys[index] ?? `new:${index}`, col }));
 }
 
 function parseOptionalInt(value: string): number | null | undefined {

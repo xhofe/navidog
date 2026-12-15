@@ -1,9 +1,11 @@
 import { open, test } from "nsh/test";
 import {
+  columnRowKeys,
   formatStatementsSql,
   isCustomTypeValidForDialect,
   parseCustomType,
   renderTypeText,
+  tagNewColumn,
   toggleUnsignedModifier,
 } from "./src/features/designer/columnTypes";
 import { groupAssistantSegments } from "./src/lib/aiSegments";
@@ -37,11 +39,12 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
   await app.waitFor("PASSWORD ENCRYPTION");
   await app.waitFor("Encryption Mode");
 
-  // A locked vault shows the unlock field; an unlocked one shows the new-password field.
-  // Either way the field must keep focus (no && branch rebuild).
-  const masterPwdLabel = app.texts().includes("UNLOCK VAULT")
-    ? "Current Master Password"
-    : "New Master Password";
+  // A locked vault shows only the current-password field. An unlocked one shows
+  // the new-password field. Pick whichever is on screen; the group title is
+  // uppercased in CSS, so matching the field label is the stable check.
+  const masterPwdLabel = app.texts().includes("New Master Password")
+    ? "New Master Password"
+    : "Current Master Password";
   await app.type(`label:${masterPwdLabel}`, "p");
   await app.keyboard.press("w");
   assert(
@@ -518,5 +521,32 @@ test("table designer type helpers parse, render, and format DDL statements witho
     comment: null,
   });
   assert(sqliteInt === "INTEGER", `bare dialect type must stay unquoted: ${sqliteInt}`);
+
+  const fresh = (name: string) =>
+    tagNewColumn({
+      originalName: null,
+      name,
+      dataType: "int8",
+      typeBase: "int8",
+      typeSchema: null,
+      typeLength: null,
+      typeScale: null,
+      typeSuffix: null,
+      identityKind: null,
+      nullable: true,
+      primaryKey: false,
+      autoIncrement: false,
+      defaultValue: null,
+      comment: null,
+    });
+  const colA = fresh("a");
+  const colB = fresh("b");
+  const before = columnRowKeys([colA, colB]);
+  const renamed = columnRowKeys([{ ...colA, name: "aa" }, colB]);
+  assert(renamed[0] === before[0] && renamed[1] === before[1], "renaming a new column keeps its row key");
+  const moved = columnRowKeys([colB, { ...colA, name: "aa" }]);
+  assert(moved[0] === before[1] && moved[1] === before[0], "reordering moves the row key with the column");
+  const saved = columnRowKeys([{ ...colA, name: "aa", originalName: "aa" }, { ...colB, originalName: "b" }]);
+  assert(saved[0] === "aa#0" && saved[1] === "b#0", "saved columns key by originalName");
 });
 
