@@ -125,11 +125,15 @@ export function tagNewColumn<T extends ColumnDraft>(col: T): T {
   return Object.assign(col, { clientKey: `new:${++nextNewColumnKey}` });
 }
 
-/** Grid row keys. Existing columns use originalName; new ones use the stamped id. */
+/** Grid row keys. Saved names and client ids sit in different namespaces,
+ * so a column named `new:2` cannot take a new column's key on reorder.
+ */
 export function columnRowKeys(columns: ColumnDraft[]): string[] {
   const seen = new Map<string, number>();
   return columns.map((col, index) => {
-    const base = col.originalName ?? clientKeyOf(col) ?? `new:${index}`;
+    const base = col.originalName
+      ? `col:${col.originalName}`
+      : (clientKeyOf(col) ?? `idx:${index}`);
     const occurrence = seen.get(base) ?? 0;
     seen.set(base, occurrence + 1);
     return `${base}#${occurrence}`;

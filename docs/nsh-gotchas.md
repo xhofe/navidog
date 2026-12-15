@@ -136,7 +136,7 @@ A practical log of Native Shell (`nsh` v0.9.x) pitfalls encountered while buildi
 
 - Pass dialog `open` through a `computed` that returns only the boolean (`groupModalOpen` in `NavigatorTree`). Name edits then do not notify the dialog. Prefer a separate signal for the text when `open` is already its own signal (connection `draft`, object rename, create-database name).
 - Put inputs in `<If>`, not in `&&` or a ternary.
-- Stamp a new designer column with `tagNewColumn` (`clientKey`) when it is created. Key the row by that id, not by the name being typed and not by index. An index key moves when a column is inserted or reordered, so a pending custom-type edit would follow the wrong row. Existing columns keep `originalName`. `clientKey` is UI-only; column updates copy it with object spread, and serde drops it.
+- Stamp a new designer column with `tagNewColumn` (`clientKey`, `new:N`) when it is created. Key the row by that id, not by the name being typed and not by index. An index key moves when a column is inserted or reordered, so a pending custom-type edit would follow the wrong row. Existing columns key as `col:${originalName}`, a different namespace from `new:N`, so a saved column named `new:2` does not steal a new column's key. `clientKey` is UI-only; column updates copy it with object spread, and serde drops it.
 - A dialog focuses its first control, which is the header close button. Set `autoFocus` on the name field of a dialog opened in order to type (new group, rename, duplicate, save query, new snippet, create database or schema). An input with `autoFocus` keeps that focus; the dialog does not move it to the close button.
 
 ---

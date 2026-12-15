@@ -35,7 +35,7 @@ const CUSTOM_TYPE_VALUE = "__custom__";
 /** Stable per-column keys so row-local state follows the column across rename and reorder. */
 function withColumnKeys(columns: ColumnDraft[]): Array<{ key: string; col: ColumnDraft }> {
   const keys = columnRowKeys(columns);
-  return columns.map((col, index) => ({ key: keys[index] ?? `new:${index}`, col }));
+  return columns.map((col, index) => ({ key: keys[index] ?? `idx:${index}`, col }));
 }
 
 function parseOptionalInt(value: string): number | null | undefined {

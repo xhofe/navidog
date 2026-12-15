@@ -547,6 +547,20 @@ test("table designer type helpers parse, render, and format DDL statements witho
   const moved = columnRowKeys([colB, { ...colA, name: "aa" }]);
   assert(moved[0] === before[1] && moved[1] === before[0], "reordering moves the row key with the column");
   const saved = columnRowKeys([{ ...colA, name: "aa", originalName: "aa" }, { ...colB, originalName: "b" }]);
-  assert(saved[0] === "aa#0" && saved[1] === "b#0", "saved columns key by originalName");
+  assert(saved[0] === "col:aa#0" && saved[1] === "col:b#0", "saved columns key by originalName");
+
+  const savedNamed = {
+    ...colA,
+    name: "new:9",
+    originalName: "new:9",
+  };
+  const added = Object.assign({ ...colA, name: "col_2", originalName: null }, { clientKey: "new:9" });
+  const mixed = columnRowKeys([savedNamed, added]);
+  const mixedMoved = columnRowKeys([added, savedNamed]);
+  assert(mixed[0] !== mixed[1], "a saved name must not share a key with a client id");
+  assert(
+    mixedMoved[0] === mixed[1] && mixedMoved[1] === mixed[0],
+    "reordering a new column past a same-named saved column keeps each row key",
+  );
 });
 
