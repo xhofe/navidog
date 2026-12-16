@@ -4,7 +4,7 @@ import { t } from "nsh/i18n";
 import { runUpdateCheck } from "../stores/updater";
 import {
   activeTabId,
-  closeWorkspaceTab,
+  requestCloseWorkspaceTab,
   commandPaletteOpen,
   cycleWorkspaceTab,
   openNewConnectionDialog,
@@ -98,7 +98,7 @@ export function bindGlobalShortcuts(): () => void {
       [SHORTCUTS.settings]: () => openSettings("general"),
       [SHORTCUTS.closeTab]: () => {
         const cur = activeTabId();
-        if (cur) closeWorkspaceTab(cur);
+        if (cur) requestCloseWorkspaceTab(cur);
       },
       [SHORTCUTS.prevTab]: () => cycleWorkspaceTab(-1),
       [SHORTCUTS.nextTab]: () => cycleWorkspaceTab(1),
@@ -165,7 +165,7 @@ export function bindDesktopMenu(): void {
             shortcut: SHORTCUTS.closeTab,
             onSelect: () => {
               const cur = activeTabId();
-              if (cur) closeWorkspaceTab(cur);
+              if (cur) requestCloseWorkspaceTab(cur);
             },
           },
         ],

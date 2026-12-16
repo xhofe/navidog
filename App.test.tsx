@@ -194,6 +194,31 @@ test("opens SQL Query Workbench and supports saving local .sql query files", asy
   await app.waitUntil(() => app.layout("id:query-workbench") === null);
 });
 
+test("asks before closing a query tab with unsaved SQL", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+  await app.press("New Query");
+  await app.waitFor("id:query-workbench");
+  await app.type("id:query-workbench", "select 1");
+
+  await app.press("label:Close Tab");
+  await app.waitFor("id:unsaved-tab-close");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.startsWith('Discard Changes to "') && text.endsWith('"?')),
+  );
+  await app.waitFor("Unsaved edits in this tab will be lost.");
+
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("Unsaved edits in this tab will be lost."));
+  assert(app.layout("id:query-workbench") !== null, "cancel keeps the dirty query tab");
+
+  await app.press("label:Close Tab");
+  await app.waitFor("id:unsaved-tab-close");
+  await app.press("Discard Changes");
+  await app.waitUntil(() => app.layout("id:query-workbench") === null);
+  assert(!app.shows("Unsaved edits in this tab will be lost."), "discard dialog closes with the tab");
+});
+
 test("closes restored disconnected tab from EmptyState action button", async () => {
   const restoredTabId = "table:missing-conn:main:orders";
   const persistedWorkspace = JSON.stringify({

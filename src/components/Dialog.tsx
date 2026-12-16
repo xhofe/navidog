@@ -83,6 +83,7 @@ export interface ConfirmDialogProps {
   cancelLabel: string;
   destructive?: boolean;
   busy?: boolean;
+  testID?: string;
 }
 
 /** Confirmation alert dialog for destructive or guarded actions. */
@@ -92,6 +93,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       open={props.open}
       onClose={props.onClose}
       title={props.title}
+      testID={props.testID}
       size="sm"
       footer={
         <View class="flex-row items-center gap-2">

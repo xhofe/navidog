@@ -32,7 +32,8 @@ import {
   AI_PANEL_ID,
   closeAllWorkspaceTabs,
   closeOtherWorkspaceTabs,
-  closeWorkspaceTab,
+  handleWorkspacePanelRemoved,
+  requestCloseWorkspaceTab,
   dockLayout,
   duplicateWorkspaceTab,
   hydrateWorkspace,
@@ -65,6 +66,7 @@ import { QueryWorkbench } from "../query/QueryWorkbench";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { TableViewer } from "../table-viewer/TableViewer";
 import { TitleBar } from "./TitleBar";
+import { UnsavedTabCloseDialog } from "./UnsavedTabCloseDialog";
 import { WelcomeSurface } from "./WelcomeSurface";
 
 export interface AppShellSlots {
@@ -134,7 +136,7 @@ function ConnectedTabGate(props: { tab: WorkspaceTab; children: JSX.Element }) {
                     size="sm"
                     variant="outline"
                     label={t("menu.close_tab")}
-                    onPress={() => closeWorkspaceTab(props.tab.id)}
+                    onPress={() => requestCloseWorkspaceTab(props.tab.id)}
                   />
                 }
               />
@@ -166,7 +168,7 @@ function ConnectedTabGate(props: { tab: WorkspaceTab; children: JSX.Element }) {
                         size="sm"
                         variant="outline"
                         label={t("menu.close_tab")}
-                        onPress={() => closeWorkspaceTab(props.tab.id)}
+                        onPress={() => requestCloseWorkspaceTab(props.tab.id)}
                       />
                     </View>
                     <If when={connError()}>
@@ -329,7 +331,7 @@ export function AppShell(props: AppShellSlots) {
           ? {
               label: t("menu.close_tab"),
               shortcut: "mod+w",
-              onSelect: () => closeWorkspaceTab(panelId),
+              onSelect: () => requestCloseWorkspaceTab(panelId),
             }
           : null,
         {
@@ -376,15 +378,16 @@ export function AppShell(props: AppShellSlots) {
           }
         }}
         onPanelRemove={({ panel }) => {
-          if (panel !== OBJECTS_HOME_TAB_ID && !isDockUtilityPanel(panel)) {
-            closeWorkspaceTab(panel);
-          }
+          handleWorkspacePanelRemoved(panel);
         }}
         panels={[
           { id: OBJECTS_HOME_TAB_ID, closable: false, zoomable: false },
           { id: NAVIGATOR_PANEL_ID, closable: false, zoomable: false },
           { id: INSPECTOR_PANEL_ID, closable: false, zoomable: false },
           { id: AI_PANEL_ID, closable: false, zoomable: false },
+          ...Object.values(tabsById())
+            .filter((tab) => tab.dirty)
+            .map((tab) => ({ id: tab.id, closable: false })),
         ]}
         renderEmpty={() => (
           <View class="flex-1 bg-background">
@@ -500,7 +503,7 @@ export function AppShell(props: AppShellSlots) {
                     size="xs"
                     hitSlop={4}
                     accessibilityLabel={t("menu.close_tab")}
-                    onPress={() => closeWorkspaceTab(dockTab.panel)}
+                    onPress={() => requestCloseWorkspaceTab(dockTab.panel)}
                     class="size-5 shrink-0 rounded-[4px]"
                   />
                 </View>
@@ -602,6 +605,7 @@ export function AppShell(props: AppShellSlots) {
       <StatusBar />
 
       {/* Global overlays & native secondary windows */}
+      <UnsavedTabCloseDialog />
       <CommandPalettes />
       <SettingsDialog />
       <ConnectionDialog />

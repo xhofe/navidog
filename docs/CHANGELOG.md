@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### ✨ New Features
+
+- Ask before closing a tab, or several tabs, that still have unsaved changes.
+
 ### ⚡ Improvements
 
 - Focus the name field when opening New Group, rename, duplicate, save query, new snippet, and create database or schema.

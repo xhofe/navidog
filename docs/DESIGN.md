@@ -59,6 +59,7 @@ Every screen's state transitions are verified in both light and dark appearance:
   - Liquid Glass pill cluster hover/active wash (`120ms`).
   - Sidebar (`Cmd+1`) & Inspector (`Cmd+2`) split-pane toggle (`180ms`).
   - Tab active highlight and snug close button hover (`120ms`).
+  - Unsaved-tab close confirmation reuses the dialog fade (`160ms`). Cancel leaves the tab; Discard removes it with the existing tab-close layout change.
 - **Command Palette (`Cmd+K`) & Quick Switcher (`Cmd+P`)**:
   - Native `material: "popover"` backdrop + dialog fade/scale (`160ms`).
   - Active row highlight tracking arrow navigation (`120ms`).
