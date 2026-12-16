@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### ⚡ Improvements
+
+- Focus the name field when opening New Group, rename, duplicate, save query, new snippet, and create database or schema.
+
+### 🐛 Bug Fixes
+
+- Keep the new-group name, saved-query rename, master-password, and new-column name fields focused while typing.
+- Keep a new column's pending custom type on that column when columns are reordered.
+
 ## 0.1.0-alpha.1 - 2026-12-11
 
 ### ✨ New Features

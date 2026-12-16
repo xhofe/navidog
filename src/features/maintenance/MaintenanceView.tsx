@@ -275,6 +275,7 @@ export function CreateDbSchemaDialog() {
             onChange={(v) => name.set(v)}
             onSubmit={() => void submit()}
             monospace
+            autoFocus
             placeholder={dbSchemaDialogState().mode === "database" ? "app_db" : "analytics"}
           />
         </View>

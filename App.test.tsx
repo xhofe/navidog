@@ -1,9 +1,11 @@
 import { open, test } from "nsh/test";
 import {
+  columnRowKeys,
   formatStatementsSql,
   isCustomTypeValidForDialect,
   parseCustomType,
   renderTypeText,
+  tagNewColumn,
   toggleUnsignedModifier,
 } from "./src/features/designer/columnTypes";
 import { groupAssistantSegments } from "./src/lib/aiSegments";
@@ -36,6 +38,19 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
   await app.press("Security");
   await app.waitFor("PASSWORD ENCRYPTION");
   await app.waitFor("Encryption Mode");
+
+  // A locked vault shows only the current-password field. An unlocked one shows
+  // the new-password field. Pick whichever is on screen; the group title is
+  // uppercased in CSS, so matching the field label is the stable check.
+  const masterPwdLabel = app.texts().includes("New Master Password")
+    ? "New Master Password"
+    : "Current Master Password";
+  await app.type(`label:${masterPwdLabel}`, "p");
+  await app.keyboard.press("w");
+  assert(
+    app.value(`label:${masterPwdLabel}`) === "pw",
+    `expected ${masterPwdLabel} to stay focused while typing, got ${JSON.stringify(app.value(`label:${masterPwdLabel}`))}`,
+  );
 
   // Switch to Updates tab and verify Stable/Nightly channel controls
   await app.press("Updates");
@@ -133,6 +148,24 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
 
   await app.press("Cancel");
   await app.waitUntil(() => !app.windowIds().includes("connection-editor"));
+});
+
+test("keeps the new group name field focused while typing", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+  await app.waitFor("id:navigator");
+
+  await app.rightClick("label:Filter connections & objects…");
+  await app.chooseMenuItem("New Group…");
+  await app.waitFor("New Group…");
+
+  // The name field is focused on open, so keys land without clicking it, and stay there.
+  await app.keyboard.press("a");
+  await app.keyboard.press("b");
+  assert(
+    app.value("label:Name") === "ab",
+    `expected group name to be focused on open and stay focused, got ${JSON.stringify(app.value("label:Name"))}`,
+  );
 });
 
 test("opens SQL Query Workbench and supports saving local .sql query files", async () => {
@@ -488,5 +521,46 @@ test("table designer type helpers parse, render, and format DDL statements witho
     comment: null,
   });
   assert(sqliteInt === "INTEGER", `bare dialect type must stay unquoted: ${sqliteInt}`);
+
+  const fresh = (name: string) =>
+    tagNewColumn({
+      originalName: null,
+      name,
+      dataType: "int8",
+      typeBase: "int8",
+      typeSchema: null,
+      typeLength: null,
+      typeScale: null,
+      typeSuffix: null,
+      identityKind: null,
+      nullable: true,
+      primaryKey: false,
+      autoIncrement: false,
+      defaultValue: null,
+      comment: null,
+    });
+  const colA = fresh("a");
+  const colB = fresh("b");
+  const before = columnRowKeys([colA, colB]);
+  const renamed = columnRowKeys([{ ...colA, name: "aa" }, colB]);
+  assert(renamed[0] === before[0] && renamed[1] === before[1], "renaming a new column keeps its row key");
+  const moved = columnRowKeys([colB, { ...colA, name: "aa" }]);
+  assert(moved[0] === before[1] && moved[1] === before[0], "reordering moves the row key with the column");
+  const saved = columnRowKeys([{ ...colA, name: "aa", originalName: "aa" }, { ...colB, originalName: "b" }]);
+  assert(saved[0] === "col:aa#0" && saved[1] === "col:b#0", "saved columns key by originalName");
+
+  const savedNamed = {
+    ...colA,
+    name: "new:9",
+    originalName: "new:9",
+  };
+  const added = Object.assign({ ...colA, name: "col_2", originalName: null }, { clientKey: "new:9" });
+  const mixed = columnRowKeys([savedNamed, added]);
+  const mixedMoved = columnRowKeys([added, savedNamed]);
+  assert(mixed[0] !== mixed[1], "a saved name must not share a key with a client id");
+  assert(
+    mixedMoved[0] === mixed[1] && mixedMoved[1] === mixed[0],
+    "reordering a new column past a same-named saved column keeps each row key",
+  );
 });
 

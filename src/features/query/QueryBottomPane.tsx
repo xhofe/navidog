@@ -316,6 +316,7 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
               value={props.snippetTitle}
               onChange={props.onSnippetTitleChange}
               placeholder="e.g. Active Users Count"
+              autoFocus
             />
           </View>
           <View class="gap-1">

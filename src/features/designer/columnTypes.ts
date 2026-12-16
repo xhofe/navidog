@@ -110,6 +110,36 @@ export function defaultIdType(dialect: Dialect) {
   return { typeBase: "bigint", typeLength: null, dataType: "bigint" };
 }
 
+let nextNewColumnKey = 0;
+
+function clientKeyOf(col: ColumnDraft): string | undefined {
+  const key = (col as { clientKey?: unknown }).clientKey;
+  return typeof key === "string" && key ? key : undefined;
+}
+
+/** UI-only id for a column that has no originalName yet.
+ * Spread copies it through reorder and rename. Rust serde drops the extra field.
+ */
+export function tagNewColumn<T extends ColumnDraft>(col: T): T {
+  if (col.originalName || clientKeyOf(col)) return col;
+  return Object.assign(col, { clientKey: `new:${++nextNewColumnKey}` });
+}
+
+/** Grid row keys. Saved names and client ids sit in different namespaces,
+ * so a column named `new:2` cannot take a new column's key on reorder.
+ */
+export function columnRowKeys(columns: ColumnDraft[]): string[] {
+  const seen = new Map<string, number>();
+  return columns.map((col, index) => {
+    const base = col.originalName
+      ? `col:${col.originalName}`
+      : (clientKeyOf(col) ?? `idx:${index}`);
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return `${base}#${occurrence}`;
+  });
+}
+
 export function createEmptyDraft(
   dialect: Dialect,
   database?: string | null,
@@ -127,7 +157,7 @@ export function createEmptyDraft(
     owner: null,
     primaryKeyName: null,
     columns: [
-      {
+      tagNewColumn({
         originalName: null,
         name: "id",
         ...defaultIdType(dialect),
@@ -140,7 +170,7 @@ export function createEmptyDraft(
         autoIncrement: true,
         defaultValue: null,
         comment: null,
-      },
+      }),
     ],
     indexes: [],
     foreignKeys: [],
