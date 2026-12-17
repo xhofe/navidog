@@ -30,6 +30,8 @@ export interface WorkspaceTab {
   dirty?: boolean;
   /** Saved `.sql` file name under `profiles/<conn>/<db>[/<schema>]/<name>.sql` for query tabs. */
   savedQueryName?: string | null;
+  /** SQL last written to that file. The draft in `initialSql` can diverge while the tab is dirty. */
+  savedSql?: string;
   /** Optional initial or draft SQL for query tabs or object designer tabs. */
   initialSql?: string;
   /** Transient flag: auto-run once on mount if the SQL is classified read-only. */
@@ -389,6 +391,18 @@ function sanitizeLayout(raw: DockAreaLayout, validIds: Set<string>): DockAreaLay
   };
 }
 
+/** Query drafts survive restart. Grid and designer edits do not, so only queries stay dirty. */
+function restoredTab(tab: WorkspaceTab): WorkspaceTab {
+  if (tab.kind !== "query") return { ...tab, dirty: false };
+  const draft = tab.initialSql ?? "";
+  const dirty = !tab.savedQueryName
+    ? draft.trim().length > 0
+    : typeof tab.savedSql === "string"
+      ? draft !== tab.savedSql
+      : Boolean(tab.dirty);
+  return { ...tab, dirty };
+}
+
 /** Hydrates saved dock layout, open tabs, and active tab on app startup. */
 export async function hydrateWorkspace(): Promise<void> {
   if (workspaceHydrated) return;
@@ -401,7 +415,7 @@ export async function hydrateWorkspace(): Promise<void> {
     if (parsed.tabs && typeof parsed.tabs === "object") {
       for (const [id, tab] of Object.entries(parsed.tabs)) {
         if (tab && typeof tab === "object" && typeof tab.id === "string" && typeof tab.kind === "string") {
-          restoredTabs[id] = { ...tab, dirty: false };
+          restoredTabs[id] = restoredTab(tab);
         }
       }
     }
@@ -578,7 +592,6 @@ function promptOrClose(ids: string[], focusId?: string): void {
   }
   if (dirty.length === 0) {
     if (focusId) focusWorkspacePanel(focusId);
-    if (pendingTabClose()) pendingTabClose.set(null);
     return;
   }
   if (focusId) focusWorkspacePanel(focusId);
@@ -659,7 +672,8 @@ export function duplicateWorkspaceTab(tabId: string): void {
   openWorkspaceTab({
     ...src,
     id: `${src.kind}:${Date.now()}`,
-    dirty: false,
+    // Table and designer dirtiness lives in the view, which the copy does not share.
+    dirty: src.kind === "query" ? src.dirty : false,
   });
 }
 

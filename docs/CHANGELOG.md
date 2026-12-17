@@ -12,6 +12,7 @@
 
 ### 🐛 Bug Fixes
 
+- Keep asking before a restored or duplicated query draft is closed, and leave that prompt up when a clean tab closes.
 - Keep the new-group name, saved-query rename, master-password, and new-column name fields focused while typing.
 - Keep a new column's pending custom type on that column when columns are reordered.
 
