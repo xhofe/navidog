@@ -19,7 +19,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  NSH_VERSION: "v0.9.0"
+  NSH_VERSION: "v0.10.0"
 
 jobs:
   prepare:
@@ -169,6 +169,10 @@ jobs:
               rm -f dist/notarize.zip "$ARCHIVE"
               tar -czf "$ARCHIVE" -C dist "$(basename "$APP_BUNDLE")"
             fi
+          elif [ "${{ matrix.target }}" = "macos" ]; then
+            # 0.10 signs and writes the update archive only when --sign is set.
+            # "-" keeps the previous ad-hoc signature.
+            nsh package "${PKG_ARGS[@]}" --sign -
           else
             nsh package "${PKG_ARGS[@]}"
           fi

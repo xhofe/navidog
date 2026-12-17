@@ -94,6 +94,11 @@ shell:
   tab_connection_missing_title: 连接不存在
   tab_connection_missing_desc: "「%{target}」所属的连接已被删除。"
   tab_connect_cta: 打开连接
+  discard_unsaved_one_title: "放弃对「%{title}」的更改？"
+  discard_unsaved_title: "放弃未保存的更改？"
+  discard_unsaved_one_body: 此标签页中未保存的编辑将会丢失。
+  discard_unsaved_many_body: "%{count} 个标签页有未保存的编辑，关闭后这些编辑会丢失。"
+  discard_tab_changes: 放弃更改
 
 command:
   palette_placeholder: 输入命令名称…

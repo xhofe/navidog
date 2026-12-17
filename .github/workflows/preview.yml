@@ -29,7 +29,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  NSH_VERSION: "v0.9.0"
+  NSH_VERSION: "v0.10.0"
 
 jobs:
   comment:
@@ -157,7 +157,7 @@ jobs:
           assert cmp_ver(zero, nightly) < 0, (zero, nightly)
           assert all(p == "0" or not p.startswith("0") for p in numeric_ids(zero)), zero
           PY
-          nsh package --target macos --app-version "$VERSION" -o dist
+          nsh package --target macos --app-version "$VERSION" --sign - -o dist
 
       - name: Create DMG
         run: |

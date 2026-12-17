@@ -209,7 +209,26 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
 
   // Saved `.sql` file tracking (aligned with GPUI `QueryStore`)
   const savedName = signal<string | null>(props.tab.savedQueryName ?? null);
-  const lastSavedSql = signal<string>(props.tab.savedQueryName ? (props.tab.initialSql ?? "") : "");
+  let savedBaseline = props.tab.savedQueryName ? (props.tab.savedSql ?? props.tab.initialSql ?? "") : "";
+  if (props.tab.savedQueryName && props.tab.savedSql === undefined) {
+    try {
+      const db = props.tab.database || "default";
+      const schema = props.tab.schema && props.tab.schema !== db ? props.tab.schema : null;
+      savedBaseline = nativeApi.readSavedQuery(
+        props.tab.connectionId || "_local",
+        db,
+        props.tab.savedQueryName,
+        schema,
+      );
+      updateWorkspaceTab(props.tab.id, {
+        savedSql: savedBaseline,
+        dirty: (props.tab.initialSql ?? "") !== savedBaseline,
+      });
+    } catch {
+      // Missing file: keep the restored draft as the baseline.
+    }
+  }
+  const lastSavedSql = signal(savedBaseline);
   const saveDialogOpen = signal(false);
   const saveDialogName = signal("");
   const saveDialogError = signal<string | null>(null);
@@ -544,6 +563,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
         database: db,
         schema: schemaArg ?? undefined,
         initialSql: content,
+        savedSql: content,
         dirty: false,
       });
       refreshSavedQueries(connId, db, schemaArg);

@@ -94,6 +94,11 @@ shell:
   tab_connection_missing_title: Connection not found
   tab_connection_missing_desc: 'The connection for "%{target}" was removed.'
   tab_connect_cta: Connect
+  discard_unsaved_one_title: 'Discard Changes to "%{title}"?'
+  discard_unsaved_title: Discard Unsaved Changes?
+  discard_unsaved_one_body: Unsaved edits in this tab will be lost.
+  discard_unsaved_many_body: "%{count} tabs have unsaved edits. Closing them discards those edits."
+  discard_tab_changes: Discard Changes
 
 command:
   palette_placeholder: Type a command…

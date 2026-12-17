@@ -30,6 +30,8 @@ export interface WorkspaceTab {
   dirty?: boolean;
   /** Saved `.sql` file name under `profiles/<conn>/<db>[/<schema>]/<name>.sql` for query tabs. */
   savedQueryName?: string | null;
+  /** SQL last written to that file. The draft in `initialSql` can diverge while the tab is dirty. */
+  savedSql?: string;
   /** Optional initial or draft SQL for query tabs or object designer tabs. */
   initialSql?: string;
   /** Transient flag: auto-run once on mount if the SQL is classified read-only. */
@@ -135,6 +137,18 @@ export const connectionDialogState = signal<{ open: boolean; editId?: string | n
   open: false,
   editId: null,
 });
+
+/** Tabs a close command will drop once the user discards unsaved edits. */
+export interface PendingTabClose {
+  ids: string[];
+  /** Panel to focus after the close, when the command asked for one. */
+  focusId?: string;
+}
+
+export const pendingTabClose = signal<PendingTabClose | null>(null);
+
+/** Tabs closed by `closeWorkspaceTab` during this turn. Nested dock echoes must not prompt. */
+let forcedTabCloses: Set<string> | null = null;
 
 interface PersistedWorkspace {
   layout: DockAreaLayout;
@@ -377,6 +391,18 @@ function sanitizeLayout(raw: DockAreaLayout, validIds: Set<string>): DockAreaLay
   };
 }
 
+/** Query drafts survive restart. Grid and designer edits do not, so only queries stay dirty. */
+function restoredTab(tab: WorkspaceTab): WorkspaceTab {
+  if (tab.kind !== "query") return { ...tab, dirty: false };
+  const draft = tab.initialSql ?? "";
+  const dirty = !tab.savedQueryName
+    ? draft.trim().length > 0
+    : typeof tab.savedSql === "string"
+      ? draft !== tab.savedSql
+      : Boolean(tab.dirty);
+  return { ...tab, dirty };
+}
+
 /** Hydrates saved dock layout, open tabs, and active tab on app startup. */
 export async function hydrateWorkspace(): Promise<void> {
   if (workspaceHydrated) return;
@@ -389,7 +415,7 @@ export async function hydrateWorkspace(): Promise<void> {
     if (parsed.tabs && typeof parsed.tabs === "object") {
       for (const [id, tab] of Object.entries(parsed.tabs)) {
         if (tab && typeof tab === "object" && typeof tab.id === "string" && typeof tab.kind === "string") {
-          restoredTabs[id] = { ...tab, dirty: false };
+          restoredTabs[id] = restoredTab(tab);
         }
       }
     }
@@ -416,6 +442,12 @@ export async function hydrateWorkspace(): Promise<void> {
 }
 
 export function setDockLayoutPersisted(layout: DockAreaLayout): void {
+  const dropped = dirtyPanelsDropped(dockLayout(), layout).filter((id) => !isTabCloseForced(id));
+  if (dropped.length > 0) {
+    // Keep the previous layout so the controlled dock snaps the tab back, and ask first.
+    queueDirtyTabClose(dropped, undefined, "merge");
+    return;
+  }
   dockLayout.set(layout);
   scheduleWorkspacePersist();
 }
@@ -471,51 +503,167 @@ export function updateWorkspaceTab(tabId: string, patch: Partial<WorkspaceTab>):
   if (changed) scheduleWorkspacePersist();
 }
 
-export function closeWorkspaceTab(tabId: string): void {
-  if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return;
+function isTabCloseForced(tabId: string): boolean {
+  return forcedTabCloses?.has(tabId) ?? false;
+}
+
+function withForcedTabClose(tabId: string, run: () => void): void {
+  const root = forcedTabCloses === null;
+  const closing = forcedTabCloses ?? new Set<string>();
+  if (root) forcedTabCloses = closing;
+  closing.add(tabId);
+  try {
+    run();
+  } finally {
+    if (root) forcedTabCloses = null;
+  }
+}
+
+function layoutPanelIds(layout: DockAreaLayout): Set<string> {
+  const ids = new Set(collectPanelIds(layout.center));
+  if (layout.left) for (const id of collectPanelIds(layout.left.layout)) ids.add(id);
+  if (layout.right) for (const id of collectPanelIds(layout.right.layout)) ids.add(id);
+  if (layout.bottom) for (const id of collectPanelIds(layout.bottom.layout)) ids.add(id);
+  return ids;
+}
+
+function dirtyPanelsDropped(previous: DockAreaLayout, next: DockAreaLayout): string[] {
+  const nextIds = layoutPanelIds(next);
+  const tabs = tabsById();
+  const dropped: string[] = [];
+  for (const id of layoutPanelIds(previous)) {
+    if (!nextIds.has(id) && tabs[id]?.dirty) dropped.push(id);
+  }
+  return dropped;
+}
+
+function sameIdSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((id) => set.has(id));
+}
+
+function queueDirtyTabClose(
+  ids: string[],
+  focusId: string | undefined,
+  mode: "replace" | "merge",
+): void {
+  const current = pendingTabClose();
+  const base = mode === "merge" && current ? current.ids : [];
+  const tabs = tabsById();
+  const merged = [...new Set([...base, ...ids])].filter((id) => tabs[id]?.dirty);
+  const nextFocus = focusId ?? (mode === "merge" ? current?.focusId : undefined);
+  if (merged.length === 0) {
+    if (mode === "replace" && current) pendingTabClose.set(null);
+    return;
+  }
+  if (current && sameIdSet(current.ids, merged) && current.focusId === nextFocus) return;
+  pendingTabClose.set({ ids: merged, focusId: nextFocus });
+}
+
+function focusWorkspacePanel(focusId: string): void {
+  if (focusId === OBJECTS_HOME_TAB_ID) {
+    focusObjectsTab();
+    return;
+  }
+  const focused = focusExistingPanel(dockLayout().center, focusId);
+  if (!focused.found) return;
   dockLayout.update((layout) => ({
     ...layout,
-    center: ensureObjectsTabInCenter(removePanelFromNode(layout.center, tabId)),
-    left: layout.left ? { ...layout.left, layout: removePanelFromNode(layout.left.layout, tabId) } : null,
-    right: layout.right ? { ...layout.right, layout: removePanelFromNode(layout.right.layout, tabId) } : null,
-    bottom: layout.bottom ? { ...layout.bottom, layout: removePanelFromNode(layout.bottom.layout, tabId) } : null,
+    center: focusExistingPanel(layout.center, focusId).node,
   }));
-  tabsById.update((map) => {
-    if (!(tabId in map)) return map;
-    const next = { ...map };
-    delete next[tabId];
-    return next;
-  });
-  const remaining = collectPanelIds(dockLayout().center).filter((id) => !isDockUtilityPanel(id));
-  if (activeTabId() === tabId) {
-    activeTabId.set(remaining.length > 0 ? remaining[remaining.length - 1] : OBJECTS_HOME_TAB_ID);
-  }
+  activeTabId.set(focusId);
   scheduleWorkspacePersist();
+}
+
+function documentTabIds(): string[] {
+  return collectPanelIds(dockLayout().center).filter(
+    (id) => id !== OBJECTS_HOME_TAB_ID && !isDockUtilityPanel(id),
+  );
+}
+
+/** Closes clean tabs now. Dirty ones stay open until `confirmPendingTabClose`. */
+function promptOrClose(ids: string[], focusId?: string): void {
+  const tabs = tabsById();
+  const requested = ids.filter((id, index) => ids.indexOf(id) === index);
+  const dirty = requested.filter((id) => tabs[id]?.dirty);
+  for (const id of requested) {
+    if (!tabs[id]?.dirty) closeWorkspaceTab(id);
+  }
+  if (dirty.length === 0) {
+    if (focusId) focusWorkspacePanel(focusId);
+    return;
+  }
+  if (focusId) focusWorkspacePanel(focusId);
+  queueDirtyTabClose(dirty, focusId, "replace");
+}
+
+/** User close. A dirty tab stays open until the discard prompt is confirmed. */
+export function requestCloseWorkspaceTab(tabId: string): void {
+  if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return;
+  if (!tabsById()[tabId]) {
+    closeWorkspaceTab(tabId);
+    return;
+  }
+  promptOrClose([tabId]);
+}
+
+export function confirmPendingTabClose(): void {
+  const pending = pendingTabClose();
+  if (!pending) return;
+  pendingTabClose.set(null);
+  for (const id of pending.ids) closeWorkspaceTab(id);
+  if (pending.focusId) focusWorkspacePanel(pending.focusId);
+}
+
+export function cancelPendingTabClose(): void {
+  pendingTabClose.set(null);
+}
+
+/** Dock removed a panel. A dirty tab the user did not confirm is kept and prompted. */
+export function handleWorkspacePanelRemoved(panelId: string): void {
+  if (panelId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(panelId)) return;
+  const tab = tabsById()[panelId];
+  if (tab?.dirty && !isTabCloseForced(panelId)) {
+    queueDirtyTabClose([panelId], undefined, "merge");
+    return;
+  }
+  closeWorkspaceTab(panelId);
+}
+
+export function closeWorkspaceTab(tabId: string): void {
+  if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return;
+  withForcedTabClose(tabId, () => {
+    dockLayout.update((layout) => ({
+      ...layout,
+      center: ensureObjectsTabInCenter(removePanelFromNode(layout.center, tabId)),
+      left: layout.left ? { ...layout.left, layout: removePanelFromNode(layout.left.layout, tabId) } : null,
+      right: layout.right ? { ...layout.right, layout: removePanelFromNode(layout.right.layout, tabId) } : null,
+      bottom: layout.bottom ? { ...layout.bottom, layout: removePanelFromNode(layout.bottom.layout, tabId) } : null,
+    }));
+    tabsById.update((map) => {
+      if (!(tabId in map)) return map;
+      const next = { ...map };
+      delete next[tabId];
+      return next;
+    });
+    const remaining = collectPanelIds(dockLayout().center).filter((id) => !isDockUtilityPanel(id));
+    if (activeTabId() === tabId) {
+      activeTabId.set(remaining.length > 0 ? remaining[remaining.length - 1] : OBJECTS_HOME_TAB_ID);
+    }
+    scheduleWorkspacePersist();
+  });
 }
 
 export function closeOtherWorkspaceTabs(keepId: string): void {
-  const allIds = collectPanelIds(dockLayout().center);
-  for (const id of allIds) {
-    if (id !== keepId && id !== OBJECTS_HOME_TAB_ID && !isDockUtilityPanel(id)) {
-      closeWorkspaceTab(id);
-    }
-  }
-  dockLayout.update((layout) => ({
-    ...layout,
-    center: focusExistingPanel(layout.center, keepId).node,
-  }));
-  activeTabId.set(keepId);
-  scheduleWorkspacePersist();
+  promptOrClose(
+    documentTabIds().filter((id) => id !== keepId),
+    keepId,
+  );
 }
 
 export function closeAllWorkspaceTabs(): void {
-  const allIds = collectPanelIds(dockLayout().center);
-  for (const id of allIds) {
-    if (id !== OBJECTS_HOME_TAB_ID && !isDockUtilityPanel(id)) {
-      closeWorkspaceTab(id);
-    }
-  }
-  focusObjectsTab();
+  promptOrClose(documentTabIds(), OBJECTS_HOME_TAB_ID);
 }
 
 export function duplicateWorkspaceTab(tabId: string): void {
@@ -524,7 +672,8 @@ export function duplicateWorkspaceTab(tabId: string): void {
   openWorkspaceTab({
     ...src,
     id: `${src.kind}:${Date.now()}`,
-    dirty: false,
+    // Table and designer dirtiness lives in the view, which the copy does not share.
+    dirty: src.kind === "query" ? src.dirty : false,
   });
 }
 

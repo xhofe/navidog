@@ -2,12 +2,18 @@
 
 ## Unreleased
 
+### ✨ New Features
+
+- Ask before closing a tab, or several tabs, that still have unsaved changes.
+
 ### ⚡ Improvements
 
+- Build against Native Shell 0.10.0.
 - Focus the name field when opening New Group, rename, duplicate, save query, new snippet, and create database or schema.
 
 ### 🐛 Bug Fixes
 
+- Keep asking before a restored or duplicated query draft is closed, and leave that prompt up when a clean tab closes.
 - Keep the new-group name, saved-query rename, master-password, and new-column name fields focused while typing.
 - Keep a new column's pending custom type on that column when columns are reordered.
 

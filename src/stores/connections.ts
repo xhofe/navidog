@@ -1096,6 +1096,7 @@ export function openSavedQueryTab(
     database: db,
     schema: sc ?? undefined,
     savedQueryName: name,
+    savedSql: sqlText,
     initialSql: sqlText,
     dirty: false,
   });
