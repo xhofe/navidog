@@ -24,4 +24,4 @@ ts-rs.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-nsh-core = { version = "0.9.0", features = ["declarations"] }
+nsh-core = { version = "0.10.0", features = ["declarations"] }
