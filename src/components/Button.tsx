@@ -45,7 +45,7 @@ const TEXT_CLASSES: Record<ButtonVariant, string> = {
   secondary: "text-foreground font-medium",
   outline: "text-foreground font-medium",
   ghost: "text-foreground",
-  danger: "text-primary-foreground font-medium",
+  danger: "text-destructive-foreground font-medium",
 };
 
 const ICON_TONES: Record<ButtonVariant, IconTone> = {
@@ -53,7 +53,7 @@ const ICON_TONES: Record<ButtonVariant, IconTone> = {
   secondary: "foreground",
   outline: "foreground",
   ghost: "muted-foreground",
-  danger: "primary-foreground",
+  danger: "destructive-foreground",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {

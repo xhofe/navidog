@@ -4,6 +4,7 @@
 
 ### ✨ New Features
 
+- Add Crimson and Amber accent color presets in Settings.
 - Add a standalone `navidog` CLI binary (`doctor`, `capabilities`, `policy`, `connections`, `schema`, `query`, `context`, `agent setup/status`, and `mcp`) and an official `rmcp`-based MCP Server supporting stdio, stateless Streamable HTTP, stateful SQL sessions with explicit transactions, MCP Resources, connection protection flags (`readOnly` / `isProduction`), and a Desktop `Settings → MCP` management page.
 - Ask before closing a tab, or several tabs, that still have unsaved changes.
 - Add a GitHub link on the Settings About page.

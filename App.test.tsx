@@ -32,6 +32,11 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
   await app.waitFor("id:settings-dialog");
   await app.waitFor("Appearance");
   await app.waitFor("Accent Color");
+  await app.waitFor("Crimson");
+  await app.waitFor("Amber");
+  await app.press("Crimson");
+  await app.press("Amber");
+  await app.press("Blue");
   await app.waitFor("id:reset-dock-layout-btn");
 
   // Switch to Security tab and verify single master-key encryption controls

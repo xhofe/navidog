@@ -140,6 +140,8 @@ settings:
   accent_indigo: Indigo
   accent_graphite: Graphite
   accent_emerald: Emerald
+  accent_crimson: Crimson
+  accent_amber: Amber
   language: Language
   language_system: Follow System
   language_en: English
