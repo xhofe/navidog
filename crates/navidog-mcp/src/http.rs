@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -19,7 +20,10 @@ use ts_rs::TS;
 
 use crate::error::{AppResult, McpAppError};
 use crate::server::NavidogMcpServer;
+use crate::session::{SessionManager, try_unlock_vault_from_env};
 use crate::tools::McpRuntime;
+
+const HTTP_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(3);
 
 /// Live status snapshot of the Streamable HTTP MCP server exposed to Desktop Settings UI.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -44,6 +48,7 @@ pub fn generate_bearer_token() -> String {
 
 /// Loads the existing HTTP Bearer Token from `SecretVault`, or creates and persists one if absent.
 pub fn ensure_http_token(vault: &SecretVault) -> AppResult<String> {
+    try_unlock_vault_from_env(vault)?;
     if let Ok(Some(existing)) = vault.get_named_secret(MCP_HTTP_TOKEN_SECRET_SLOT) {
         if !existing.trim().is_empty() {
             return Ok(existing);
@@ -58,6 +63,7 @@ pub fn ensure_http_token(vault: &SecretVault) -> AppResult<String> {
 
 /// Rotates the HTTP Bearer Token in `SecretVault`, invalidating the old token immediately on reload.
 pub fn rotate_http_token(vault: &SecretVault) -> AppResult<String> {
+    try_unlock_vault_from_env(vault)?;
     let token = generate_bearer_token();
     vault
         .set_named_secret(MCP_HTTP_TOKEN_SECRET_SLOT, &token)
@@ -140,10 +146,15 @@ pub fn validate_http_config(config: &McpHttpConfig) -> AppResult<SocketAddr> {
     }
 
     let host = config.bind_host.trim();
-    let bind_str = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]:{}", config.port)
+    let resolved_host = if host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1"
     } else {
-        format!("{host}:{}", config.port)
+        host
+    };
+    let bind_str = if resolved_host.contains(':') && !resolved_host.starts_with('[') {
+        format!("[{resolved_host}]:{}", config.port)
+    } else {
+        format!("{resolved_host}:{}", config.port)
     };
     bind_str.parse::<SocketAddr>().map_err(|e| {
         McpAppError::invalid_argument(format!("invalid HTTP bind address '{bind_str}': {e}"))
@@ -175,7 +186,7 @@ fn build_http_router(
         .filter(|s| !s.is_empty())
         .collect();
 
-    let mut http_cfg = StreamableHttpServerConfig::default();
+    let mut http_cfg = StreamableHttpServerConfig::default().enforce_origin_validation();
     http_cfg.legacy_session_mode = false;
     http_cfg.json_response = true;
     http_cfg.cancellation_token = ct;
@@ -204,6 +215,7 @@ struct RunningHttpServer {
     path: String,
     token_state: Arc<RwLock<String>>,
     ct: CancellationToken,
+    sessions: Arc<SessionManager>,
     join_handle: tokio::task::JoinHandle<()>,
 }
 
@@ -263,6 +275,7 @@ impl HttpServerManager {
         let router = build_http_router(runtime.clone(), config, Arc::clone(&token_state), ct.clone());
         let shutdown_ct = ct.clone();
         let sessions = runtime.sessions().clone();
+        let task_sessions = Arc::clone(&sessions);
 
         let join_handle = tokio::spawn(async move {
             let _ = axum::serve(listener, router)
@@ -270,7 +283,7 @@ impl HttpServerManager {
                     shutdown_ct.cancelled().await;
                 })
                 .await;
-            sessions.close_all().await;
+            task_sessions.close_all().await;
         });
 
         let status = McpHttpStatus {
@@ -292,6 +305,7 @@ impl HttpServerManager {
             path,
             token_state,
             ct,
+            sessions,
             join_handle,
         });
         Ok(status)
@@ -299,9 +313,17 @@ impl HttpServerManager {
 
     pub async fn stop(&self) {
         let active = self.inner.lock().await.running.take();
-        if let Some(server) = active {
+        if let Some(mut server) = active {
             server.ct.cancel();
-            let _ = server.join_handle.await;
+            if tokio::time::timeout(HTTP_SHUTDOWN_GRACE_PERIOD, &mut server.join_handle)
+                .await
+                .is_err()
+            {
+                // Force-close stalled in-flight HTTP connections so Stop / restart never hangs.
+                server.join_handle.abort();
+                let _ = server.join_handle.await;
+            }
+            server.sessions.close_all().await;
         }
     }
 

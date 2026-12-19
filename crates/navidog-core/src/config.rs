@@ -354,7 +354,7 @@ impl ConfigStore {
 /// application data directory shared by Navidog Desktop, CLI, and MCP Server.
 pub fn app_data_root() -> PathBuf {
     if let Ok(explicit) = std::env::var("NAVIDOG_DATA_DIR") {
-        if !explicit.trim().is_empty() {
+        if !explicit.is_empty() {
             return PathBuf::from(explicit);
         }
     }
