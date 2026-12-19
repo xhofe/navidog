@@ -195,113 +195,115 @@ export function McpSettingsTab() {
     { id: "permissions", label: () => t("mcp.subtab_permissions") },
   ];
 
-  if (loadError() || !draft()) {
-    return (
-      <View testID="settings-mcp-tab" class="gap-4">
-        <ErrorBanner message={`${t("mcp.load_error_title")}: ${loadError() ?? ""}`} />
-        <View class="flex-row">
-          <Button
-            size="xs"
-            variant="outline"
-            icon="refresh"
-            label={t("mcp.retry_load")}
-            onPress={retryInitialLoad}
-          />
-        </View>
-      </View>
-    );
-  }
-
-  const activeDraft = () => draft() as McpPolicy;
+  const hasLoadedPolicy = () => !loadError() && Boolean(draft());
 
   return (
     <View testID="settings-mcp-tab" class="min-w-0 gap-4">
-      {/* Responsive sub-tab header bar */}
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="flex-row flex-wrap items-center gap-1 rounded-lg bg-surface-subtle p-1">
-          {tabs.map((item) => {
-            const active = () => subTab() === item.id;
-            return (
-              <Button
-                testID={`mcp-subtab-${item.id}`}
-                size="xs"
-                variant={active() ? "primary" : "ghost"}
-                label={item.label()}
-                onPress={() => subTab.set(item.id)}
-              />
-            );
-          })}
-        </View>
-        <If when={dirty()}>
-          <Badge label={t("mcp.unsaved_draft")} tone="warning" />
-        </If>
-      </View>
-
-      <If when={Boolean(error())}>
-        <ErrorBanner message={error() ?? ""} />
-      </If>
-
-      <If when={Boolean(notice())}>
-        <View
-          class="border border-primary/30 bg-primary/8 px-3 py-2"
-          style={{ borderRadius: 8, borderCurve: "continuous" }}
-        >
-          <Text class="text-xs text-primary">{notice()}</Text>
-        </View>
-      </If>
-
-      <If when={subTab() === "access"}>
-        <McpAccessPanel
-          draft={activeDraft()}
-          httpStatus={httpStatus()}
-          cliPath={cliPath()}
-          busy={busy()}
-          onUpdateDraft={updateDraft}
-          onToggleHttp={handleToggleHttp}
-          onRotateToken={handleRotateToken}
-          onRedetectCli={() => cliPath.set(nativeApi.detectCliPath())}
-        />
-      </If>
-
-      <If when={subTab() === "capabilities"}>
-        <McpCapabilitiesPanel
-          draft={activeDraft()}
-          catalog={catalog as McpToolDescriptor[]}
-          onUpdateDraft={updateDraft}
-        />
-      </If>
-
-      <If when={subTab() === "permissions"}>
-        <McpPermissionsPanel draft={activeDraft()} onUpdateDraft={updateDraft} />
-      </If>
-
-      {/* Responsive Draft Apply / Cancel bar */}
-      <If when={dirty()}>
-        <View
-          class="flex-row flex-wrap items-center justify-between gap-2.5 border border-border bg-card px-3.5 py-2.5"
-          style={{ borderRadius: 10, borderCurve: "continuous" }}
-        >
-          <Text class="min-w-[160px] flex-1 text-xs text-muted-foreground">
-            {t("mcp.draft_hint")}
-          </Text>
-          <View class="shrink-0 flex-row items-center gap-2">
+      <If when={!hasLoadedPolicy()}>
+        <View class="gap-4">
+          <ErrorBanner message={`${t("mcp.load_error_title")}: ${loadError() ?? ""}`} />
+          <View class="flex-row">
             <Button
-              testID="mcp-cancel-btn"
               size="xs"
               variant="outline"
-              label={t("common.cancel")}
-              disabled={busy()}
-              onPress={handleCancel}
-            />
-            <Button
-              testID="mcp-apply-btn"
-              size="xs"
-              variant="primary"
-              label={t("mcp.apply_and_save")}
-              disabled={busy()}
-              onPress={() => void handleApply()}
+              icon="refresh"
+              label={t("mcp.retry_load")}
+              onPress={retryInitialLoad}
             />
           </View>
+        </View>
+      </If>
+
+      <If when={hasLoadedPolicy()}>
+        <View class="min-w-0 gap-4">
+          {/* Responsive sub-tab header bar */}
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <View class="flex-row flex-wrap items-center gap-1 rounded-lg bg-surface-subtle p-1">
+              {tabs.map((item) => {
+                const active = () => subTab() === item.id;
+                return (
+                  <Button
+                    testID={`mcp-subtab-${item.id}`}
+                    size="xs"
+                    variant={active() ? "primary" : "ghost"}
+                    label={item.label()}
+                    onPress={() => subTab.set(item.id)}
+                  />
+                );
+              })}
+            </View>
+            <If when={dirty()}>
+              <Badge label={t("mcp.unsaved_draft")} tone="warning" />
+            </If>
+          </View>
+
+          <If when={Boolean(error())}>
+            <ErrorBanner message={error() ?? ""} />
+          </If>
+
+          <If when={Boolean(notice())}>
+            <View
+              class="border border-primary/30 bg-primary/8 px-3 py-2"
+              style={{ borderRadius: 8, borderCurve: "continuous" }}
+            >
+              <Text class="text-xs text-primary">{notice()}</Text>
+            </View>
+          </If>
+
+          <If when={subTab() === "access" && Boolean(draft())}>
+            <McpAccessPanel
+              draft={draft() as McpPolicy}
+              httpStatus={httpStatus()}
+              cliPath={cliPath()}
+              busy={busy()}
+              onUpdateDraft={updateDraft}
+              onToggleHttp={handleToggleHttp}
+              onRotateToken={handleRotateToken}
+              onRedetectCli={() => cliPath.set(nativeApi.detectCliPath())}
+            />
+          </If>
+
+          <If when={subTab() === "capabilities" && Boolean(draft())}>
+            <McpCapabilitiesPanel
+              draft={draft() as McpPolicy}
+              catalog={catalog as McpToolDescriptor[]}
+              onUpdateDraft={updateDraft}
+            />
+          </If>
+
+          <If when={subTab() === "permissions" && Boolean(draft())}>
+            <McpPermissionsPanel draft={draft() as McpPolicy} onUpdateDraft={updateDraft} />
+          </If>
+
+          {/* Responsive Draft Apply / Cancel bar */}
+          <If when={dirty()}>
+            <View
+              class="flex-row flex-wrap items-center justify-between gap-2.5 border border-border bg-card px-3.5 py-2.5"
+              style={{ borderRadius: 10, borderCurve: "continuous" }}
+            >
+              <Text class="min-w-[160px] flex-1 text-xs text-muted-foreground">
+                {t("mcp.draft_hint")}
+              </Text>
+              <View class="shrink-0 flex-row items-center gap-2">
+                <Button
+                  testID="mcp-cancel-btn"
+                  size="xs"
+                  variant="outline"
+                  label={t("common.cancel")}
+                  disabled={busy()}
+                  onPress={handleCancel}
+                />
+                <Button
+                  testID="mcp-apply-btn"
+                  size="xs"
+                  variant="primary"
+                  label={t("mcp.apply_and_save")}
+                  disabled={busy()}
+                  onPress={() => void handleApply()}
+                />
+              </View>
+            </View>
+          </If>
         </View>
       </If>
     </View>
