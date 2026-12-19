@@ -1,0 +1,33 @@
+[package]
+name = "navidog-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+axum = "0.8"
+chrono.workspace = true
+hex = "0.4"
+http = "1"
+navidog-core = { path = "../navidog-core" }
+navidog-db = { path = "../navidog-db" }
+navidog-mysql = { path = "../navidog-mysql" }
+navidog-postgres = { path = "../navidog-postgres" }
+navidog-sql = { path = "../navidog-sql" }
+navidog-sqlite = { path = "../navidog-sqlite" }
+rand = "0.10"
+rmcp = { version = "3.16", features = ["server", "transport-io", "transport-streamable-http-server"] }
+serde.workspace = true
+serde_json.workspace = true
+subtle = "2"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "io-std", "signal"] }
+tokio-util = "0.7"
+ts-rs.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
