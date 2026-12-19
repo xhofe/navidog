@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.2 - 2026-12-19
+
 ### ✨ New Features
 
 - Add Crimson and Amber accent color presets in Settings.
