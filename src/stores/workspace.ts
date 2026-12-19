@@ -1,6 +1,16 @@
 import { signal, Storage } from "nsh";
 import type { DockAreaLayout, DockNode, DockRegion } from "nsh/base";
+import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { animatePanelLayout } from "../theme/motion";
+
+/** Brings an already-open secondary window to the front and focuses it. */
+function raiseOpenWindow(id: string): void {
+  if (!desktopAvailable) return;
+  const win = Window.get(id);
+  if (!win) return;
+  win.show();
+  win.focus();
+}
 
 export type WorkspaceTabKind =
   | "objects"
@@ -818,6 +828,7 @@ export function openSettings(tab: SettingsTabId = "general"): void {
   settingsInitialTab.set(tab);
   settingsRequestNonce.update((n) => n + 1);
   settingsOpen.set(true);
+  raiseOpenWindow("settings");
 }
 
 /**
@@ -890,10 +901,12 @@ export function getActiveQueryBridge(): ActiveQueryBridge | null {
 
 export function openNewConnectionDialog(): void {
   connectionDialogState.set({ open: true, editId: null });
+  raiseOpenWindow("connection-editor");
 }
 
 export function openEditConnectionDialog(id: string): void {
   connectionDialogState.set({ open: true, editId: id });
+  raiseOpenWindow("connection-editor");
 }
 
 export function closeConnectionDialog(): void {
