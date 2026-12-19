@@ -94,7 +94,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
   const cliCommand = () => props.cliPath || "navidog";
   const effectiveEndpoint = () =>
     props.httpStatus?.endpoint ||
-    `http://${props.draft.http.bindHost || "127.0.0.1"}:${props.draft.http.port || 5225}${
+    `http://${props.draft.http.bindHost || "127.0.0.1"}:${props.draft.http.port || 5277}${
       props.draft.http.path.startsWith("/") ? props.draft.http.path : `/${props.draft.http.path}`
     }`;
   const currentToken = () => props.httpStatus?.token ?? "";
@@ -144,7 +144,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
               label={t("mcp.http_port")}
               value={String(props.draft.http.port)}
               onChange={(v: string) => {
-                const port = Math.max(1, Math.min(65535, Number(v) || 5225));
+                const port = Math.max(1, Math.min(65535, Number(v) || 5277));
                 props.onUpdateDraft((p) => ({ ...p, http: { ...p.http, port } }));
               }}
               monospace
@@ -187,7 +187,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
                     },
                   }))
                 }
-                placeholder="192.168.1.10:5225"
+                placeholder="192.168.1.10:5277"
                 monospace
               />
               <Field

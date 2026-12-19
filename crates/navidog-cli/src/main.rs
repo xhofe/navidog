@@ -227,7 +227,7 @@ enum AgentAction {
 
 #[derive(Debug, Args)]
 struct McpArgs {
-    /// Serve stateless Streamable HTTP instead of stdio (optional bind address, e.g. 127.0.0.1:5225)
+    /// Serve stateless Streamable HTTP instead of stdio (optional bind address, e.g. 127.0.0.1:5277)
     #[arg(long, num_args = 0..=1, default_missing_value = "default")]
     http: Option<String>,
 

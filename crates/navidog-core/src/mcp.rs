@@ -13,7 +13,7 @@ pub const MAX_MCP_TIMEOUT_SECS: u32 = 3600;
 /// Default loopback bind address for the Streamable HTTP MCP server.
 pub const DEFAULT_MCP_HTTP_HOST: &str = "127.0.0.1";
 /// Default TCP port for the Streamable HTTP MCP server.
-pub const DEFAULT_MCP_HTTP_PORT: u16 = 5225;
+pub const DEFAULT_MCP_HTTP_PORT: u16 = 5277;
 /// Default HTTP route path for the Streamable HTTP MCP server.
 pub const DEFAULT_MCP_HTTP_PATH: &str = "/mcp";
 
@@ -94,7 +94,7 @@ pub struct McpHttpConfig {
     /// Interface IP/host to bind (defaults to `127.0.0.1`).
     #[serde(default = "default_http_host")]
     pub bind_host: String,
-    /// TCP port to listen on (defaults to `5225`).
+    /// TCP port to listen on (defaults to `5277`).
     #[serde(default = "default_http_port")]
     pub port: u16,
     /// Route path (defaults to `/mcp`).
@@ -103,7 +103,7 @@ pub struct McpHttpConfig {
     /// Must be true to bind non-loopback interfaces; requires explicit `allowed_hosts`.
     #[serde(default)]
     pub allow_remote: bool,
-    /// Allowed HTTP `Host` header authorities (e.g. `192.168.1.10:5225`).
+    /// Allowed HTTP `Host` header authorities (e.g. `192.168.1.10:5277`).
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
     /// Allowed HTTP `Origin` headers for browser-based MCP clients.
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(policy.effective_timeout_secs(), 30);
         assert!(!policy.http.enabled);
         assert_eq!(policy.http.bind_host, "127.0.0.1");
-        assert_eq!(policy.http.port, 5225);
+        assert_eq!(policy.http.port, 5277);
         assert_eq!(policy.http.normalized_path(), "/mcp");
         assert!(policy.http.is_loopback_bind());
     }

@@ -52,7 +52,7 @@ navidog query [conn] --file ./query.sql [--json]
 navidog context [conn] [--database <db>] [--schema <schema>] [--tables users,orders] [--json]
 
 navidog mcp
-navidog mcp --http 127.0.0.1:5225
+navidog mcp --http 127.0.0.1:5277
 ```
 
 ## Default Connection & Data Directory
