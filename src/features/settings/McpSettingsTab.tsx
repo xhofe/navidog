@@ -44,12 +44,25 @@ function clonePolicy(p: McpPolicy): McpPolicy {
   };
 }
 
+function tryLoadPolicy(): { policy: McpPolicy | null; loadError: string | null } {
+  try {
+    return { policy: clonePolicy(nativeApi.getMcpPolicy()), loadError: null };
+  } catch (err) {
+    return {
+      policy: null,
+      loadError: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 /** Settings -> MCP & CLI central policy and Streamable HTTP management tab. */
 export function McpSettingsTab() {
   const subTab = signal<McpSubTab>("access");
-  const initialPolicy = nativeApi.getMcpPolicy();
-  const saved = signal<McpPolicy>(clonePolicy(initialPolicy));
-  const draft = signal<McpPolicy>(clonePolicy(initialPolicy));
+  const initial = tryLoadPolicy();
+  const loadError = signal<string | null>(initial.loadError);
+  const saved = signal<McpPolicy | null>(initial.policy);
+  const draft = signal<McpPolicy | null>(initial.policy ? clonePolicy(initial.policy) : null);
+  const draftRevision = signal(0);
   const dirty = signal(false);
   const busy = signal(false);
   const error = signal<string | null>(null);
@@ -66,26 +79,53 @@ export function McpSettingsTab() {
       error.set(err instanceof Error ? err.message : String(err));
     }
   };
-  void refreshStatus();
+  if (initial.policy) {
+    void refreshStatus();
+  }
+
+  const retryInitialLoad = () => {
+    const res = tryLoadPolicy();
+    loadError.set(res.loadError);
+    if (res.policy) {
+      saved.set(clonePolicy(res.policy));
+      draft.set(clonePolicy(res.policy));
+      dirty.set(false);
+      error.set(null);
+      void refreshStatus();
+    }
+  };
 
   const updateDraft = (updater: (current: McpPolicy) => McpPolicy) => {
-    draft.set(updater(clonePolicy(draft())));
+    const cur = draft();
+    if (!cur) return;
+    draft.set(updater(clonePolicy(cur)));
+    draftRevision.set(draftRevision() + 1);
     dirty.set(true);
     notice.set(null);
   };
 
   const handleApply = async () => {
+    const cur = draft();
+    if (!cur) return;
+    const applyRev = draftRevision();
     busy.set(true);
     error.set(null);
     notice.set(null);
     try {
-      const next = clonePolicy(draft());
+      const next = clonePolicy(cur);
       const st = await nativeApi.saveMcpPolicy(next);
       saved.set(clonePolicy(next));
-      draft.set(clonePolicy(next));
-      dirty.set(false);
       httpStatus.set(st);
-      notice.set(t("mcp.saved_notice"));
+      // Only clear dirty / reset draft if the user did not make newer edits while awaiting save.
+      if (draftRevision() === applyRev) {
+        draft.set(clonePolicy(next));
+        dirty.set(false);
+      }
+      if (st.lastError) {
+        error.set(st.lastError);
+      } else {
+        notice.set(t("mcp.saved_notice"));
+      }
     } catch (err) {
       error.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -94,7 +134,10 @@ export function McpSettingsTab() {
   };
 
   const handleCancel = () => {
-    draft.set(clonePolicy(saved()));
+    const s = saved();
+    if (!s) return;
+    draft.set(clonePolicy(s));
+    draftRevision.set(draftRevision() + 1);
     dirty.set(false);
     error.set(null);
     notice.set(null);
@@ -114,40 +157,36 @@ export function McpSettingsTab() {
     }
   };
 
-  const handleQuickToggleHttp = async (start: boolean) => {
-    busy.set(true);
-    error.set(null);
-    try {
-      const st = start ? await nativeApi.startMcpHttp() : await nativeApi.stopMcpHttp();
-      httpStatus.set(st);
-      const updated = nativeApi.getMcpPolicy();
-      saved.set(clonePolicy(updated));
-      if (!dirty()) {
-        draft.set(clonePolicy(updated));
-      } else {
-        draft.set({
-          ...clonePolicy(draft()),
-          http: { ...draft().http, enabled: start },
-        });
-      }
-    } catch (err) {
-      error.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      busy.set(false);
-    }
-  };
-
   const tabs: { id: McpSubTab; label: () => string }[] = [
     { id: "access", label: () => t("mcp.subtab_access") },
     { id: "capabilities", label: () => t("mcp.subtab_capabilities") },
     { id: "permissions", label: () => t("mcp.subtab_permissions") },
   ];
 
+  if (loadError() || !draft()) {
+    return (
+      <View testID="settings-mcp-tab" class="gap-4">
+        <ErrorBanner message={`${t("mcp.load_error_title")}: ${loadError() ?? ""}`} />
+        <View class="flex-row">
+          <Button
+            size="xs"
+            variant="outline"
+            icon="refresh"
+            label={t("mcp.retry_load")}
+            onPress={retryInitialLoad}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  const activeDraft = () => draft() as McpPolicy;
+
   return (
-    <View testID="settings-mcp-tab" class="gap-4">
-      {/* Sub-tab header bar */}
-      <View class="flex-row items-center justify-between gap-2">
-        <View class="flex-row items-center gap-1 rounded-lg bg-surface-subtle p-1">
+    <View testID="settings-mcp-tab" class="min-w-0 gap-4">
+      {/* Responsive sub-tab header bar */}
+      <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <View class="flex-row flex-wrap items-center gap-1 rounded-lg bg-surface-subtle p-1">
           {tabs.map((item) => {
             const active = () => subTab() === item.id;
             return (
@@ -181,37 +220,38 @@ export function McpSettingsTab() {
 
       <If when={subTab() === "access"}>
         <McpAccessPanel
-          draft={draft()}
+          draft={activeDraft()}
           httpStatus={httpStatus()}
           cliPath={cliPath()}
           busy={busy()}
           onUpdateDraft={updateDraft}
           onRotateToken={handleRotateToken}
-          onQuickToggleHttp={handleQuickToggleHttp}
           onRedetectCli={() => cliPath.set(nativeApi.detectCliPath())}
         />
       </If>
 
       <If when={subTab() === "capabilities"}>
         <McpCapabilitiesPanel
-          draft={draft()}
+          draft={activeDraft()}
           catalog={catalog as McpToolDescriptor[]}
           onUpdateDraft={updateDraft}
         />
       </If>
 
       <If when={subTab() === "permissions"}>
-        <McpPermissionsPanel draft={draft()} onUpdateDraft={updateDraft} />
+        <McpPermissionsPanel draft={activeDraft()} onUpdateDraft={updateDraft} />
       </If>
 
-      {/* Draft Apply / Cancel bar */}
+      {/* Responsive Draft Apply / Cancel bar */}
       <If when={dirty()}>
         <View
-          class="flex-row items-center justify-between border border-border bg-card px-3.5 py-2.5"
+          class="flex-row flex-wrap items-center justify-between gap-2.5 border border-border bg-card px-3.5 py-2.5"
           style={{ borderRadius: 10, borderCurve: "continuous" }}
         >
-          <Text class="text-xs text-muted-foreground">{t("mcp.draft_hint")}</Text>
-          <View class="flex-row items-center gap-2">
+          <Text class="min-w-[160px] flex-1 text-xs text-muted-foreground">
+            {t("mcp.draft_hint")}
+          </Text>
+          <View class="shrink-0 flex-row items-center gap-2">
             <Button
               testID="mcp-cancel-btn"
               size="xs"

@@ -633,6 +633,11 @@ mcp:
   apply_and_save: 保存并应用
   saved_notice: MCP 策略已保存并生效。
   token_rotated_notice: Bearer Token 已轮换，旧凭证已立即失效。
+  load_error_title: 读取 mcp.json 失败
+  retry_load: 重试
+  token_label: Bearer Token
+  endpoint_label: 服务地址
+  db_overrides_title: 单库权限覆盖
   http_section_title: Streamable HTTP 服务
   http_section_footnote: 无状态 POST /mcp 端点，使用密钥库加密存储的 Bearer Token 鉴权。除非需要局域网访问，否则请保持本机回环地址 127.0.0.1。
   http_enable_label: 启用 Streamable HTTP 服务

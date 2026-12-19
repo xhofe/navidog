@@ -72,12 +72,16 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
     });
   };
 
-  const addDatabaseRule = (connId: string) => {
+  const addDatabaseRule = (connId: string, mode: McpDatabaseAccess) => {
     const dbName = (newDbInput()[connId] ?? "").trim();
     if (!dbName) return;
     patchRule(connId, (r) => {
-      if (!r.selectedDatabases.includes(dbName)) {
-        r.selectedDatabases.push(dbName);
+      if (mode === "selected") {
+        if (!r.selectedDatabases.includes(dbName)) {
+          r.selectedDatabases.push(dbName);
+        }
+      } else if (!r.databasePermissions[dbName]) {
+        r.databasePermissions[dbName] = "read-only";
       }
       return r;
     });
@@ -100,7 +104,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
   ];
 
   return (
-    <View class="gap-5">
+    <View class="min-w-0 gap-5">
       {/* Global Default Permission */}
       <SettingsGroup
         title={t("mcp.global_permission_title")}
@@ -111,7 +115,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
           description={t("mcp.global_permission_desc")}
           first
         >
-          <View class="flex-row gap-1.5">
+          <View class="flex-row flex-wrap gap-1.5">
             {(
               [
                 { id: "read-only", label: t("mcp.perm_read_only") },
@@ -135,7 +139,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
           label={t("mcp.connection_access_label")}
           description={t("mcp.connection_access_desc")}
         >
-          <View class="flex-row gap-1.5">
+          <View class="flex-row flex-wrap gap-1.5">
             {(
               [
                 { id: "all", label: t("mcp.access_all") },
@@ -171,12 +175,25 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
             const rule = getRule(conn.id);
             const isSelected = props.draft.selectedConnectionIds.includes(conn.id);
             const dbDraft = newDbInput()[conn.id] ?? "";
+            const overrideKeys = Object.keys(rule.databasePermissions).filter(
+              (k) => Boolean(rule.databasePermissions[k]),
+            );
+            // Keep active per-database overrides visible even when databaseAccess is "all".
+            const listedDatabases = Array.from(
+              new Set([
+                ...(rule.databaseAccess === "selected" ? rule.selectedDatabases : []),
+                ...overrideKeys,
+              ]),
+            );
+            const showDatabasePanel =
+              rule.databaseAccess === "selected" || overrideKeys.length > 0;
+
             return (
               <View
-                class={`gap-2.5 px-3.5 py-3 ${idx === 0 ? "" : "border-t border-hairline"}`}
+                class={`min-w-0 gap-2.5 px-3.5 py-3 ${idx === 0 ? "" : "border-t border-hairline"}`}
               >
-                <View class="flex-row items-center justify-between gap-2">
-                  <View class="min-w-0 flex-1 gap-0.5">
+                <View class="flex-row flex-wrap items-center justify-between gap-2">
+                  <View class="min-w-[140px] flex-1 gap-0.5">
                     <View class="flex-row flex-wrap items-center gap-1.5">
                       <Text class="text-[13px] font-semibold text-foreground">{conn.name}</Text>
                       <Badge label={conn.dialect.toUpperCase()} tone="neutral" />
@@ -195,18 +212,20 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
                   </View>
 
                   <If when={props.draft.connectionAccess === "selected"}>
-                    <Switch
-                      checked={isSelected}
-                      onChange={(checked: boolean) =>
-                        toggleSelectedConnection(conn.id, checked)
-                      }
-                      label={t("mcp.expose_connection")}
-                    />
+                    <View class="shrink-0">
+                      <Switch
+                        checked={isSelected}
+                        onChange={(checked: boolean) =>
+                          toggleSelectedConnection(conn.id, checked)
+                        }
+                        label={t("mcp.expose_connection")}
+                      />
+                    </View>
                   </If>
                 </View>
 
-                <View class="flex-row flex-wrap items-center gap-3">
-                  <View class="w-44 gap-1">
+                <View class="flex-row flex-wrap items-end gap-2.5">
+                  <View class="min-w-[140px] flex-1 gap-1">
                     <Text class="text-[11px] font-medium text-muted-foreground">
                       {t("mcp.connection_perm_override")}
                     </Text>
@@ -224,7 +243,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
                     />
                   </View>
 
-                  <View class="w-44 gap-1">
+                  <View class="min-w-[140px] flex-1 gap-1">
                     <Text class="text-[11px] font-medium text-muted-foreground">
                       {t("mcp.database_scope_label")}
                     </Text>
@@ -246,33 +265,45 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
                   </View>
                 </View>
 
-                <If when={rule.databaseAccess === "selected"}>
-                  <View class="gap-2 rounded-lg border border-hairline bg-surface-subtle/40 p-2.5">
-                    <View class="flex-row items-center gap-2">
-                      <Field
-                        label=""
-                        value={dbDraft}
-                        onChange={(v: string) =>
-                          newDbInput.set({ ...newDbInput(), [conn.id]: v })
-                        }
-                        placeholder={t("mcp.add_database_placeholder")}
-                        monospace
-                        class="flex-1"
-                      />
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        icon="plus"
-                        label={t("mcp.add_database")}
-                        onPress={() => addDatabaseRule(conn.id)}
-                      />
-                    </View>
+                <If when={showDatabasePanel}>
+                  <View class="min-w-0 gap-2 rounded-lg border border-hairline bg-surface-subtle/40 p-2.5">
+                    <If when={rule.databaseAccess !== "selected"}>
+                      <Text class="text-[11px] font-medium text-muted-foreground">
+                        {t("mcp.db_overrides_title")}
+                      </Text>
+                    </If>
 
-                    {rule.selectedDatabases.map((dbName) => (
-                      <View class="flex-row items-center justify-between gap-2">
-                        <Text class="font-mono text-xs text-foreground">{dbName}</Text>
-                        <View class="flex-row items-center gap-1.5">
-                          <View class="w-36">
+                    <If when={rule.databaseAccess === "selected"}>
+                      <View class="flex-row flex-wrap items-center gap-2">
+                        <Field
+                          label=""
+                          value={dbDraft}
+                          onChange={(v: string) =>
+                            newDbInput.set({ ...newDbInput(), [conn.id]: v })
+                          }
+                          placeholder={t("mcp.add_database_placeholder")}
+                          monospace
+                          class="min-w-[140px] flex-1"
+                        />
+                        <View class="shrink-0">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            icon="plus"
+                            label={t("mcp.add_database")}
+                            onPress={() => addDatabaseRule(conn.id, rule.databaseAccess)}
+                          />
+                        </View>
+                      </View>
+                    </If>
+
+                    {listedDatabases.map((dbName) => (
+                      <View class="flex-row flex-wrap items-center justify-between gap-2">
+                        <Text class="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+                          {dbName}
+                        </Text>
+                        <View class="shrink-0 flex-row items-center gap-1.5">
+                          <View class="w-32">
                             <Select
                               accessibilityLabel={dbName}
                               value={rule.databasePermissions[dbName] ?? "inherit"}
