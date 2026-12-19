@@ -157,6 +157,38 @@ export function McpSettingsTab() {
     }
   };
 
+  const handleToggleHttp = async (enabled: boolean) => {
+    busy.set(true);
+    error.set(null);
+    notice.set(null);
+    try {
+      const st = enabled ? await nativeApi.startMcpHttp() : await nativeApi.stopMcpHttp();
+      httpStatus.set(st);
+      const nextEnabled = st.running;
+      const curSaved = saved();
+      if (curSaved) {
+        saved.set({
+          ...clonePolicy(curSaved),
+          http: { ...curSaved.http, enabled: nextEnabled },
+        });
+      }
+      const curDraft = draft();
+      if (curDraft) {
+        draft.set({
+          ...clonePolicy(curDraft),
+          http: { ...curDraft.http, enabled: nextEnabled },
+        });
+      }
+      if (st.lastError) {
+        error.set(st.lastError);
+      }
+    } catch (err) {
+      error.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy.set(false);
+    }
+  };
+
   const tabs: { id: McpSubTab; label: () => string }[] = [
     { id: "access", label: () => t("mcp.subtab_access") },
     { id: "capabilities", label: () => t("mcp.subtab_capabilities") },
@@ -225,6 +257,7 @@ export function McpSettingsTab() {
           cliPath={cliPath()}
           busy={busy()}
           onUpdateDraft={updateDraft}
+          onToggleHttp={handleToggleHttp}
           onRotateToken={handleRotateToken}
           onRedetectCli={() => cliPath.set(nativeApi.detectCliPath())}
         />
