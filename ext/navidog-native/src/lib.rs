@@ -300,40 +300,7 @@ fn record_history_async(root: PathBuf, entry: SqlHistoryEntry) {
 
 fn app_data_root() -> PathBuf {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
-    ROOT.get_or_init(|| {
-        if let Ok(explicit) = std::env::var("NAVIDOG_DATA_DIR") {
-            if !explicit.is_empty() {
-                return PathBuf::from(explicit);
-            }
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("Navidog");
-        }
-        #[cfg(target_os = "windows")]
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("Navidog");
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-                if !xdg.is_empty() {
-                    return PathBuf::from(xdg).join("navidog");
-                }
-            }
-            if let Some(home) = std::env::var_os("HOME") {
-                return PathBuf::from(home)
-                    .join(".local")
-                    .join("share")
-                    .join("navidog");
-            }
-        }
-        std::env::temp_dir().join("navidog")
-    })
-    .clone()
+    ROOT.get_or_init(navidog_core::app_data_root).clone()
 }
 
 fn credential_vault() -> &'static KeyringStore {
