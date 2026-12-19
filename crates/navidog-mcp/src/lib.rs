@@ -308,10 +308,10 @@ mod tests {
     fn localhost_bind_and_duplicate_column_keys_and_pg_default_db() {
         let cfg = McpHttpConfig {
             bind_host: "localhost".into(),
-            port: 5225,
+            port: 5277,
             ..McpHttpConfig::default()
         };
-        assert_eq!(validate_http_config(&cfg).unwrap().to_string(), "127.0.0.1:5225");
+        assert_eq!(validate_http_config(&cfg).unwrap().to_string(), "127.0.0.1:5277");
 
         // PostgreSQL connection with no saved database defaults to "postgres" and must be rejected
         // when selected_databases excludes "postgres".

@@ -23,12 +23,12 @@ Configure your MCP client with the absolute path to `navidog` (you can copy a re
 
 #### Via Navidog Desktop
 1. Open **Settings → MCP & CLI → Access & HTTP**.
-2. Toggle **Enable Streamable HTTP** to start the server immediately (defaults to `http://127.0.0.1:5225/mcp`). If you edit host, port, or path, click **Save & Apply** to restart on the new address.
+2. Toggle **Enable Streamable HTTP** to start the server immediately (defaults to `http://127.0.0.1:5277/mcp`). If you edit host, port, or path, click **Save & Apply** to restart on the new address.
 3. Copy the generated JSON snippet including the vault-encrypted Bearer Token.
 
 #### Via CLI (Headless)
 ```bash
-navidog mcp --http 127.0.0.1:5225
+navidog mcp --http 127.0.0.1:5277
 ```
 
 Client configuration:
@@ -37,7 +37,7 @@ Client configuration:
   "mcpServers": {
     "navidog": {
       "type": "http",
-      "url": "http://127.0.0.1:5225/mcp",
+      "url": "http://127.0.0.1:5277/mcp",
       "headers": {
         "Authorization": "Bearer <TOKEN>"
       }
