@@ -102,6 +102,36 @@ mod tests {
         assert_eq!(batch["committed"], true);
         assert_eq!(batch["statementCount"], 2);
 
+        // Raw transaction control inside use_transaction must be rejected before execution.
+        let raw_tx_err = runtime
+            .call_tool(
+                "navidog_execute_batch",
+                json!({
+                    "connection_name": "Local SQLite",
+                    "sql": "INSERT INTO notes (id, body) VALUES (99, 'bad'); COMMIT;",
+                    "use_transaction": true
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(raw_tx_err.code, "SQL_BLOCKED");
+
+        // Interrupted non-atomic batch must report completed = false.
+        let interrupted = runtime
+            .call_tool(
+                "navidog_execute_batch",
+                json!({
+                    "connection_name": "Local SQLite",
+                    "sql": "SELECT 1; SELECT * FROM nonexistent_table_xyz; SELECT 2;",
+                    "continue_on_error": false
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(interrupted["completed"], false);
+        assert_eq!(interrupted["timedOut"], false);
+        assert_eq!(interrupted["statementResults"].as_array().unwrap().len(), 2);
+
         // Strict read-only query + describe + schema context + resources
         let q = runtime
             .call_tool(

@@ -2286,12 +2286,14 @@ impl NavidogMcp {
         let store = ConfigStore::new(app_data_root());
         let policy = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
         let mgr = Arc::clone(mcp_http_manager());
-        let should_autostart = policy.http.enabled
-            && !AUTO_STARTED.swap(true, Ordering::SeqCst);
+        // Always consume the one-time auto-start gate on the first status call so a later
+        // revisit to Settings never restarts an explicitly started listener and drops sessions.
+        let first_check = !AUTO_STARTED.swap(true, Ordering::SeqCst);
+        let should_autostart = first_check && policy.http.enabled;
 
         run_bg(async move {
             let vault = credential_vault();
-            if should_autostart {
+            if should_autostart && !mgr.is_running().await {
                 if let Ok(token) = ensure_http_token(vault) {
                     let _ = mgr
                         .start(mcp_runtime_for_desktop(), &policy.http, token)
@@ -2313,6 +2315,7 @@ impl NavidogMcp {
         policy.http.enabled = true;
         navidog_mcp::validate_http_config(&policy.http).map_err(|e| e.to_string())?;
         let mgr = Arc::clone(mcp_http_manager());
+        let mgr_for_rollback = Arc::clone(&mgr);
         let status = run_bg(async move {
             let vault = credential_vault();
             let token = ensure_http_token(vault).map_err(|e| e.to_string())?;
@@ -2321,11 +2324,21 @@ impl NavidogMcp {
                 .map_err(|e| e.to_string())
         })
         .await?;
-        let mut persisted = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
-        persisted.http.enabled = true;
-        store
-            .save_mcp_policy(&persisted)
-            .map_err(|e| format!("{e:#}"))?;
+        let persist_res: Result<(), String> = (|| {
+            let mut persisted = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
+            persisted.http.enabled = true;
+            store
+                .save_mcp_policy(&persisted)
+                .map_err(|e| format!("{e:#}"))
+        })();
+        if let Err(err) = persist_res {
+            let _ = run_bg(async move {
+                mgr_for_rollback.stop().await;
+                Ok(())
+            })
+            .await;
+            return Err(err);
+        }
         Ok(BridgeOut(status))
     }
 

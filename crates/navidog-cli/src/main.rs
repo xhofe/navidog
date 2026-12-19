@@ -725,6 +725,7 @@ async fn run(cli: Cli) -> AppResult<()> {
                     args.limit,
                     timeout,
                     flags,
+                    fmt == OutputFormat::Csv,
                 )
                 .await?;
 
