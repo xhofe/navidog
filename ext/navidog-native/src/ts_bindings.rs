@@ -102,6 +102,16 @@ fn nsh_declarations_export_typed_bridge_surface() {
         "AiTurnRequest",
         "AiTestResult",
         "AiStreamEvent",
+        // MCP
+        "McpPermissionLevel",
+        "McpConnectionAccess",
+        "McpDatabaseAccess",
+        "McpConnectionRule",
+        "McpHttpConfig",
+        "McpPolicy",
+        "McpHttpStatus",
+        "McpToolRisk",
+        "McpToolDescriptor",
     ];
 
     for ty in required_types {

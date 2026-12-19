@@ -118,7 +118,7 @@ export function createDefaultDockLayout(): DockAreaLayout {
   };
 }
 
-export type SettingsTabId = "general" | "editor" | "ai" | "security" | "updates" | "about";
+export type SettingsTabId = "general" | "editor" | "ai" | "mcp" | "security" | "updates" | "about";
 
 export const dockLayout = signal<DockAreaLayout>(createDefaultDockLayout());
 export const tabsById = signal<Record<string, WorkspaceTab>>({});

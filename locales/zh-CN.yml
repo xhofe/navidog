@@ -127,6 +127,7 @@ settings:
   tab_general: 常规
   tab_editor: 编辑器与表格
   tab_ai: AI 助手
+  tab_mcp: MCP 与 CLI
   tab_security: 安全与密码
   tab_updates: 软件更新
   tab_about: 关于
@@ -257,6 +258,8 @@ connection:
   ai_policy_disabled: 为此连接禁用 AI
   ai_rules: AI 业务规则
   ai_rules_placeholder: 可选：自动注入该连接 AI 提示词的业务约定（如软删除条件、字段命名规范等）…
+  read_only_guard: 只读保护（禁止所有 CLI 与 MCP 写入）
+  production_guard: 生产库保护（无条件禁止 CLI 与 MCP 写入及 DDL）
   test_connection: 测试连接
   testing: 正在测试…
   test_success: 连接成功（%{version}，耗时 %{ms} ms）。
@@ -620,4 +623,84 @@ ai:
   settings_approval_desc: 控制 Agent 模式下哪些风险等级的 SQL 无需人工确认即可自动执行。
   settings_max_tables: 上下文最多注入表数量
   settings_max_steps: 单轮 Agent 最大工具步数
+
+mcp:
+  subtab_access: 接入方式
+  subtab_capabilities: 能力
+  subtab_permissions: 权限管理
+  unsaved_draft: 有未保存草稿
+  draft_hint: 策略修改在点击「保存并应用」后对所有 CLI 与 MCP 客户端生效。
+  apply_and_save: 保存并应用
+  saved_notice: MCP 策略已保存并生效。
+  token_rotated_notice: Bearer Token 已轮换，旧凭证已立即失效。
+  http_section_title: Streamable HTTP 服务
+  http_section_footnote: 无状态 POST /mcp 端点，使用密钥库加密存储的 Bearer Token 鉴权。除非需要局域网访问，否则请保持本机回环地址 127.0.0.1。
+  http_enable_label: 启用 Streamable HTTP 服务
+  http_enable_desc: 由 Navidog 桌面端直接托管本地 MCP HTTP 端点。
+  http_running: 运行中
+  http_stopped: 已停止
+  http_bind_host: 监听地址
+  http_port: 端口
+  http_path: 路径
+  http_allow_remote: 允许非回环远程访问（必须填写允许的 Host）
+  http_allowed_hosts: 允许的 Host（逗号分隔）
+  http_allowed_origins: 允许的浏览器 Origin（逗号分隔）
+  http_start: 启动
+  http_stop: 停止
+  token_not_generated: 启动 HTTP 服务后自动生成 Token
+  reveal: 显示
+  hide: 隐藏
+  copy_token: 复制 Token
+  rotate_token: 轮换 Token
+  client_setup_title: 客户端接入与 CLI
+  client_setup_footnote: 建议在 GUI MCP 客户端配置中填写 navidog 二进制的绝对路径，避免受 PATH 影响。
+  cli_binary_path: 检测到的 CLI 路径
+  cli_not_detected: 未在 PATH 中检测到（请安装 navidog CLI 或自行编译 navidog-cli）
+  client_preset_label: 客户端配置模板
+  copy_config: 复制配置
+  copied: 已复制
+  runtime_defaults_title: 运行参数
+  default_timeout_secs: 默认查询超时（秒）
+  default_timeout_desc: 当 MCP 或 CLI 调用未显式指定超时时生效（1–3600 秒）。
+  group_all: 全部
+  group_connections: 连接管理
+  group_schema: 元数据与结构
+  group_query: 查询执行
+  group_sessions: 有状态会话
+  tools_enabled_count: "已启用 %{enabled} / %{total}"
+  search_tools_placeholder: 按工具名称或说明筛选…
+  enable_visible: 全部启用
+  disable_visible: 全部禁用
+  capabilities_list_title: 内置 MCP 工具
+  capabilities_footnote: 已禁用的工具会在服务端每次调用时强制拦截，即使客户端缓存了旧工具列表。
+  risk_read_only: 只读
+  risk_write: 读写
+  risk_full: 完全
+  risk_dynamic: 逐句判定
+  global_permission_title: 全局默认权限与可见性
+  global_permission_footnote: 权限按粒度由小到大生效（单库 → 连接 → 全局默认）；连接的只读与生产库保护始终作为不可突破的硬上限。
+  global_permission_label: 全局默认权限
+  global_permission_desc: 未单独设置权限的连接默认继承该级别。
+  connection_access_label: 连接访问控制
+  connection_access_desc: 控制 MCP 与 CLI 是可见全部连接，还是仅限选中的连接。
+  access_all: 全部连接
+  access_selected: 仅选中的
+  perm_inherit: 继承上级
+  perm_read_only: 只读
+  perm_write: 数据读写
+  perm_full: 完全访问
+  per_connection_title: 按连接与单库权限规则
+  per_connection_footnote: 为单个连接设置权限覆盖、数据库白名单以及单库独立权限。
+  no_connections: 暂无已保存的数据库连接。
+  badge_read_only: 只读保护
+  badge_production: 生产库
+  expose_connection: 开放访问
+  connection_perm_override: 连接权限覆盖
+  database_scope_label: 数据库范围
+  db_access_all: 全部数据库
+  db_access_selected: 指定数据库
+  db_access_none: 不开放任何库
+  add_database_placeholder: 输入精确数据库名…
+  add_database: 添加库
+
 
