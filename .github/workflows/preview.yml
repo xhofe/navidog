@@ -77,6 +77,8 @@ jobs:
     outputs:
       file: ${{ steps.checksum.outputs.file }}
       sha256: ${{ steps.checksum.outputs.sha256 }}
+      cli_file: ${{ steps.checksum.outputs.cli_file }}
+      cli_sha256: ${{ steps.checksum.outputs.cli_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +103,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Package application
+        id: package
         run: |
           mkdir -p dist
           BASE="$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')"
@@ -157,7 +160,18 @@ jobs:
           assert cmp_ver(zero, nightly) < 0, (zero, nightly)
           assert all(p == "0" or not p.startswith("0") for p in numeric_ids(zero)), zero
           PY
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           nsh package --target macos --app-version "$VERSION" --sign - -o dist
+
+      - name: Build standalone navidog CLI archive
+        env:
+          NAVIDOG_RELEASE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          cargo build --release -p navidog-cli --target aarch64-apple-darwin
+          mkdir -p dist/cli-staging
+          cp target/aarch64-apple-darwin/release/navidog dist/cli-staging/navidog
+          chmod +x dist/cli-staging/navidog
+          tar -czf dist/navidog-cli-preview-macos-aarch64.tar.gz -C dist/cli-staging navidog
 
       - name: Create DMG
         run: |
@@ -176,8 +190,11 @@ jobs:
         id: checksum
         run: |
           dmg="dist/Navidog-preview-macos-aarch64.dmg"
+          cli="dist/navidog-cli-preview-macos-aarch64.tar.gz"
           echo "file=$(basename "$dmg")" >> "$GITHUB_OUTPUT"
           echo "sha256=$(shasum -a 256 "$dmg" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "cli_file=$(basename "$cli")" >> "$GITHUB_OUTPUT"
+          echo "cli_sha256=$(shasum -a 256 "$cli" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -189,16 +206,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: navidog-cli-preview-macos-aarch64.tar.gz
+          path: dist/navidog-cli-preview-macos-aarch64.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Summary
         env:
           FILE: ${{ steps.checksum.outputs.file }}
           SHA256: ${{ steps.checksum.outputs.sha256 }}
+          CLI_FILE: ${{ steps.checksum.outputs.cli_file }}
+          CLI_SHA256: ${{ steps.checksum.outputs.cli_sha256 }}
         run: |
           {
             echo "## macOS preview build"
             echo
-            echo "- Artifact: \`$FILE\` (expires in 7 days)"
-            echo "- SHA-256: \`$SHA256\`"
+            echo "- App Artifact: \`$FILE\` (expires in 7 days)"
+            echo "- App SHA-256: \`$SHA256\`"
+            echo "- CLI Artifact: \`$CLI_FILE\` (expires in 7 days)"
+            echo "- CLI SHA-256: \`$CLI_SHA256\`"
             echo "- Built from $GITHUB_SHA."
             echo
             echo "The app is ad-hoc signed and not notarized. Open the DMG, move"
@@ -239,4 +268,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ARTIFACT: ${{ needs.macos.result == 'success' && needs.macos.outputs.file || '' }}
           SHA256: ${{ needs.macos.result == 'success' && needs.macos.outputs.sha256 || '' }}
+          CLI_ARTIFACT: ${{ needs.macos.result == 'success' && needs.macos.outputs.cli_file || '' }}
+          CLI_SHA256: ${{ needs.macos.result == 'success' && needs.macos.outputs.cli_sha256 || '' }}
         run: ./scripts/preview-comment.sh "${{ needs.macos.result }}"
