@@ -56,6 +56,12 @@ jobs:
       - name: Rust workspace unit tests
         run: cargo test --workspace
 
+      - name: Smoke test navidog CLI binary
+        run: |
+          cargo build -p navidog-cli
+          cargo run -p navidog-cli -- --version
+          cargo run -p navidog-cli -- capabilities --json
+
       - name: NSH typecheck, bundle, and headless UI tests
         shell: bash
         run: |

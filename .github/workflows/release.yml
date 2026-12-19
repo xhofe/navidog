@@ -209,6 +209,29 @@ jobs:
             xcrun stapler staple "$DMG_PATH"
           fi
 
+      - name: Build standalone navidog CLI archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo build --release -p navidog-cli --target "${{ matrix.rust_target }}"
+          mkdir -p dist/cli-staging
+          cp "target/${{ matrix.rust_target }}/release/navidog" dist/cli-staging/navidog
+          chmod +x dist/cli-staging/navidog
+          tar -czf "dist/navidog-cli-${VERSION}-${{ matrix.label }}.tar.gz" -C dist/cli-staging navidog
+
+      - name: Build standalone navidog CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo build --release -p navidog-cli --target "${{ matrix.rust_target }}"
+          New-Item -ItemType Directory -Force -Path dist/cli-staging | Out-Null
+          Copy-Item "target/${{ matrix.rust_target }}/release/navidog.exe" dist/cli-staging/navidog.exe
+          Compress-Archive -Path dist/cli-staging/navidog.exe -DestinationPath "dist/navidog-cli-${env:VERSION}-${{ matrix.label }}.zip" -Force
+
       - name: Upload packaged artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -218,6 +241,8 @@ jobs:
             dist/Navidog-*.tar.gz
             dist/Navidog-*.zip
             dist/Navidog-setup.exe
+            dist/navidog-cli-*.tar.gz
+            dist/navidog-cli-*.zip
 
   publish:
     name: publish ${{ needs.prepare.outputs.channel }} release
@@ -339,7 +364,11 @@ jobs:
           RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
         run: |
           shopt -s nullglob
-          FILES=(artifacts/Navidog-*.dmg artifacts/Navidog-*.tar.gz artifacts/Navidog-*.zip artifacts/Navidog-setup.exe manifest/*)
+          CLI_ARCHIVES=(artifacts/navidog-cli-*.tar.gz artifacts/navidog-cli-*.zip)
+          if [ "${#CLI_ARCHIVES[@]}" -gt 0 ]; then
+            (cd artifacts && sha256sum navidog-cli-*.tar.gz navidog-cli-*.zip 2>/dev/null || true) > artifacts/CLI-SHA256SUMS
+          fi
+          FILES=(artifacts/Navidog-*.dmg artifacts/Navidog-*.tar.gz artifacts/Navidog-*.zip artifacts/Navidog-setup.exe artifacts/navidog-cli-*.tar.gz artifacts/navidog-cli-*.zip artifacts/CLI-SHA256SUMS manifest/*)
           EXTRA_ARGS=()
           if [ "$CHANNEL" = "nightly" ]; then
             gh release delete nightly --yes --cleanup-tag || true
