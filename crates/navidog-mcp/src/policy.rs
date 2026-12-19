@@ -432,17 +432,34 @@ impl PolicySnapshot {
         }
     }
 
-    pub fn is_database_allowed(&self, conn: &ConnectionConfig, database: Option<&str>) -> bool {
-        let target_db = database
+    /// Resolves the actual database a dialect driver will connect to when an explicit database
+    /// parameter is omitted (e.g. PostgreSQL defaults to `"postgres"` when `conn.database` is `None`).
+    pub fn effective_target_database<'a>(
+        conn: &'a ConnectionConfig,
+        database: Option<&'a str>,
+    ) -> Option<&'a str> {
+        database
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(|| conn.database.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+            .or_else(|| {
+                conn.database
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .or(match conn.dialect {
+                Dialect::Postgres => Some("postgres"),
+                _ => None,
+            })
+    }
+
+    pub fn is_database_allowed(&self, conn: &ConnectionConfig, database: Option<&str>) -> bool {
+        let target_db = Self::effective_target_database(conn, database);
 
         if let Some(ref scoped_db) = self.env.scope_database {
             match target_db {
                 Some(db) if db.eq_ignore_ascii_case(scoped_db) => {}
-                Some(_) => return false,
-                None => {}
+                _ => return false,
             }
         }
 
@@ -454,7 +471,7 @@ impl PolicySnapshot {
             McpDatabaseAccess::None => false,
             McpDatabaseAccess::Selected => match target_db {
                 Some(db) => rule.selected_databases.iter().any(|d| d == db),
-                None => !rule.selected_databases.is_empty(),
+                None => false,
             },
         }
     }
@@ -467,9 +484,7 @@ impl PolicySnapshot {
         if self.is_database_allowed(conn, database) {
             Ok(())
         } else {
-            let label = database
-                .or(conn.database.as_deref())
-                .unwrap_or("<default>");
+            let label = Self::effective_target_database(conn, database).unwrap_or("<default>");
             Err(McpAppError::database_out_of_scope(label))
         }
     }
@@ -481,10 +496,7 @@ impl PolicySnapshot {
         conn: &ConnectionConfig,
         database: Option<&str>,
     ) -> EffectivePermission {
-        let target_db = database
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| conn.database.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+        let target_db = Self::effective_target_database(conn, database);
 
         let mut source = "global".to_owned();
         let mut level = self.policy.global_permission;

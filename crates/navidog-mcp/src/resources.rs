@@ -98,8 +98,8 @@ pub async fn read_resource(runtime: &McpRuntime, uri: &str) -> AppResult<Resourc
         [conn_id, kind] if kind == "table-schema" => {
             let table = query
                 .get("table")
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| {
                     McpAppError::invalid_argument(
                         "resource URI navidog://connections/{id}/table-schema requires ?table=<name>",

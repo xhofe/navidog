@@ -287,7 +287,100 @@ mod tests {
             .unwrap();
         assert_eq!(stale_resp.status(), reqwest::StatusCode::UNAUTHORIZED);
 
+        // Origin-bearing request must be rejected when allowed_origins is empty.
+        let bad_origin = client
+            .post(&endpoint)
+            .header("Authorization", format!("Bearer {rotated}"))
+            .header("Origin", "https://evil.example.com")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .body(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_origin.status(), reqwest::StatusCode::FORBIDDEN);
+
         mgr.stop().await;
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn localhost_bind_and_duplicate_column_keys_and_pg_default_db() {
+        let cfg = McpHttpConfig {
+            bind_host: "localhost".into(),
+            port: 5225,
+            ..McpHttpConfig::default()
+        };
+        assert_eq!(validate_http_config(&cfg).unwrap().to_string(), "127.0.0.1:5225");
+
+        // PostgreSQL connection with no saved database defaults to "postgres" and must be rejected
+        // when selected_databases excludes "postgres".
+        let mut pg = ConnectionConfig::new("PG", Dialect::Postgres);
+        pg.id = "pg-1".into();
+        pg.database = None;
+        let mut policy = McpPolicy::default();
+        policy.connection_rules.insert(
+            "pg-1".into(),
+            navidog_core::McpConnectionRule {
+                permission: None,
+                database_access: navidog_core::McpDatabaseAccess::Selected,
+                selected_databases: vec!["analytics".into()],
+                database_permissions: Default::default(),
+            },
+        );
+        let snap = PolicySnapshot {
+            policy,
+            connections: vec![pg.clone()],
+            env: RuntimeEnvOverrides::default(),
+        };
+        assert!(!snap.is_database_allowed(&pg, None));
+        assert!(snap.is_database_allowed(&pg, Some("analytics")));
+
+        // Colliding aliases `x_3`, `x`, `x` must produce 3 distinct keys and preserve all values.
+        let rs = navidog_db::QueryResultSet {
+            statement: "SELECT 1 AS x_3, 2 AS x, 3 AS x".into(),
+            columns: vec![
+                navidog_db::ResultColumn {
+                    name: "x_3".into(),
+                    data_type: "int".into(),
+                    nullable: false,
+                    primary_key: false,
+                    foreign_key: false,
+                    comment: None,
+                },
+                navidog_db::ResultColumn {
+                    name: "x".into(),
+                    data_type: "int".into(),
+                    nullable: false,
+                    primary_key: false,
+                    foreign_key: false,
+                    comment: None,
+                },
+                navidog_db::ResultColumn {
+                    name: "x".into(),
+                    data_type: "int".into(),
+                    nullable: false,
+                    primary_key: false,
+                    foreign_key: false,
+                    comment: None,
+                },
+            ],
+            rows: vec![vec![
+                navidog_db::CellValue::Int(1),
+                navidog_db::CellValue::Int(2),
+                navidog_db::CellValue::Int(3),
+            ]],
+            affected_rows: 0,
+            elapsed_ms: 1,
+            message: "OK".into(),
+            editable_table: None,
+            editable_schema: None,
+        };
+        let out = result_set_to_json(&rs, 100);
+        let cols = out["columns"].as_array().unwrap();
+        let row = &out["rows"][0];
+        assert_eq!(row[cols[0]["key"].as_str().unwrap()], 1);
+        assert_eq!(row[cols[1]["key"].as_str().unwrap()], 2);
+        assert_eq!(row[cols[2]["key"].as_str().unwrap()], 3);
     }
 }

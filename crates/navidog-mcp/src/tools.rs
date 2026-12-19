@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::error::{AppResult, McpAppError};
 use crate::policy::{
     CliWriteFlags, EffectivePermission, PolicySnapshot, RuntimeEnvOverrides,
-    contains_explain_analyze,
+    contains_explain_analyze, contains_explicit_tx_control,
 };
 use crate::session::{SessionManager, TransactionState, open_driver_session, try_unlock_vault_from_env};
 
@@ -224,11 +224,11 @@ impl McpRuntime {
     ) -> AppResult<TableMetadata> {
         let snap = self.load_policy_snapshot()?;
         let conn = snap.resolve_connection(None, Some(target))?;
-        let db = resolve_database(conn, database, &snap)?;
+        let (db, eff_schema) = resolve_target_scope(conn, database, schema, &snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
         session
-            .describe_table(db.as_deref(), schema, table)
+            .describe_table(db.as_deref(), eff_schema.as_deref(), table)
             .await
             .map_err(|e| McpAppError::runtime(format!("describe_table failed: {e}")))
     }
@@ -242,11 +242,11 @@ impl McpRuntime {
     ) -> AppResult<String> {
         let snap = self.load_policy_snapshot()?;
         let conn = snap.resolve_connection(None, Some(target))?;
-        let db = resolve_database(conn, database, &snap)?;
+        let (db, eff_schema) = resolve_target_scope(conn, database, schema, &snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
         session
-            .object_ddl(db.as_deref(), schema, ObjectKind::Table, table)
+            .object_ddl(db.as_deref(), eff_schema.as_deref(), ObjectKind::Table, table)
             .await
             .map_err(|e| McpAppError::runtime(format!("object_ddl failed: {e}")))
     }
@@ -507,23 +507,47 @@ impl McpRuntime {
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{} (Copy)", source.name));
 
-        // Copy stored credentials if present.
+        // Copy stored credentials if present, rolling back partial copies on error.
+        let mut copied_slots: Vec<CredentialKind> = Vec::new();
         for kind in [
             CredentialKind::DbPassword,
             CredentialKind::SshPassword,
             CredentialKind::SshPassphrase,
         ] {
-            if self.vault.has_secret(&source.id, kind).unwrap_or(false) {
-                try_unlock_vault_from_env(&self.vault)?;
-                if let Ok(Some(secret)) = self.vault.get_secret(&source.id, kind) {
-                    let _ = self.vault.set_secret(&dup.id, kind, &secret);
+            let has = self.vault.has_secret(&source.id, kind).map_err(|e| {
+                McpAppError::connection_store(format!("failed to inspect source credential: {e}"))
+            })?;
+            if has {
+                if let Err(err) = (|| -> AppResult<()> {
+                    try_unlock_vault_from_env(&self.vault)?;
+                    if let Some(secret) = self.vault.get_secret(&source.id, kind).map_err(|e| {
+                        McpAppError::connection_store(format!("failed to read source credential: {e}"))
+                    })? {
+                        self.vault.set_secret(&dup.id, kind, &secret).map_err(|e| {
+                            McpAppError::connection_store(format!(
+                                "failed to copy credential to duplicated connection: {e}"
+                            ))
+                        })?;
+                        copied_slots.push(kind);
+                    }
+                    Ok(())
+                })() {
+                    for slot in copied_slots {
+                        let _ = self.vault.delete_secret(&dup.id, slot);
+                    }
+                    return Err(err);
                 }
             }
         }
 
-        self.config_store()
-            .upsert_connection(dup.clone())
-            .map_err(|e| McpAppError::connection_store(format!("failed to duplicate connection: {e}")))?;
+        if let Err(e) = self.config_store().upsert_connection(dup.clone()) {
+            for slot in copied_slots {
+                let _ = self.vault.delete_secret(&dup.id, slot);
+            }
+            return Err(McpAppError::connection_store(format!(
+                "failed to duplicate connection: {e}"
+            )));
+        }
 
         let updated_snap = self.load_policy_snapshot()?;
         Ok(json!({
@@ -547,10 +571,24 @@ impl McpRuntime {
             "removing connection",
         )?;
 
+        // Delete encrypted credentials first so a vault failure leaves the connection profile
+        // intact and retryable instead of stranding orphaned secrets.
+        for kind in [
+            CredentialKind::DbPassword,
+            CredentialKind::SshPassword,
+            CredentialKind::SshPassphrase,
+        ] {
+            self.vault.delete_secret(&target.id, kind).map_err(|e| {
+                McpAppError::connection_store(format!(
+                    "failed to delete stored credentials for '{}': {e}",
+                    target.name
+                ))
+            })?;
+        }
+
         self.config_store()
             .delete_connection(&target.id)
             .map_err(|e| McpAppError::connection_store(format!("failed to delete connection: {e}")))?;
-        let _ = self.vault.delete_all_for_connection(&target.id);
 
         Ok(json!({
             "connectionId": target.id,
@@ -607,22 +645,23 @@ impl McpRuntime {
         args: ListTablesArgs,
     ) -> AppResult<Value> {
         let conn = snap.resolve_connection(args.connection_id.as_deref(), args.connection_name.as_deref())?;
-        let db = resolve_database(conn, args.database.as_deref(), snap)?;
+        let (db, eff_schema) =
+            resolve_target_scope(conn, args.database.as_deref(), args.schema.as_deref(), snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
         let tables = session
-            .list_objects(db.as_deref(), args.schema.as_deref(), ObjectKind::Table)
+            .list_objects(db.as_deref(), eff_schema.as_deref(), ObjectKind::Table)
             .await
             .map_err(|e| McpAppError::runtime(format!("list tables failed: {e}")))?;
         let views = session
-            .list_objects(db.as_deref(), args.schema.as_deref(), ObjectKind::View)
+            .list_objects(db.as_deref(), eff_schema.as_deref(), ObjectKind::View)
             .await
             .unwrap_or_default();
         Ok(json!({
             "connectionId": conn.id,
             "connectionName": conn.name,
             "database": db,
-            "schema": args.schema,
+            "schema": eff_schema,
             "tables": tables,
             "views": views,
         }))
@@ -634,17 +673,18 @@ impl McpRuntime {
         args: TableTargetArgs,
     ) -> AppResult<Value> {
         let conn = snap.resolve_connection(args.connection_id.as_deref(), args.connection_name.as_deref())?;
-        let db = resolve_database(conn, args.database.as_deref(), snap)?;
+        let (db, eff_schema) =
+            resolve_target_scope(conn, args.database.as_deref(), args.schema.as_deref(), snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
         let meta = session
-            .describe_table(db.as_deref(), args.schema.as_deref(), &args.table)
+            .describe_table(db.as_deref(), eff_schema.as_deref(), &args.table)
             .await
             .map_err(|e| McpAppError::runtime(format!("describe_table failed: {e}")))?;
         Ok(json!({
             "connectionId": conn.id,
             "database": db,
-            "schema": args.schema,
+            "schema": eff_schema,
             "metadata": meta,
         }))
     }
@@ -655,13 +695,14 @@ impl McpRuntime {
         args: TableTargetArgs,
     ) -> AppResult<Value> {
         let conn = snap.resolve_connection(args.connection_id.as_deref(), args.connection_name.as_deref())?;
-        let db = resolve_database(conn, args.database.as_deref(), snap)?;
+        let (db, eff_schema) =
+            resolve_target_scope(conn, args.database.as_deref(), args.schema.as_deref(), snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
         let ddl = match session
             .object_ddl(
                 db.as_deref(),
-                args.schema.as_deref(),
+                eff_schema.as_deref(),
                 ObjectKind::Table,
                 &args.table,
             )
@@ -671,7 +712,7 @@ impl McpRuntime {
             Err(_) => session
                 .object_ddl(
                     db.as_deref(),
-                    args.schema.as_deref(),
+                    eff_schema.as_deref(),
                     ObjectKind::View,
                     &args.table,
                 )
@@ -681,7 +722,7 @@ impl McpRuntime {
         Ok(json!({
             "connectionId": conn.id,
             "database": db,
-            "schema": args.schema,
+            "schema": eff_schema,
             "table": args.table,
             "ddl": ddl,
         }))
@@ -693,7 +734,8 @@ impl McpRuntime {
         args: ListRoutinesArgs,
     ) -> AppResult<Value> {
         let conn = snap.resolve_connection(args.connection_id.as_deref(), args.connection_name.as_deref())?;
-        let db = resolve_database(conn, args.database.as_deref(), snap)?;
+        let (db, eff_schema) =
+            resolve_target_scope(conn, args.database.as_deref(), args.schema.as_deref(), snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
 
@@ -705,14 +747,14 @@ impl McpRuntime {
 
         if filter.is_none() || filter.as_deref() == Some("FUNCTION") {
             let funcs = session
-                .list_objects(db.as_deref(), args.schema.as_deref(), ObjectKind::Function)
+                .list_objects(db.as_deref(), eff_schema.as_deref(), ObjectKind::Function)
                 .await
                 .unwrap_or_default();
             routines.extend(funcs);
         }
         if filter.is_none() || filter.as_deref() == Some("PROCEDURE") {
             let procs = session
-                .list_objects(db.as_deref(), args.schema.as_deref(), ObjectKind::Procedure)
+                .list_objects(db.as_deref(), eff_schema.as_deref(), ObjectKind::Procedure)
                 .await
                 .unwrap_or_default();
             routines.extend(procs);
@@ -721,7 +763,7 @@ impl McpRuntime {
         Ok(json!({
             "connectionId": conn.id,
             "database": db,
-            "schema": args.schema,
+            "schema": eff_schema,
             "routines": routines,
         }))
     }
@@ -732,7 +774,8 @@ impl McpRuntime {
         args: GetRoutineSourceArgs,
     ) -> AppResult<Value> {
         let conn = snap.resolve_connection(args.connection_id.as_deref(), args.connection_name.as_deref())?;
-        let db = resolve_database(conn, args.database.as_deref(), snap)?;
+        let (db, eff_schema) =
+            resolve_target_scope(conn, args.database.as_deref(), args.schema.as_deref(), snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
 
@@ -750,14 +793,14 @@ impl McpRuntime {
         let mut last_err = None;
         for kind in kinds {
             match session
-                .object_ddl(db.as_deref(), args.schema.as_deref(), kind, &args.name)
+                .object_ddl(db.as_deref(), eff_schema.as_deref(), kind, &args.name)
                 .await
             {
                 Ok(source) => {
                     return Ok(json!({
                         "connectionId": conn.id,
                         "database": db,
-                        "schema": args.schema,
+                        "schema": eff_schema,
                         "name": args.name,
                         "routineType": kind,
                         "source": source,
@@ -781,7 +824,8 @@ impl McpRuntime {
         args: GetSchemaContextArgs,
     ) -> AppResult<Value> {
         let conn = snap.resolve_connection(args.connection_id.as_deref(), args.connection_name.as_deref())?;
-        let db = resolve_database(conn, args.database.as_deref(), snap)?;
+        let (db, eff_schema) =
+            resolve_target_scope(conn, args.database.as_deref(), args.schema.as_deref(), snap)?;
         snap.ensure_database_allowed(conn, db.as_deref())?;
         let session = open_driver_session(conn, &self.vault).await?;
 
@@ -793,7 +837,7 @@ impl McpRuntime {
                 .collect()
         } else {
             session
-                .list_objects(db.as_deref(), args.schema.as_deref(), ObjectKind::Table)
+                .list_objects(db.as_deref(), eff_schema.as_deref(), ObjectKind::Table)
                 .await
                 .map_err(|e| McpAppError::runtime(format!("list tables failed: {e}")))?
                 .into_iter()
@@ -811,14 +855,14 @@ impl McpRuntime {
         if let Some(ref d) = db {
             lines.push(format!("-- Database: {d}"));
         }
-        if let Some(ref s) = args.schema {
+        if let Some(ref s) = eff_schema {
             lines.push(format!("-- Schema: {s}"));
         }
 
         let mut table_summaries = Vec::new();
         for tbl in &target_tables {
             if let Ok(meta) = session
-                .describe_table(db.as_deref(), args.schema.as_deref(), tbl)
+                .describe_table(db.as_deref(), eff_schema.as_deref(), tbl)
                 .await
             {
                 let cols: Vec<String> = meta
@@ -906,6 +950,11 @@ impl McpRuntime {
         if let Some(ref sid) = args.session_id {
             let stateful = self.sessions.get(sid).await?;
             let conn = snap.resolve_connection(Some(&stateful.connection_id), None)?;
+            if contains_explicit_tx_control(conn.dialect, &args.sql) {
+                return Err(McpAppError::sql_blocked(
+                    "raw transaction statements (BEGIN/COMMIT/ROLLBACK/SAVEPOINT) are blocked on stateful sessions; use navidog_begin_transaction, navidog_commit_transaction, and navidog_rollback_transaction instead",
+                ));
+            }
             let db = args
                 .database
                 .as_deref()
@@ -1073,11 +1122,16 @@ impl McpRuntime {
         }
 
         if let Some(stateful) = maybe_stateful {
+            if contains_explicit_tx_control(conn.dialect, &args.sql) {
+                return Err(McpAppError::sql_blocked(
+                    "raw transaction statements (BEGIN/COMMIT/ROLLBACK/SAVEPOINT) are blocked on stateful sessions; use navidog_begin_transaction, navidog_commit_transaction, and navidog_rollback_transaction instead",
+                ));
+            }
             let db_clone = db.clone();
             let stmt_texts: Vec<String> = stmts.into_iter().map(|s| s.text).collect();
-            let outcomes = stateful
+            let (outcomes, timed_out) = stateful
                 .run_serialized(|session, tx_state| async move {
-                    let res = run_batch_statements(
+                    let (outcomes, timed_out) = run_batch_statements(
                         session,
                         db_clone.as_deref(),
                         &stmt_texts,
@@ -1086,12 +1140,12 @@ impl McpRuntime {
                         timeout,
                     )
                     .await;
-                    let next = if res.is_err() && tx_state == TransactionState::Active {
+                    let next = if timed_out && tx_state == TransactionState::Active {
                         Some(TransactionState::Unknown)
                     } else {
                         None
                     };
-                    (res, next)
+                    (Ok((outcomes, timed_out)), next)
                 })
                 .await?;
             let tx_state = stateful.tx_state().await;
@@ -1101,11 +1155,19 @@ impl McpRuntime {
                 "connectionName": conn.name,
                 "database": db,
                 "riskLevel": risk.as_str(),
+                "timedOut": timed_out,
+                "completed": !timed_out,
                 "statementResults": outcomes,
             }));
         }
 
-        let session = open_driver_session(conn, &self.vault).await?;
+        // Open driver session targeted at the resolved batch database so PostgreSQL `begin_tx()`
+        // starts and commits/rolls back on the exact database selected for the batch.
+        let mut batch_conn = conn.clone();
+        if db.is_some() {
+            batch_conn.database = db.clone();
+        }
+        let session = open_driver_session(&batch_conn, &self.vault).await?;
         let stmt_texts: Vec<String> = stmts.into_iter().map(|s| s.text).collect();
 
         if use_tx && stmt_texts.len() > 1 {
@@ -1124,18 +1186,28 @@ impl McpRuntime {
                         }
                     }
                     Ok(Err(e)) => {
-                        let _ = session.rollback_tx().await;
-                        return Err(McpAppError::runtime(format!(
-                            "batch rolled back at statement #{}: {e}",
-                            idx + 1
-                        )));
+                        return match session.rollback_tx().await {
+                            Ok(()) => Err(McpAppError::runtime(format!(
+                                "batch rolled back at statement #{}: {e}",
+                                idx + 1
+                            ))),
+                            Err(rb_err) => Err(McpAppError::transaction_state_unknown(format!(
+                                "batch failed at statement #{}: {e}; rollback also failed: {rb_err}",
+                                idx + 1
+                            ))),
+                        };
                     }
                     Err(_) => {
-                        let _ = session.rollback_tx().await;
-                        return Err(McpAppError::timeout(format!(
-                            "batch rolled back after timeout at statement #{}",
-                            idx + 1
-                        )));
+                        return match session.rollback_tx().await {
+                            Ok(()) => Err(McpAppError::timeout(format!(
+                                "batch rolled back after timeout at statement #{}",
+                                idx + 1
+                            ))),
+                            Err(rb_err) => Err(McpAppError::transaction_state_unknown(format!(
+                                "batch timed out at statement #{}; rollback also failed: {rb_err}",
+                                idx + 1
+                            ))),
+                        };
                     }
                 }
             }
@@ -1154,7 +1226,7 @@ impl McpRuntime {
             }));
         }
 
-        let outcomes = run_batch_statements(
+        let (outcomes, timed_out) = run_batch_statements(
             session,
             db.as_deref(),
             &stmt_texts,
@@ -1162,13 +1234,15 @@ impl McpRuntime {
             max_rows,
             timeout,
         )
-        .await?;
+        .await;
 
         Ok(json!({
             "connectionName": conn.name,
             "database": db,
             "riskLevel": risk.as_str(),
             "useTransaction": false,
+            "timedOut": timed_out,
+            "completed": !timed_out,
             "statementResults": outcomes,
         }))
     }
@@ -1341,8 +1415,9 @@ async fn run_batch_statements(
     continue_on_error: bool,
     max_rows: usize,
     timeout: Duration,
-) -> AppResult<Vec<Value>> {
+) -> (Vec<Value>, bool) {
     let mut outcomes = Vec::with_capacity(statements.len());
+    let mut timed_out = false;
     for (idx, stmt) in statements.iter().enumerate() {
         let res = tokio::time::timeout(timeout, session.execute_sql(database, stmt)).await;
         match res {
@@ -1375,17 +1450,15 @@ async fn run_batch_statements(
                     "index": idx + 1,
                     "statement": stmt,
                     "ok": false,
+                    "timedOut": true,
                     "error": format!("statement timed out after {}s", timeout.as_secs()),
                 }));
-                return Err(McpAppError::timeout(format!(
-                    "batch statement #{} timed out after {}s",
-                    idx + 1,
-                    timeout.as_secs()
-                )));
+                timed_out = true;
+                break;
             }
         }
     }
-    Ok(outcomes)
+    (outcomes, timed_out)
 }
 
 fn resolve_database(
@@ -1400,7 +1473,28 @@ fn resolve_database(
     if let Some(ref scoped) = snap.env.scope_database {
         return Ok(Some(scoped.clone()));
     }
-    Ok(conn.database.clone())
+    Ok(PolicySnapshot::effective_target_database(conn, None).map(str::to_owned))
+}
+
+/// Resolves canonical `(database, schema)` passed to drivers so MySQL/MariaDB cannot bypass
+/// database allowlists by passing a different database name in `schema`.
+fn resolve_target_scope(
+    conn: &ConnectionConfig,
+    requested_db: Option<&str>,
+    requested_schema: Option<&str>,
+    snap: &PolicySnapshot,
+) -> AppResult<(Option<String>, Option<String>)> {
+    let clean_schema = requested_schema
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    if matches!(conn.dialect, Dialect::MySql | Dialect::MariaDb) {
+        let effective_db = clean_schema.as_deref().or(requested_db);
+        let db = resolve_database(conn, effective_db, snap)?;
+        return Ok((db, None));
+    }
+    let db = resolve_database(conn, requested_db, snap)?;
+    Ok((db, clean_schema))
 }
 
 fn resolve_timeout(snap: &PolicySnapshot, override_secs: Option<u64>) -> Duration {
@@ -1477,12 +1571,38 @@ pub fn cell_value_to_json(cell: &CellValue) -> Value {
 pub fn result_set_to_json(rs: &QueryResultSet, max_rows: usize) -> Value {
     let total_rows = rs.rows.len();
     let truncated = total_rows > max_rows;
+
+    // Pre-allocate collision-free JSON keys across all columns so duplicate aliases never
+    // overwrite another column (including aliases like `x_3` followed by duplicate `x`).
+    let mut reserved: std::collections::HashSet<String> =
+        rs.columns.iter().map(|c| c.name.clone()).collect();
+    let mut assigned = std::collections::HashSet::with_capacity(rs.columns.len());
+    let mut col_keys = Vec::with_capacity(rs.columns.len());
+    for (idx, col) in rs.columns.iter().enumerate() {
+        let key = if assigned.insert(col.name.clone()) {
+            col.name.clone()
+        } else {
+            let mut suffix = idx + 1;
+            let mut candidate = format!("{}_{}", col.name, suffix);
+            while reserved.contains(&candidate) || assigned.contains(&candidate) {
+                suffix += 1;
+                candidate = format!("{}_{}", col.name, suffix);
+            }
+            reserved.insert(candidate.clone());
+            assigned.insert(candidate.clone());
+            candidate
+        };
+        col_keys.push(key);
+    }
+
     let columns: Vec<Value> = rs
         .columns
         .iter()
-        .map(|c| {
+        .zip(col_keys.iter())
+        .map(|(c, key)| {
             json!({
                 "name": c.name,
+                "key": key,
                 "dataType": c.data_type,
                 "nullable": c.nullable,
                 "primaryKey": c.primary_key,
@@ -1496,18 +1616,12 @@ pub fn result_set_to_json(rs: &QueryResultSet, max_rows: usize) -> Value {
         .take(max_rows)
         .map(|row| {
             let mut obj = serde_json::Map::with_capacity(rs.columns.len());
-            for (idx, col) in rs.columns.iter().enumerate() {
+            for (idx, key) in col_keys.iter().enumerate() {
                 let val = row
                     .get(idx)
                     .map(cell_value_to_json)
                     .unwrap_or(Value::Null);
-                // Disambiguate duplicate column names in JSON object form.
-                let key = if obj.contains_key(&col.name) {
-                    format!("{}_{}", col.name, idx + 1)
-                } else {
-                    col.name.clone()
-                };
-                obj.insert(key, val);
+                obj.insert(key.clone(), val);
             }
             Value::Object(obj)
         })

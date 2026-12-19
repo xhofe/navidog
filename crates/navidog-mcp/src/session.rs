@@ -124,6 +124,7 @@ pub struct StatefulSession {
 struct StatefulSessionState {
     tx_state: TransactionState,
     last_used: Instant,
+    closed: bool,
 }
 
 impl StatefulSession {
@@ -137,12 +138,22 @@ impl StatefulSession {
         guard.last_used = Instant::now();
     }
 
-    pub async fn last_used(&self) -> Instant {
-        self.inner.lock().await.last_used
+    /// Non-blocking check used by the idle reaper so long-running queries on one session
+    /// never stall requests for unrelated sessions.
+    fn try_is_idle_expired(&self, now: Instant, idle_ttl: Duration) -> bool {
+        match self.inner.try_lock() {
+            Ok(guard) => !guard.closed && now.duration_since(guard.last_used) >= idle_ttl,
+            Err(_) => false,
+        }
     }
 
-    pub async fn touch(&self) {
-        self.inner.lock().await.last_used = Instant::now();
+    pub async fn touch(&self) -> AppResult<()> {
+        let mut guard = self.inner.lock().await;
+        if guard.closed {
+            return Err(McpAppError::session_not_found(&self.session_id));
+        }
+        guard.last_used = Instant::now();
+        Ok(())
     }
 
     /// Executes an operation while holding the per-session serialization lock.
@@ -152,6 +163,9 @@ impl StatefulSession {
         Fut: std::future::Future<Output = (AppResult<T>, Option<TransactionState>)>,
     {
         let mut guard = self.inner.lock().await;
+        if guard.closed {
+            return Err(McpAppError::session_not_found(&self.session_id));
+        }
         if guard.tx_state == TransactionState::Unknown {
             return Err(McpAppError::transaction_state_unknown(
                 "session transaction state is unknown after a prior timeout or failure; close this session and open a new one",
@@ -166,8 +180,13 @@ impl StatefulSession {
         res
     }
 
-    async fn cleanup_rollback(&self) -> bool {
+    /// Marks the session closed under the operation lock and rolls back any active transaction.
+    async fn cleanup_and_close(&self) -> bool {
         let mut guard = self.inner.lock().await;
+        if guard.closed {
+            return false;
+        }
+        guard.closed = true;
         if guard.tx_state != TransactionState::Active {
             return false;
         }
@@ -202,7 +221,7 @@ impl SessionManager {
         self.idle_ttl.as_secs()
     }
 
-    /// Reaps any sessions whose last activity exceeded `idle_ttl`.
+    /// Reaps idle sessions without waiting for sessions currently executing queries.
     pub async fn reap_expired(&self) {
         let candidates: Vec<(String, Arc<StatefulSession>)> = {
             let map = self.sessions.read().await;
@@ -211,7 +230,7 @@ impl SessionManager {
         let now = Instant::now();
         let mut expired = Vec::new();
         for (id, sess) in candidates {
-            if now.duration_since(sess.last_used().await) >= self.idle_ttl {
+            if sess.try_is_idle_expired(now, self.idle_ttl) {
                 expired.push(id);
             }
         }
@@ -221,14 +240,20 @@ impl SessionManager {
         let mut removed = Vec::new();
         {
             let mut map = self.sessions.write().await;
+            let recheck_now = Instant::now();
             for id in expired {
-                if let Some(sess) = map.remove(&id) {
-                    removed.push(sess);
+                let still_expired = map
+                    .get(&id)
+                    .is_some_and(|sess| sess.try_is_idle_expired(recheck_now, self.idle_ttl));
+                if still_expired {
+                    if let Some(sess) = map.remove(&id) {
+                        removed.push(sess);
+                    }
                 }
             }
         }
         for sess in removed {
-            let _ = sess.cleanup_rollback().await;
+            let _ = sess.cleanup_and_close().await;
         }
     }
 
@@ -266,6 +291,7 @@ impl SessionManager {
             inner: Mutex::new(StatefulSessionState {
                 tx_state: TransactionState::Idle,
                 last_used: Instant::now(),
+                closed: false,
             }),
         });
 
@@ -285,7 +311,7 @@ impl SessionManager {
             .cloned()
             .ok_or_else(|| McpAppError::session_not_found(session_id))?;
         drop(map);
-        sess.touch().await;
+        sess.touch().await?;
         Ok(sess)
     }
 
@@ -294,7 +320,7 @@ impl SessionManager {
         let Some(sess) = removed else {
             return Err(McpAppError::session_not_found(session_id));
         };
-        let rolled_back = sess.cleanup_rollback().await;
+        let rolled_back = sess.cleanup_and_close().await;
         Ok(rolled_back)
     }
 
@@ -304,7 +330,7 @@ impl SessionManager {
             map.drain().map(|(_, v)| v).collect()
         };
         for sess in all {
-            let _ = sess.cleanup_rollback().await;
+            let _ = sess.cleanup_and_close().await;
         }
     }
 }
