@@ -174,7 +174,25 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
     let ctx_text = String::from_utf8(out.stdout).unwrap();
     assert!(ctx_text.contains("TABLE items"));
 
-    // 7. Unknown option in --json mode returns UNKNOWN_OPTION error code
+    // 7. Duplicate columns render distinct values in CSV; multi-result-set CSV is rejected
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args(["query", "local", "SELECT 1 AS x, 2 AS x", "--format", "csv"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let dup_csv = String::from_utf8(out.stdout).unwrap();
+    assert!(dup_csv.contains("x,x"));
+    assert!(dup_csv.contains("1,2"));
+
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args(["query", "local", "SELECT 1 AS a; SELECT 2 AS b", "--format", "csv"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    // 8. Unknown option in --json mode returns UNKNOWN_OPTION error code
     let out = Command::new(navidog_bin())
         .args(["doctor", "--json", "--not-a-real-flag"])
         .output()
