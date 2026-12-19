@@ -2,7 +2,7 @@
 //! async multi-dialect database sessions, SQL tooling, and schema diffing to TSX.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -2197,11 +2197,56 @@ fn mcp_runtime_for_desktop() -> McpRuntime {
     McpRuntime::with_vault(root, vault, navidog_mcp::RuntimeEnvOverrides::from_env())
 }
 
+fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => left == right,
+    }
+}
+
+fn is_macos_app_bundle_executable(path: &Path) -> bool {
+    let mut saw_app = false;
+    let mut saw_contents = false;
+    for component in path.components() {
+        let name = component.as_os_str().to_string_lossy();
+        if name.ends_with(".app") {
+            saw_app = true;
+            saw_contents = false;
+        } else if saw_app && name == "Contents" {
+            saw_contents = true;
+        } else if saw_contents && name == "MacOS" {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_cli_candidate(path: &Path, current_exe: Option<&Path>) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    if current_exe.is_some_and(|cur| paths_refer_to_same_file(path, cur)) {
+        return false;
+    }
+    !is_macos_app_bundle_executable(path)
+}
+
+fn first_cli_candidate(
+    candidates: impl IntoIterator<Item = PathBuf>,
+    current_exe: Option<&Path>,
+) -> Option<String> {
+    candidates
+        .into_iter()
+        .find(|path| is_cli_candidate(path, current_exe))
+        .map(|path| path.display().to_string())
+}
+
 fn detect_navidog_cli_binary() -> Option<String> {
     let exe_name = if cfg!(windows) { "navidog.exe" } else { "navidog" };
+    let current_exe = std::env::current_exe().ok();
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    if let Ok(cur) = std::env::current_exe() {
+    if let Some(cur) = current_exe.as_ref() {
         if let Some(parent) = cur.parent() {
             candidates.push(parent.join(exe_name));
         }
@@ -2222,10 +2267,7 @@ fn detect_navidog_cli_binary() -> Option<String> {
         candidates.push(PathBuf::from("/usr/local/bin").join(exe_name));
     }
 
-    candidates
-        .into_iter()
-        .find(|p| p.is_file())
-        .map(|p| p.display().to_string())
+    first_cli_candidate(candidates, current_exe.as_deref())
 }
 
 /// Central MCP policy persistence and Desktop-hosted Streamable HTTP MCP server control.
@@ -2431,5 +2473,37 @@ mod tests {
         assert!(cache.get(&live_key).is_none());
         cache.put(live_key.clone(), dummy_meta("users"), gen_after_reconnect);
         assert!(cache.get(&live_key).is_some());
+    }
+
+    #[test]
+    fn detect_cli_skips_desktop_app_binary_and_case_variant() {
+        let root = std::env::temp_dir().join(format!(
+            "navidog-cli-detect-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let app_macos = root.join("Navidog.app").join("Contents").join("MacOS");
+        let cli_dir = root.join("bin");
+        std::fs::create_dir_all(&app_macos).unwrap();
+        std::fs::create_dir_all(&cli_dir).unwrap();
+
+        let app_exe = app_macos.join("Navidog");
+        let cli_exe = cli_dir.join("navidog");
+        std::fs::write(&app_exe, b"gui").unwrap();
+        std::fs::write(&cli_exe, b"cli").unwrap();
+
+        let found = first_cli_candidate(
+            [app_macos.join("navidog"), cli_exe.clone()],
+            Some(app_exe.as_path()),
+        );
+        assert_eq!(found.as_deref(), Some(cli_exe.to_str().unwrap()));
+
+        let missing = first_cli_candidate([app_macos.join("navidog")], Some(app_exe.as_path()));
+        assert_eq!(missing, None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

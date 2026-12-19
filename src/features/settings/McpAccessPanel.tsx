@@ -79,7 +79,7 @@ function buildClientSnippet(
 
 /** Sub-tab 1: stdio/HTTP client setup snippets, Desktop Streamable HTTP server, and query timeout. */
 export function McpAccessPanel(props: McpAccessPanelProps) {
-  const preset = signal<ClientPreset>("claude");
+  const preset = signal<ClientPreset>("http");
   const revealToken = signal(false);
   const copiedKey = signal<string | null>(null);
 
@@ -315,13 +315,13 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
                 accessibilityLabel={t("mcp.client_preset_label")}
                 value={preset()}
                 onChange={(v: string | null) =>
-                  preset.set((v ?? "claude") as ClientPreset)
+                  preset.set((v ?? "http") as ClientPreset)
                 }
                 options={[
+                  { value: "http", label: "Streamable HTTP (JSON)" },
                   { value: "claude", label: "Claude Code (.mcp.json)" },
                   { value: "cursor", label: "Cursor (.cursor/mcp.json)" },
                   { value: "codex", label: "Codex / Shell CLI" },
-                  { value: "http", label: "Streamable HTTP (JSON)" },
                 ]}
               />
             </View>
