@@ -98,7 +98,14 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
       props.draft.http.path.startsWith("/") ? props.draft.http.path : `/${props.draft.http.path}`
     }`;
   const currentToken = () => props.httpStatus?.token ?? "";
+  const maskedToken = () => {
+    const token = currentToken();
+    if (!token) return "";
+    return revealToken() ? token : `${token.slice(0, 8)}••••••••••••••••`;
+  };
   const snippet = () =>
+    buildClientSnippet(preset(), cliCommand(), effectiveEndpoint(), maskedToken());
+  const copySnippet = () =>
     buildClientSnippet(preset(), cliCommand(), effectiveEndpoint(), currentToken());
   const snippetLanguage = () => (preset() === "codex" ? "shell" : "json");
 
@@ -331,7 +338,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
                 variant="outline"
                 icon={copiedKey() === "snippet" ? "check" : "copy"}
                 label={copiedKey() === "snippet" ? t("mcp.copied") : t("mcp.copy_config")}
-                onPress={() => copyWithFeedback("snippet", snippet())}
+                onPress={() => copyWithFeedback("snippet", copySnippet())}
               />
             </View>
           </View>

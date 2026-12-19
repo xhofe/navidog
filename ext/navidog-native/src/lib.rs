@@ -2504,6 +2504,22 @@ mod tests {
         let missing = first_cli_candidate([app_macos.join("navidog")], Some(app_exe.as_path()));
         assert_eq!(missing, None);
 
+        // Bundle exclusion must hold even when current_exe is unrelated and the
+        // bundled candidate is a distinct existing file.
+        let host_exe = root.join("navidog-host");
+        std::fs::write(&host_exe, b"host").unwrap();
+        let bundled_cli = app_macos.join("navidog");
+        if !bundled_cli.exists() {
+            std::fs::write(&bundled_cli, b"bundled").unwrap();
+        }
+        let skipped_bundle = first_cli_candidate(
+            [bundled_cli.clone(), cli_exe.clone()],
+            Some(host_exe.as_path()),
+        );
+        assert_eq!(skipped_bundle.as_deref(), Some(cli_exe.to_str().unwrap()));
+        let only_bundle = first_cli_candidate([bundled_cli], Some(host_exe.as_path()));
+        assert_eq!(only_bundle, None);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

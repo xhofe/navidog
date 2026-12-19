@@ -16,6 +16,7 @@ export {
   type TextInputProps,
 } from "./Input";
 export { Select, type AppSelectProps, type SelectOption } from "./Select";
+export { Link, type AppLinkProps } from "./Link";
 export { Checkbox, Switch, type AppCheckboxProps, type AppSwitchProps } from "./Switch";
 export { Tabs, type SegmentedTabsProps, type TabOption } from "./Tabs";
 export {
