@@ -187,13 +187,15 @@ export function SettingsDialog() {
                   </SettingsItem>
 
                   <SettingsItem label={t("settings.accent_color")}>
-                    <View class="flex-row items-center gap-1.5">
+                    <View class="flex-row flex-wrap items-center gap-1.5">
                       {(
                         [
                           { key: "blue", label: t("settings.accent_blue") },
                           { key: "indigo", label: t("settings.accent_indigo") },
                           { key: "graphite", label: t("settings.accent_graphite") },
                           { key: "emerald", label: t("settings.accent_emerald") },
+                          { key: "crimson", label: t("settings.accent_crimson") },
+                          { key: "amber", label: t("settings.accent_amber") },
                         ] as { key: AccentPreset; label: string }[]
                       ).map((preset) => {
                         const active = () => settings().accent === preset.key;

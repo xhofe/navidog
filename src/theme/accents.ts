@@ -2,7 +2,7 @@ import { setColorScheme, setTheme, type Theme } from "nsh";
 import baseTheme from "./theme.json";
 
 export type AppearanceMode = "system" | "light" | "dark";
-export type AccentPreset = "blue" | "indigo" | "graphite" | "emerald";
+export type AccentPreset = "blue" | "indigo" | "graphite" | "emerald" | "crimson" | "amber";
 
 interface AccentPalette {
   light: {
@@ -91,10 +91,44 @@ export const ACCENT_PRESETS: Record<AccentPreset, AccentPalette> = {
     },
     swatch: "#138A5A",
   },
+  crimson: {
+    light: {
+      primary: "#D92B3A",
+      primaryForeground: "#FFFFFF",
+      ring: "rgba(217, 43, 58, 0.35)",
+      selection: "#FDE2E5",
+      selectionBorder: "#D92B3A",
+    },
+    dark: {
+      primary: "#F24455",
+      primaryForeground: "#FFFFFF",
+      ring: "rgba(242, 68, 85, 0.45)",
+      selection: "#4A1D24",
+      selectionBorder: "#F24455",
+    },
+    swatch: "#D92B3A",
+  },
+  amber: {
+    light: {
+      primary: "#D99B00",
+      primaryForeground: "#231A00",
+      ring: "rgba(217, 155, 0, 0.35)",
+      selection: "#FCE9B2",
+      selectionBorder: "#D99B00",
+    },
+    dark: {
+      primary: "#F5BE0B",
+      primaryForeground: "#231A00",
+      ring: "rgba(245, 190, 11, 0.4)",
+      selection: "#423310",
+      selectionBorder: "#F5BE0B",
+    },
+    swatch: "#E5A800",
+  },
 };
 
 export function buildThemeForAccent(accent: AccentPreset): Theme {
-  const palette = ACCENT_PRESETS[accent];
+  const palette = ACCENT_PRESETS[accent] ?? ACCENT_PRESETS.blue;
   return {
     cssVars: {
       theme: { ...baseTheme.cssVars.theme },

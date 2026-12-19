@@ -140,6 +140,8 @@ settings:
   accent_indigo: 靛青
   accent_graphite: 石墨灰
   accent_emerald: 翡翠绿
+  accent_crimson: 绯红
+  accent_amber: 琥珀黄
   language: 界面语言
   language_system: 跟随系统
   language_en: English

@@ -20,7 +20,7 @@ Navidog pairs Navicat's proven database workbench mental model (navigation tree,
    - Use `borderCurve: "continuous"` on cards, pills, dialogs, and toolbar clusters.
 5. **Translucent Hairlines & Calibrated Neutrals.**
    - Prefer low-opacity RGBA hairlines (`hairline`: `rgba(0,0,0,0.075)` light / `rgba(255,255,255,0.08)` dark) and translucency-aware washes (`secondary`, `muted`, `accent`, `sidebar-accent`) over heavy opaque hex borders.
-   - Spend the primary accent intentionally: active focus rings, primary actions, active tab indicators, source-list selection pills, and active cell rings. Support four macOS accent presets (`Blue`, `Indigo`, `Graphite`, `Emerald`) in light and dark mode.
+   - Spend the primary accent intentionally: active focus rings, primary actions, active tab indicators, source-list selection pills, and active cell rings. Support six macOS accent presets (`Blue`, `Indigo`, `Graphite`, `Emerald`, `Crimson`, `Amber`) in light and dark mode.
 6. **Calm, Non-Disruptive Loading States (GPUI-Aligned).**
    - Never render horizontal `<Progress>` bars next to inline text labels, and never blank out populated data tables with a centered loading curtain during refresh or pagination.
    - Use `<Spinner />` (12–14px linear rotating `loader-circle` glyph) for inline/toolbar/tree loading states.

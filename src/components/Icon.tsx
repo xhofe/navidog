@@ -211,6 +211,7 @@ export type IconTone =
   | "primary"
   | "primary-foreground"
   | "destructive"
+  | "destructive-foreground"
   | "success"
   | "warning";
 
@@ -220,6 +221,7 @@ const TONE_CLASS: Record<IconTone, string> = {
   primary: "text-primary",
   "primary-foreground": "text-primary-foreground",
   destructive: "text-destructive",
+  "destructive-foreground": "text-destructive-foreground",
   success: "text-success",
   warning: "text-warning",
 };
