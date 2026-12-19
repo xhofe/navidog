@@ -1,0 +1,244 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use navidog_core::{ConfigStore, ConnectionConfig, Dialect, McpPermissionLevel, McpPolicy};
+use serde_json::Value;
+use uuid::Uuid;
+
+fn navidog_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_navidog"))
+}
+
+fn temp_dir(prefix: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
+    let data_dir = temp_dir("navidog-cli-test");
+    let db_path = data_dir.join("sample.db");
+
+    let mut conn = ConnectionConfig::new("local", Dialect::Sqlite);
+    conn.sqlite_path = Some(db_path.to_string_lossy().into_owned());
+    let mut prod = ConnectionConfig::new("prod-db", Dialect::Sqlite);
+    prod.sqlite_path = Some(db_path.to_string_lossy().into_owned());
+    prod.is_production = true;
+
+    let store = ConfigStore::new(&data_dir);
+    store.upsert_connection(conn).unwrap();
+    store.upsert_connection(prod).unwrap();
+
+    // 1. doctor --json
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let doctor: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doctor["connectionsStore"]["count"], 2);
+
+    // 2. capabilities --json
+    let out = Command::new(navidog_bin())
+        .args(["capabilities", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let caps: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(caps["nativeDirectDialects"].as_array().unwrap().len(), 4);
+
+    // 3. Default central policy is read-only -> CREATE TABLE blocked even with --allow-writes --allow-dangerous-sql
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args([
+            "query",
+            "local",
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)",
+            "--allow-writes",
+            "--allow-dangerous-sql",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err_json: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(err_json["error"]["code"], "SQL_BLOCKED");
+
+    // 4. Raise central policy to Full -> CREATE TABLE and INSERT succeed with flags,
+    //    but prod-db remains blocked by isProduction!
+    let mut policy = McpPolicy::default();
+    policy.global_permission = McpPermissionLevel::Full;
+    store.save_mcp_policy(&policy).unwrap();
+
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args([
+            "query",
+            "local",
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)",
+            "--allow-writes",
+            "--allow-dangerous-sql",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+
+    // Production connection still rejects writes even with Full policy + both flags.
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args([
+            "query",
+            "prod-db",
+            "INSERT INTO items (id, name) VALUES (99, 'nope')",
+            "--allow-writes",
+            "--allow-dangerous-sql",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let prod_err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(prod_err["error"]["code"], "SQL_BLOCKED");
+
+    // Without --allow-writes, DML is blocked even on local with Full policy.
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args([
+            "query",
+            "local",
+            "INSERT INTO items (id, name) VALUES (1, 'alpha')",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+
+    // With --allow-writes, INSERT succeeds.
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args([
+            "query",
+            "local",
+            "INSERT INTO items (id, name) VALUES (1, 'alpha'), (2, 'beta')",
+            "--allow-writes",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+
+    // 5. NAVIDOG_CONNECTION default + leading-dash SQL + CSV output + limit
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .env("NAVIDOG_CONNECTION", "local")
+        .args([
+            "query",
+            "--limit",
+            "1",
+            "--timeout",
+            "10s",
+            "--format",
+            "csv",
+            "--",
+            "-- leading comment\nSELECT id, name FROM items ORDER BY id",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let csv_out = String::from_utf8(out.stdout).unwrap();
+    assert!(csv_out.contains("id,name"));
+    assert!(csv_out.contains("1,alpha"));
+    assert!(!csv_out.contains("2,beta"));
+
+    // 6. schema list / describe / ddl / context
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args(["schema", "describe", "local", "items", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let desc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(desc["columns"].as_array().unwrap().len(), 2);
+
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .env("NAVIDOG_CONNECTION", "local")
+        .args(["context", "--tables", "items"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let ctx_text = String::from_utf8(out.stdout).unwrap();
+    assert!(ctx_text.contains("TABLE items"));
+
+    // 7. Unknown option in --json mode returns UNKNOWN_OPTION error code
+    let out = Command::new(navidog_bin())
+        .args(["doctor", "--json", "--not-a-real-flag"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let unknown_err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(unknown_err["error"]["code"], "UNKNOWN_OPTION");
+
+    let _ = fs::remove_dir_all(data_dir);
+}
+
+#[test]
+fn cli_agent_skill_setup_status_and_dirty_protection() {
+    let skills_dir = temp_dir("navidog-skills-test");
+
+    // Initial status: not installed
+    let out = Command::new(navidog_bin())
+        .args(["agent", "status", "--skills-dir"])
+        .arg(&skills_dir)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let st: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(st["installed"], false);
+
+    // Setup installs and reports upToDate
+    let out = Command::new(navidog_bin())
+        .args(["agent", "setup", "--skills-dir"])
+        .arg(&skills_dir)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let st: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(st["installed"], true);
+    assert_eq!(st["managed"], true);
+    assert_eq!(st["upToDate"], true);
+
+    // Modify SKILL.md -> setup without --force fails with SKILL_MODIFIED
+    let skill_file = skills_dir.join("navidog").join("SKILL.md");
+    fs::write(&skill_file, "# locally edited\n").unwrap();
+
+    let out = Command::new(navidog_bin())
+        .args(["agent", "setup", "--skills-dir"])
+        .arg(&skills_dir)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(err["error"]["code"], "SKILL_MODIFIED");
+
+    // Setup with --force succeeds and restores managed state
+    let out = Command::new(navidog_bin())
+        .args(["agent", "setup", "--skills-dir"])
+        .arg(&skills_dir)
+        .args(["--force", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let st: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(st["upToDate"], true);
+    assert_eq!(st["modified"], false);
+
+    let _ = fs::remove_dir_all(skills_dir);
+}

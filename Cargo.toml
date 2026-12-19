@@ -10,6 +10,7 @@ members = [
   "crates/navidog-schema",
   "crates/navidog-ai",
   "crates/navidog-mcp",
+  "crates/navidog-cli",
   "ext/navidog-data-table",
   "ext/navidog-native",
 ]

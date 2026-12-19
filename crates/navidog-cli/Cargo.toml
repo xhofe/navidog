@@ -1,0 +1,30 @@
+[package]
+name = "navidog-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "navidog"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+comfy-table = "7"
+csv = "1"
+dirs = "6"
+hex = "0.4"
+humantime = "2"
+navidog-core = { path = "../navidog-core" }
+navidog-db = { path = "../navidog-db" }
+navidog-mcp = { path = "../navidog-mcp" }
+rpassword = "7"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+uuid.workspace = true
