@@ -657,9 +657,10 @@ test("opens Settings -> MCP & CLI, verifies single HTTP toggle, subtabs, and dra
   await app.waitFor("STREAMABLE HTTP SERVER");
   await app.waitFor("Bearer Token");
   await app.waitFor("id:mcp-client-snippet");
+  const snippet = app.value("id:mcp-client-snippet") ?? "";
   assert(
-    (app.value("id:mcp-client-snippet") ?? "").includes("mcpServers"),
-    "MCP client snippet should render in the read-only config editor",
+    snippet.includes("mcpServers") && snippet.includes('"type": "http"'),
+    `MCP client setup should default to Streamable HTTP, got ${JSON.stringify(snippet)}`,
   );
 
   // Single HTTP toggle only: no redundant Start/Stop button on the endpoint card.
