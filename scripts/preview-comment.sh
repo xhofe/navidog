@@ -28,6 +28,8 @@ PREV_RUN_ID=""
 PREV_HEAD_SHA=""
 PREV_ARTIFACT=""
 PREV_SHA256=""
+PREV_CLI_ARTIFACT=""
+PREV_CLI_SHA256=""
 
 clear_previous() {
   PREV_RUN_URL=""
@@ -35,6 +37,8 @@ clear_previous() {
   PREV_HEAD_SHA=""
   PREV_ARTIFACT=""
   PREV_SHA256=""
+  PREV_CLI_ARTIFACT=""
+  PREV_CLI_SHA256=""
 }
 
 have_previous() {
@@ -48,8 +52,12 @@ have_previous() {
 # Line 1 stays the comment marker. Line 2 is the hidden success record.
 comment_header() {
   if [ -n "${1:-}" ]; then
-    printf '%s\n%srun_url=%s run_id=%s head_sha=%s artifact=%s sha256=%s -->' \
-      "$marker" "$success_prefix" "$1" "$2" "$3" "$4" "$5"
+    local extra=""
+    if [ -n "${6:-}" ] && [ -n "${7:-}" ]; then
+      extra=" cli_artifact=${6} cli_sha256=${7}"
+    fi
+    printf '%s\n%srun_url=%s run_id=%s head_sha=%s artifact=%s sha256=%s%s -->' \
+      "$marker" "$success_prefix" "$1" "$2" "$3" "$4" "$5" "$extra"
   else
     printf '%s' "$marker"
   fi
@@ -58,7 +66,7 @@ comment_header() {
 comment_header_for_previous() {
   if have_previous; then
     comment_header "$PREV_RUN_URL" "$PREV_RUN_ID" "$PREV_HEAD_SHA" \
-      "$PREV_ARTIFACT" "$PREV_SHA256"
+      "$PREV_ARTIFACT" "$PREV_SHA256" "$PREV_CLI_ARTIFACT" "$PREV_CLI_SHA256"
   else
     comment_header
   fi
@@ -72,11 +80,26 @@ commit_link() {
   printf '[`%s`](%s)' "$short" "$commit_url"
 }
 
+cli_artifact_lines() {
+  local run_id="$1"
+  local repo="$2"
+  local cli_artifact="${3:-}"
+  local cli_sha256="${4:-}"
+  if [ -n "$cli_artifact" ] && [ -n "$cli_sha256" ]; then
+    cat <<EOF
+- **CLI Artifact:** \`${cli_artifact}\` (expires in 7 days)
+- **Download CLI:** \`gh run download ${run_id} -R ${repo} -n ${cli_artifact}\`
+- **CLI SHA-256:** \`${cli_sha256}\`
+EOF
+  fi
+}
+
 last_success_suffix() {
   have_previous || return 0
   local repo="${GITHUB_REPOSITORY:?}"
-  local commit
+  local commit cli_lines
   commit="$(commit_link "$PREV_HEAD_SHA")"
+  cli_lines="$(cli_artifact_lines "$PREV_RUN_ID" "$repo" "$PREV_CLI_ARTIFACT" "$PREV_CLI_SHA256")"
   cat <<EOF
 
 ### Last successful build
@@ -87,6 +110,9 @@ last_success_suffix() {
 - **CLI:** \`gh run download ${PREV_RUN_ID} -R ${repo} -n ${PREV_ARTIFACT}\`
 - **SHA-256:** \`${PREV_SHA256}\`
 EOF
+  if [ -n "$cli_lines" ]; then
+    printf '%s\n' "$cli_lines"
+  fi
 }
 
 parse_marker_line() {
@@ -104,6 +130,8 @@ parse_marker_line() {
       head_sha) PREV_HEAD_SHA="$value" ;;
       artifact) PREV_ARTIFACT="$value" ;;
       sha256) PREV_SHA256="$value" ;;
+      cli_artifact) PREV_CLI_ARTIFACT="$value" ;;
+      cli_sha256) PREV_CLI_SHA256="$value" ;;
     esac
   done
   [[ "$PREV_RUN_URL" =~ ^https://[A-Za-z0-9./_-]+$ ]] || { clear_previous; return 1; }
@@ -111,6 +139,10 @@ parse_marker_line() {
   [[ "$PREV_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { clear_previous; return 1; }
   [[ "$PREV_ARTIFACT" =~ ^[A-Za-z0-9._-]+$ ]] || { clear_previous; return 1; }
   [[ "$PREV_SHA256" =~ ^[0-9a-f]+$ ]] || { clear_previous; return 1; }
+  if [ -n "$PREV_CLI_ARTIFACT" ] || [ -n "$PREV_CLI_SHA256" ]; then
+    [[ "$PREV_CLI_ARTIFACT" =~ ^[A-Za-z0-9._-]+$ ]] || { clear_previous; return 1; }
+    [[ "$PREV_CLI_SHA256" =~ ^[0-9a-f]+$ ]] || { clear_previous; return 1; }
+  fi
   have_previous
 }
 
@@ -154,7 +186,11 @@ EOF
     success)
       local artifact="${ARTIFACT:?}"
       local sha256="${SHA256:?}"
-      header="$(comment_header "$run_url" "$run_id" "$head" "$artifact" "$sha256")"
+      local cli_artifact="${CLI_ARTIFACT:-}"
+      local cli_sha256="${CLI_SHA256:-}"
+      local cli_lines=""
+      cli_lines="$(cli_artifact_lines "$run_id" "$repo" "$cli_artifact" "$cli_sha256")"
+      header="$(comment_header "$run_url" "$run_id" "$head" "$artifact" "$sha256" "$cli_artifact" "$cli_sha256")"
       body="$(cat <<EOF
 ${header}
 ### macOS preview build
@@ -164,7 +200,8 @@ ${header}
 - **Artifact:** \`${artifact}\` (expires in 7 days)
 - **CLI:** \`gh run download ${run_id} -R ${repo} -n ${artifact}\`
 - **SHA-256:** \`${sha256}\`
-
+${cli_lines:+${cli_lines}
+}
 The app is ad-hoc signed and not notarized. Open the DMG, move \`Navidog.app\`
 to \`~/Applications\` (create it if needed), then allow it in **System Settings
 → Privacy & Security → Open Anyway** if macOS blocks the first launch.
@@ -232,6 +269,8 @@ if [ "${1:-}" = "--check" ]; then
   export HEAD_SHA="0123456789abcdef0123456789abcdef01234567"
   export ARTIFACT="Navidog-preview-macos-aarch64"
   export SHA256="deadbeef"
+  export CLI_ARTIFACT="navidog-cli-preview-macos-aarch64.tar.gz"
+  export CLI_SHA256="feedface"
   for status in building success failure; do
     body="$(render "$status")"
     first="${body%%$'\n'*}"
@@ -246,6 +285,8 @@ if [ "${1:-}" = "--check" ]; then
   printf '%s' "$building" | grep -q "in progress"
   printf '%s' "$success" | grep -q "Navidog-preview-macos-aarch64"
   printf '%s' "$success" | grep -q "deadbeef"
+  printf '%s' "$success" | grep -q "navidog-cli-preview-macos-aarch64.tar.gz"
+  printf '%s' "$success" | grep -q "feedface"
   printf '%s' "$failure" | grep -q "failed"
   printf '%s' "$building" | grep -q "0123456"
   second="${success#*$'\n'}"
@@ -283,6 +324,8 @@ if [ "${1:-}" = "--check" ]; then
   [ "$PREV_RUN_ID" = "42" ]
   [ "$PREV_SHA256" = "cafebabe" ]
   [ "$PREV_ARTIFACT" = "Navidog-preview-macos-aarch64" ]
+  [ "$PREV_CLI_ARTIFACT" = "navidog-cli-preview-macos-aarch64.tar.gz" ]
+  [ "$PREV_CLI_SHA256" = "feedface" ]
   [ "$PREV_HEAD_SHA" = "abcdef0123456789abcdef0123456789abcdef01" ]
   [ "$PREV_RUN_URL" = "https://github.com/example/navidog/actions/runs/42" ]
 
