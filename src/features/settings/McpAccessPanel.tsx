@@ -1,4 +1,4 @@
-import { Clipboard, Text, View, signal } from "nsh";
+import { Clipboard, Text, View, platform, signal } from "nsh";
 import { t } from "nsh/i18n";
 import { Badge, Button, Field, Select, Switch } from "../../components";
 import type { McpHttpStatus, McpPolicy } from "../../lib/native";
@@ -13,8 +13,18 @@ export interface McpAccessPanelProps {
   busy: boolean;
   onUpdateDraft: (updater: (current: McpPolicy) => McpPolicy) => void;
   onRotateToken: () => Promise<void>;
-  onQuickToggleHttp: (start: boolean) => Promise<void>;
   onRedetectCli: () => void;
+}
+
+/** Quotes an executable path safely for POSIX shell or Windows PowerShell snippets. */
+function quoteShellExecutable(command: string): string {
+  if (!/[\s"'`$\\&|;<>()[\]{}*?!~]/.test(command)) {
+    return command;
+  }
+  if (platform.os === "windows") {
+    return `& "${command.replace(/"/g, '`"')}"`;
+  }
+  return `'${command.replace(/'/g, `'\\''`)}'`;
 }
 
 function buildClientSnippet(
@@ -24,13 +34,14 @@ function buildClientSnippet(
   token: string,
 ): string {
   if (preset === "codex") {
+    const cmd = quoteShellExecutable(cliCommand);
     return [
       `# 1. Install built-in Navidog CLI skill once`,
-      `${cliCommand} agent setup`,
+      `${cmd} agent setup`,
       ``,
       `# 2. Query or inspect schema from shell`,
-      `${cliCommand} connections list --json`,
-      `${cliCommand} context local --tables users,orders`,
+      `${cmd} connections list --json`,
+      `${cmd} context local --tables users,orders`,
     ].join("\n");
   }
   if (preset === "http") {
@@ -90,8 +101,8 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
     buildClientSnippet(preset(), cliCommand(), effectiveEndpoint(), currentToken());
 
   return (
-    <View class="gap-5">
-      {/* Desktop Streamable HTTP Server */}
+    <View class="min-w-0 gap-5">
+      {/* Desktop Streamable HTTP Server (single toggle applied via Save & Apply) */}
       <SettingsGroup
         title={t("mcp.http_section_title")}
         footnote={t("mcp.http_section_footnote")}
@@ -117,8 +128,8 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
           </View>
         </SettingsItem>
 
-        <View class="gap-3 border-t border-hairline px-3.5 py-3">
-          <View class="flex-row gap-2.5">
+        <View class="min-w-0 gap-3 border-t border-hairline px-3.5 py-3">
+          <View class="flex-row flex-wrap gap-2.5">
             <Field
               label={t("mcp.http_bind_host")}
               value={props.draft.http.bindHost}
@@ -127,7 +138,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
               }
               placeholder="127.0.0.1"
               monospace
-              class="flex-1"
+              class="min-w-[130px] flex-1"
             />
             <Field
               label={t("mcp.http_port")}
@@ -204,64 +215,72 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
             <Text class="text-xs text-destructive">{props.httpStatus?.lastError}</Text>
           </If>
 
-          {/* Live endpoint & Bearer token actions */}
-          <View class="gap-2 rounded-lg border border-hairline bg-surface-subtle/50 p-2.5">
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="truncate font-mono text-[11px] text-foreground">
-                {effectiveEndpoint()}
-              </Text>
-              <View class="flex-row items-center gap-1.5">
+          {/* Endpoint & Bearer Token card (stacked so revealed tokens never overflow buttons) */}
+          <View class="min-w-0 gap-2.5 overflow-hidden rounded-lg border border-hairline bg-surface-subtle/50 p-2.5">
+            <View class="min-w-0 gap-1">
+              <View class="flex-row flex-wrap items-center justify-between gap-1.5">
+                <Text class="text-[11px] font-medium text-muted-foreground">
+                  {t("mcp.endpoint_label")}
+                </Text>
                 <Button
                   size="xs"
                   variant="outline"
                   icon={copiedKey() === "endpoint" ? "check" : "copy"}
-                  label={t("common.copy")}
+                  label={copiedKey() === "endpoint" ? t("mcp.copied") : t("common.copy")}
                   onPress={() => copyWithFeedback("endpoint", effectiveEndpoint())}
                 />
-                <Button
-                  size="xs"
-                  variant={props.httpStatus?.running ? "outline" : "primary"}
-                  icon={props.httpStatus?.running ? "square" : "play"}
-                  label={props.httpStatus?.running ? t("mcp.http_stop") : t("mcp.http_start")}
-                  disabled={props.busy}
-                  onPress={() => void props.onQuickToggleHttp(!props.httpStatus?.running)}
-                />
               </View>
+              <Text class="font-mono text-[11px] leading-4 text-foreground">
+                {effectiveEndpoint()}
+              </Text>
             </View>
 
-            <View class="flex-row items-center justify-between gap-2 border-t border-hairline pt-2">
-              <Text class="truncate font-mono text-[11px] text-muted-foreground">
-                {currentToken()
-                  ? revealToken()
-                    ? currentToken()
-                    : `${currentToken().slice(0, 8)}••••••••••••••••`
-                  : t("mcp.token_not_generated")}
-              </Text>
-              <View class="flex-row items-center gap-1.5">
-                <If when={Boolean(currentToken())}>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    icon="eye"
-                    label={revealToken() ? t("mcp.hide") : t("mcp.reveal")}
-                    onPress={() => revealToken.set(!revealToken())}
-                  />
+            <View class="min-w-0 gap-1.5 border-t border-hairline pt-2.5">
+              <View class="flex-row flex-wrap items-center justify-between gap-1.5">
+                <Text class="text-[11px] font-medium text-muted-foreground">
+                  {t("mcp.token_label")}
+                </Text>
+                <View class="flex-row flex-wrap items-center gap-1.5">
+                  <If when={Boolean(currentToken())}>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon="eye"
+                      label={revealToken() ? t("mcp.hide") : t("mcp.reveal")}
+                      onPress={() => revealToken.set(!revealToken())}
+                    />
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      icon={copiedKey() === "token" ? "check" : "copy"}
+                      label={copiedKey() === "token" ? t("mcp.copied") : t("mcp.copy_token")}
+                      onPress={() => copyWithFeedback("token", currentToken())}
+                    />
+                  </If>
                   <Button
                     size="xs"
                     variant="outline"
-                    icon={copiedKey() === "token" ? "check" : "copy"}
-                    label={t("mcp.copy_token")}
-                    onPress={() => copyWithFeedback("token", currentToken())}
+                    icon="refresh"
+                    label={t("mcp.rotate_token")}
+                    disabled={props.busy}
+                    onPress={() => void props.onRotateToken()}
                   />
-                </If>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  icon="refresh"
-                  label={t("mcp.rotate_token")}
-                  disabled={props.busy}
-                  onPress={() => void props.onRotateToken()}
-                />
+                </View>
+              </View>
+              <View class="min-w-0 overflow-hidden">
+                <Text
+                  class={`font-mono text-[11px] leading-4 ${
+                    currentToken() && revealToken()
+                      ? "text-foreground"
+                      : "truncate text-muted-foreground"
+                  }`}
+                >
+                  {currentToken()
+                    ? revealToken()
+                      ? currentToken()
+                      : `${currentToken().slice(0, 8)}••••••••••••••••`
+                    : t("mcp.token_not_generated")}
+                </Text>
               </View>
             </View>
           </View>
@@ -287,9 +306,9 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
           />
         </SettingsItem>
 
-        <View class="gap-2.5 border-t border-hairline px-3.5 py-3">
-          <View class="flex-row items-center justify-between gap-2">
-            <View class="w-56">
+        <View class="min-w-0 gap-2.5 border-t border-hairline px-3.5 py-3">
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <View class="min-w-[180px] flex-1">
               <Select
                 accessibilityLabel={t("mcp.client_preset_label")}
                 value={preset()}
@@ -304,20 +323,24 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
                 ]}
               />
             </View>
-            <Button
-              size="xs"
-              variant="outline"
-              icon={copiedKey() === "snippet" ? "check" : "copy"}
-              label={copiedKey() === "snippet" ? t("mcp.copied") : t("mcp.copy_config")}
-              onPress={() => copyWithFeedback("snippet", snippet())}
-            />
+            <View class="shrink-0">
+              <Button
+                size="xs"
+                variant="outline"
+                icon={copiedKey() === "snippet" ? "check" : "copy"}
+                label={copiedKey() === "snippet" ? t("mcp.copied") : t("mcp.copy_config")}
+                onPress={() => copyWithFeedback("snippet", snippet())}
+              />
+            </View>
           </View>
 
           <View
-            class="border border-hairline bg-surface-subtle/60 p-3"
+            class="min-w-0 overflow-hidden border border-hairline bg-surface-subtle/60 p-3"
             style={{ borderRadius: 8, borderCurve: "continuous" }}
           >
-            <Text class="font-mono text-[11px] leading-4 text-foreground">{snippet()}</Text>
+            <Text class="font-mono text-[11px] leading-4 text-foreground">
+              {snippet()}
+            </Text>
           </View>
         </View>
       </SettingsGroup>

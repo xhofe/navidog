@@ -2246,6 +2246,9 @@ impl NavidogMcp {
         policy: Bridge<McpPolicy>,
     ) -> Result<BridgeOut<McpHttpStatus>, String> {
         let policy = policy.0;
+        if policy.http.enabled {
+            navidog_mcp::validate_http_config(&policy.http).map_err(|e| e.to_string())?;
+        }
         let store = ConfigStore::new(app_data_root());
         store
             .save_mcp_policy(&policy)
@@ -2255,10 +2258,15 @@ impl NavidogMcp {
             let vault = credential_vault();
             if policy.http.enabled {
                 let token = ensure_http_token(vault).map_err(|e| e.to_string())?;
-                let status = mgr
-                    .start(mcp_runtime_for_desktop(), &policy.http, token)
+                // If bind fails after policy persistence, return the status carrying `lastError`
+                // so the UI keeps `saved` in sync with disk instead of pretending nothing persisted.
+                let status = match mgr
+                    .start(mcp_runtime_for_desktop(), &policy.http, token.clone())
                     .await
-                    .map_err(|e| e.to_string())?;
+                {
+                    Ok(st) => st,
+                    Err(_) => mgr.status(&policy.http, Some(token)).await,
+                };
                 Ok(BridgeOut(status))
             } else {
                 mgr.stop().await;
@@ -2303,20 +2311,22 @@ impl NavidogMcp {
         let store = ConfigStore::new(app_data_root());
         let mut policy = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
         policy.http.enabled = true;
-        store
-            .save_mcp_policy(&policy)
-            .map_err(|e| format!("{e:#}"))?;
+        navidog_mcp::validate_http_config(&policy.http).map_err(|e| e.to_string())?;
         let mgr = Arc::clone(mcp_http_manager());
-        run_bg(async move {
+        let status = run_bg(async move {
             let vault = credential_vault();
             let token = ensure_http_token(vault).map_err(|e| e.to_string())?;
-            let status = mgr
-                .start(mcp_runtime_for_desktop(), &policy.http, token)
+            mgr.start(mcp_runtime_for_desktop(), &policy.http, token)
                 .await
-                .map_err(|e| e.to_string())?;
-            Ok(BridgeOut(status))
+                .map_err(|e| e.to_string())
         })
-        .await
+        .await?;
+        let mut persisted = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
+        persisted.http.enabled = true;
+        store
+            .save_mcp_policy(&persisted)
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(BridgeOut(status))
     }
 
     /// Stops the Desktop Streamable HTTP MCP server and marks `http.enabled = false`.

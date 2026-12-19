@@ -113,6 +113,8 @@ export function ConnectionDialog() {
         id: prev.id,
         aiPolicy: prev.aiPolicy,
         aiRules: prev.aiRules,
+        readOnly: prev.readOnly,
+        isProduction: prev.isProduction,
       });
       if (parsed.password) dbPassword.set(parsed.password);
       formError.set(null);

@@ -633,6 +633,11 @@ mcp:
   apply_and_save: Save & Apply
   saved_notice: MCP policy saved and applied.
   token_rotated_notice: Bearer token rotated; previous token is now invalid.
+  load_error_title: Failed to load mcp.json
+  retry_load: Retry
+  token_label: Bearer Token
+  endpoint_label: Endpoint
+  db_overrides_title: Per-Database Permission Overrides
   http_section_title: Streamable HTTP Server
   http_section_footnote: Stateless POST /mcp endpoint protected by a vault-encrypted Bearer token. Keep loopback binding (127.0.0.1) unless remote access is explicitly needed.
   http_enable_label: Enable Streamable HTTP

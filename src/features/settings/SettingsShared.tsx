@@ -35,17 +35,17 @@ export function SettingsItem(props: {
 }) {
   return (
     <View
-      class={`flex-row items-center justify-between gap-4 px-3.5 py-2.5 ${
+      class={`flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3.5 py-2.5 ${
         props.first ? "" : "border-t border-hairline"
       }`}
     >
-      <View class="min-w-0 flex-1 gap-0.5">
+      <View class="min-w-[160px] flex-1 gap-0.5">
         <Text class="text-[13px] font-medium text-foreground">{props.label}</Text>
         {Boolean(props.description) && (
           <Text class="text-[11px] text-muted-foreground">{props.description}</Text>
         )}
       </View>
-      <View class="shrink-0">{props.children as any}</View>
+      <View class="max-w-full shrink-0">{props.children as any}</View>
     </View>
   );
 }

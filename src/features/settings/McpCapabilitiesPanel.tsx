@@ -97,9 +97,9 @@ export function McpCapabilitiesPanel(props: McpCapabilitiesPanelProps) {
     props.catalog.filter((tool) => isEnabled(tool.name)).length;
 
   return (
-    <View class="gap-4">
+    <View class="min-w-0 gap-4">
       <View class="gap-2.5">
-        <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
           <View class="flex-row flex-wrap items-center gap-1">
             {groups.map((g) => (
               <Button
@@ -110,7 +110,7 @@ export function McpCapabilitiesPanel(props: McpCapabilitiesPanelProps) {
               />
             ))}
           </View>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="shrink-0 text-[11px] text-muted-foreground">
             {t("mcp.tools_enabled_count", {
               enabled: enabledCount(),
               total: props.catalog.length,
@@ -118,26 +118,28 @@ export function McpCapabilitiesPanel(props: McpCapabilitiesPanelProps) {
           </Text>
         </View>
 
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row flex-wrap items-center gap-2">
           <Field
             label=""
             value={query()}
             onChange={(v: string) => query.set(v)}
             placeholder={t("mcp.search_tools_placeholder")}
-            class="flex-1"
+            class="min-w-[160px] flex-1"
           />
-          <Button
-            size="xs"
-            variant="outline"
-            label={t("mcp.enable_visible")}
-            onPress={() => setGroupEnabled(filteredTools(), true)}
-          />
-          <Button
-            size="xs"
-            variant="outline"
-            label={t("mcp.disable_visible")}
-            onPress={() => setGroupEnabled(filteredTools(), false)}
-          />
+          <View class="shrink-0 flex-row items-center gap-1.5">
+            <Button
+              size="xs"
+              variant="outline"
+              label={t("mcp.enable_visible")}
+              onPress={() => setGroupEnabled(filteredTools(), true)}
+            />
+            <Button
+              size="xs"
+              variant="outline"
+              label={t("mcp.disable_visible")}
+              onPress={() => setGroupEnabled(filteredTools(), false)}
+            />
+          </View>
         </View>
       </View>
 
@@ -153,17 +155,21 @@ export function McpCapabilitiesPanel(props: McpCapabilitiesPanelProps) {
               }`}
             >
               <View class="min-w-0 flex-1 gap-0.5">
-                <View class="flex-row items-center gap-1.5">
+                <View class="flex-row flex-wrap items-center gap-1.5">
                   <Text class="text-[12px] font-semibold text-foreground">{tool.title}</Text>
                   <Badge label={riskLabel(tool.risk)} tone={riskTone(tool.risk)} />
                 </View>
-                <Text class="font-mono text-[10px] text-muted-foreground">{tool.name}</Text>
+                <Text class="truncate font-mono text-[10px] text-muted-foreground">
+                  {tool.name}
+                </Text>
                 <Text class="text-[11px] text-muted-foreground">{tool.description}</Text>
               </View>
-              <Switch
-                checked={isEnabled(tool.name)}
-                onChange={(checked: boolean) => toggleTool(tool.name, checked)}
-              />
+              <View class="shrink-0">
+                <Switch
+                  checked={isEnabled(tool.name)}
+                  onChange={(checked: boolean) => toggleTool(tool.name, checked)}
+                />
+              </View>
             </View>
           ))}
         </View>
