@@ -1,4 +1,5 @@
-import { Scroll, Text, View, computed, effect, platform, signal } from "nsh";
+import { Image, Scroll, Text, View, computed, effect, platform, signal } from "nsh";
+import appIcon from "../../../assets/icon.svg";
 import { Button as BaseButton } from "nsh/base";
 import { Window, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -334,12 +335,12 @@ export function SettingsDialog() {
             {tab() === "about" && (
               <SettingsGroup>
                 <View class="items-center gap-3 px-6 py-8">
-                  <View
-                    class="size-14 items-center justify-center bg-primary"
-                    style={{ borderRadius: 14, borderCurve: "continuous" }}
-                  >
-                    <Icon name="database" size={28} color="#FFFFFF" />
-                  </View>
+                  <Image
+                    src={appIcon}
+                    accessibilityLabel={t("app.name")}
+                    class="size-16"
+                    style={{ width: 64, height: 64, objectFit: "contain" }}
+                  />
                   <View class="items-center gap-1">
                     <Text class="text-lg font-bold text-foreground">{t("app.name")}</Text>
                     <Text class="text-xs text-muted-foreground">{t("app.tagline")}</Text>
