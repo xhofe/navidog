@@ -650,6 +650,11 @@ test("opens Settings -> MCP & CLI, verifies single HTTP toggle, subtabs, and dra
   await app.waitFor("id:settings-mcp-tab");
   await app.waitFor("STREAMABLE HTTP SERVER");
   await app.waitFor("Bearer Token");
+  await app.waitFor("id:mcp-client-snippet");
+  assert(
+    (app.value("id:mcp-client-snippet") ?? "").includes("mcpServers"),
+    "MCP client snippet should render in the read-only config editor",
+  );
 
   // Single HTTP toggle only: no redundant Start/Stop button on the endpoint card.
   const accessTexts = app.texts();

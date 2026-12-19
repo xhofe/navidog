@@ -1,6 +1,6 @@
 import { Clipboard, Text, View, platform, signal } from "nsh";
 import { t } from "nsh/i18n";
-import { Badge, Button, Field, Select, Switch } from "../../components";
+import { Badge, Button, CodeEditor, Field, Select, Switch } from "../../components";
 import type { McpHttpStatus, McpPolicy } from "../../lib/native";
 import { SettingsGroup, SettingsItem } from "./SettingsShared";
 
@@ -100,6 +100,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
   const currentToken = () => props.httpStatus?.token ?? "";
   const snippet = () =>
     buildClientSnippet(preset(), cliCommand(), effectiveEndpoint(), currentToken());
+  const snippetLanguage = () => (preset() === "codex" ? "shell" : "json");
 
   return (
     <View class="min-w-0 gap-5">
@@ -336,12 +337,18 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
           </View>
 
           <View
-            class="min-w-0 overflow-hidden border border-hairline bg-surface-subtle/60 p-3"
+            class="h-44 min-w-0 overflow-hidden border border-hairline bg-background"
             style={{ borderRadius: 8, borderCurve: "continuous" }}
           >
-            <Text class="font-mono text-[11px] leading-4 text-foreground">
-              {snippet()}
-            </Text>
+            <CodeEditor
+              testID="mcp-client-snippet"
+              value={snippet()}
+              language={snippetLanguage()}
+              readOnly
+              lineNumbers={false}
+              folding={false}
+              class="min-h-0"
+            />
           </View>
         </View>
       </SettingsGroup>
