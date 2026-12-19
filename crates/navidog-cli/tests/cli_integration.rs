@@ -187,10 +187,27 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
 
     let out = Command::new(navidog_bin())
         .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args(["query", "local", "SELECT 1 AS a; SELECT 2 AS b", "--format", "csv"])
+        .args([
+            "query",
+            "local",
+            "INSERT INTO items (id, name) VALUES (77, 'must-not-commit'); SELECT 1 AS a; SELECT 2 AS b",
+            "--allow-writes",
+            "--format",
+            "csv",
+        ])
         .output()
         .unwrap();
     assert!(!out.status.success());
+
+    // Confirm the rejected multi-statement CSV call did not commit the INSERT.
+    let out = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args(["query", "local", "SELECT COUNT(*) AS cnt FROM items WHERE id = 77", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let check_json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(check_json["results"][0]["rows"][0]["cnt"], 0);
 
     // 8. Unknown option in --json mode returns UNKNOWN_OPTION error code
     let out = Command::new(navidog_bin())

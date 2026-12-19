@@ -222,6 +222,8 @@ struct RunningHttpServer {
 /// Manages a live embedded Streamable HTTP MCP server (used by Desktop Settings and tests).
 #[derive(Default)]
 pub struct HttpServerManager {
+    /// Serializes full start/stop transitions so overlapping starts cannot leak a listener.
+    lifecycle: Mutex<()>,
     inner: Mutex<HttpManagerState>,
 }
 
@@ -236,13 +238,34 @@ impl HttpServerManager {
         Self::default()
     }
 
+    pub async fn is_running(&self) -> bool {
+        self.inner.lock().await.running.is_some()
+    }
+
+    async fn stop_unlocked(&self) {
+        let active = self.inner.lock().await.running.take();
+        if let Some(mut server) = active {
+            server.ct.cancel();
+            if tokio::time::timeout(HTTP_SHUTDOWN_GRACE_PERIOD, &mut server.join_handle)
+                .await
+                .is_err()
+            {
+                // Force-close stalled in-flight HTTP connections so Stop / restart never hangs.
+                server.join_handle.abort();
+                let _ = server.join_handle.await;
+            }
+            server.sessions.close_all().await;
+        }
+    }
+
     pub async fn start(
         &self,
         runtime: McpRuntime,
         config: &McpHttpConfig,
         token: String,
     ) -> AppResult<McpHttpStatus> {
-        self.stop().await;
+        let _lifecycle_guard = self.lifecycle.lock().await;
+        self.stop_unlocked().await;
 
         let addr = match validate_http_config(config) {
             Ok(a) => a,
@@ -312,19 +335,8 @@ impl HttpServerManager {
     }
 
     pub async fn stop(&self) {
-        let active = self.inner.lock().await.running.take();
-        if let Some(mut server) = active {
-            server.ct.cancel();
-            if tokio::time::timeout(HTTP_SHUTDOWN_GRACE_PERIOD, &mut server.join_handle)
-                .await
-                .is_err()
-            {
-                // Force-close stalled in-flight HTTP connections so Stop / restart never hangs.
-                server.join_handle.abort();
-                let _ = server.join_handle.await;
-            }
-            server.sessions.close_all().await;
-        }
+        let _lifecycle_guard = self.lifecycle.lock().await;
+        self.stop_unlocked().await;
     }
 
     /// Updates the live Bearer Token in memory immediately without restarting the socket.

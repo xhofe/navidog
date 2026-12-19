@@ -280,10 +280,16 @@ impl McpRuntime {
         limit: Option<usize>,
         timeout: Option<Duration>,
         flags: CliWriteFlags,
+        single_statement_only: bool,
     ) -> AppResult<Value> {
         let snap = self.load_policy_snapshot()?;
         let conn = snap.resolve_connection(None, Some(target))?;
         let db = resolve_database(conn, database, &snap)?;
+        if single_statement_only && split_statements(conn.dialect, sql).len() > 1 {
+            return Err(McpAppError::invalid_argument(
+                "CSV output only supports a single SQL statement; use --json or --format table for multi-statement scripts",
+            ));
+        }
         let risk = snap.check_sql_execution(conn, db.as_deref(), sql, Some(flags))?;
         let timeout_dur =
             timeout.unwrap_or_else(|| Duration::from_secs(snap.policy.effective_timeout_secs()));
@@ -1111,6 +1117,12 @@ impl McpRuntime {
             return Err(McpAppError::invalid_argument("batch script contains no SQL statements"));
         }
 
+        if use_tx && contains_explicit_tx_control(conn.dialect, &args.sql) {
+            return Err(McpAppError::sql_blocked(
+                "raw transaction statements (BEGIN/COMMIT/ROLLBACK/SAVEPOINT) cannot be used inside use_transaction batches because the batch already manages the transaction boundary",
+            ));
+        }
+
         if use_tx
             && stmts.len() > 1
             && matches!(conn.dialect, Dialect::MySql | Dialect::MariaDb)
@@ -1120,6 +1132,8 @@ impl McpRuntime {
                 "MySQL/MariaDB DDL statements trigger implicit commits and cannot be executed atomically with use_transaction",
             ));
         }
+
+        let stmt_count = stmts.len();
 
         if let Some(stateful) = maybe_stateful {
             if contains_explicit_tx_control(conn.dialect, &args.sql) {
@@ -1149,6 +1163,7 @@ impl McpRuntime {
                 })
                 .await?;
             let tx_state = stateful.tx_state().await;
+            let completed = !timed_out && outcomes.len() == stmt_count;
             return Ok(json!({
                 "sessionId": stateful.session_id,
                 "transactionState": tx_state,
@@ -1156,7 +1171,7 @@ impl McpRuntime {
                 "database": db,
                 "riskLevel": risk.as_str(),
                 "timedOut": timed_out,
-                "completed": !timed_out,
+                "completed": completed,
                 "statementResults": outcomes,
             }));
         }
@@ -1235,6 +1250,7 @@ impl McpRuntime {
             timeout,
         )
         .await;
+        let completed = !timed_out && outcomes.len() == stmt_count;
 
         Ok(json!({
             "connectionName": conn.name,
@@ -1242,7 +1258,7 @@ impl McpRuntime {
             "riskLevel": risk.as_str(),
             "useTransaction": false,
             "timedOut": timed_out,
-            "completed": !timed_out,
+            "completed": completed,
             "statementResults": outcomes,
         }))
     }
@@ -1477,24 +1493,27 @@ fn resolve_database(
 }
 
 /// Resolves canonical `(database, schema)` passed to drivers so MySQL/MariaDB cannot bypass
-/// database allowlists by passing a different database name in `schema`.
+/// database allowlists by passing a different database name in `schema`, while preserving exact
+/// quoted PostgreSQL schema identifiers.
 fn resolve_target_scope(
     conn: &ConnectionConfig,
     requested_db: Option<&str>,
     requested_schema: Option<&str>,
     snap: &PolicySnapshot,
 ) -> AppResult<(Option<String>, Option<String>)> {
-    let clean_schema = requested_schema
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let raw_nonblank_schema = requested_schema
+        .filter(|s| !s.trim().is_empty())
         .map(str::to_owned);
     if matches!(conn.dialect, Dialect::MySql | Dialect::MariaDb) {
-        let effective_db = clean_schema.as_deref().or(requested_db);
+        let effective_db = raw_nonblank_schema
+            .as_deref()
+            .map(str::trim)
+            .or(requested_db);
         let db = resolve_database(conn, effective_db, snap)?;
         return Ok((db, None));
     }
     let db = resolve_database(conn, requested_db, snap)?;
-    Ok((db, clean_schema))
+    Ok((db, raw_nonblank_schema))
 }
 
 fn resolve_timeout(snap: &PolicySnapshot, override_secs: Option<u64>) -> Duration {
