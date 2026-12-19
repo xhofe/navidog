@@ -12,6 +12,7 @@ export interface McpAccessPanelProps {
   cliPath: string | null;
   busy: boolean;
   onUpdateDraft: (updater: (current: McpPolicy) => McpPolicy) => void;
+  onToggleHttp: (enabled: boolean) => Promise<void>;
   onRotateToken: () => Promise<void>;
   onRedetectCli: () => void;
 }
@@ -102,7 +103,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
 
   return (
     <View class="min-w-0 gap-5">
-      {/* Desktop Streamable HTTP Server (single toggle applied via Save & Apply) */}
+      {/* Desktop Streamable HTTP Server (single immediate start/stop toggle) */}
       <SettingsGroup
         title={t("mcp.http_section_title")}
         footnote={t("mcp.http_section_footnote")}
@@ -120,10 +121,9 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
               tone={props.httpStatus?.running ? "success" : "neutral"}
             />
             <Switch
-              checked={props.draft.http.enabled}
-              onChange={(enabled: boolean) =>
-                props.onUpdateDraft((p) => ({ ...p, http: { ...p.http, enabled } }))
-              }
+              checked={props.httpStatus ? props.httpStatus.running : props.draft.http.enabled}
+              disabled={props.busy}
+              onChange={(enabled: boolean) => void props.onToggleHttp(enabled)}
             />
           </View>
         </SettingsItem>
