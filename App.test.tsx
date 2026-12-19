@@ -630,3 +630,39 @@ test("table designer type helpers parse, render, and format DDL statements witho
   );
 });
 
+test("opens Settings -> MCP & CLI, verifies single HTTP toggle, subtabs, and draft Apply/Cancel", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+
+  await app.press("label:Settings…");
+  await app.waitUntil(() => app.windowIds().includes("settings"));
+  await app.waitFor("id:settings-dialog");
+
+  await app.press("MCP & CLI");
+  await app.waitFor("id:settings-mcp-tab");
+  await app.waitFor("STREAMABLE HTTP SERVER");
+  await app.waitFor("Bearer Token");
+
+  // Single HTTP toggle only: no redundant Start/Stop button on the endpoint card.
+  const accessTexts = app.texts();
+  assert(
+    !accessTexts.includes("Start") && !accessTexts.includes("Stop"),
+    "MCP Access panel should use a single HTTP switch without duplicate Start/Stop buttons",
+  );
+
+  // Switch to Capabilities and Permissions sub-tabs.
+  await app.press("id:mcp-subtab-capabilities");
+  await app.waitFor("navidog_list_connections");
+
+  await app.press("id:mcp-subtab-permissions");
+  await app.waitFor("GLOBAL POLICY & VISIBILITY");
+
+  // Trigger a draft change and verify Apply/Cancel bar renders and Cancel cleans up draft.
+  await app.press("Selected Only");
+  await app.waitFor("id:mcp-apply-btn");
+  await app.waitFor("id:mcp-cancel-btn");
+  await app.press("id:mcp-cancel-btn");
+  await app.waitUntil(() => !app.texts().includes("Unsaved Draft"));
+});
+
+
