@@ -27,8 +27,6 @@ function emptyRule(): McpConnectionRule {
 
 /** Sub-tab 3: Global permission level, connection allowlist, and per-connection/per-database overrides. */
 export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
-  const newDbInput = signal<Record<string, string>>({});
-
   const getRule = (connId: string): McpConnectionRule => {
     const existing = props.draft.connectionRules[connId];
     return existing
@@ -72,9 +70,9 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
     });
   };
 
-  const addDatabaseRule = (connId: string, mode: McpDatabaseAccess) => {
-    const dbName = (newDbInput()[connId] ?? "").trim();
-    if (!dbName) return;
+  const addDatabaseRule = (connId: string, mode: McpDatabaseAccess, rawName: string): boolean => {
+    const dbName = rawName.trim();
+    if (!dbName) return false;
     patchRule(connId, (r) => {
       if (mode === "selected") {
         if (!r.selectedDatabases.includes(dbName)) {
@@ -85,7 +83,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
       }
       return r;
     });
-    newDbInput.set({ ...newDbInput(), [connId]: "" });
+    return true;
   };
 
   const removeDatabaseRule = (connId: string, dbName: string) => {
@@ -171,169 +169,178 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
         </If>
 
         <View>
-          {connections().map((conn, idx) => {
-            const rule = getRule(conn.id);
-            const isSelected = props.draft.selectedConnectionIds.includes(conn.id);
-            const dbDraft = newDbInput()[conn.id] ?? "";
-            const overrideKeys = Object.keys(rule.databasePermissions).filter(
-              (k) => Boolean(rule.databasePermissions[k]),
-            );
-            // Keep active per-database overrides visible even when databaseAccess is "all".
-            const listedDatabases = Array.from(
-              new Set([
-                ...(rule.databaseAccess === "selected" ? rule.selectedDatabases : []),
-                ...overrideKeys,
-              ]),
-            );
-            const showDatabasePanel =
-              rule.databaseAccess === "selected" || overrideKeys.length > 0;
+          <Each of={connections()} key={(c) => c.id}>
+            {(conn, idx) => {
+              const dbDraft = signal("");
+              const rule = () => getRule(conn().id);
+              const isSelected = () =>
+                props.draft.selectedConnectionIds.includes(conn().id);
+              const overrideKeys = () =>
+                Object.keys(rule().databasePermissions).filter((k) =>
+                  Boolean(rule().databasePermissions[k]),
+                );
+              // Keep active per-database overrides visible even when databaseAccess is "all".
+              const listedDatabases = () =>
+                Array.from(
+                  new Set([
+                    ...(rule().databaseAccess === "selected" ? rule().selectedDatabases : []),
+                    ...overrideKeys(),
+                  ]),
+                );
+              const showDatabasePanel = () =>
+                rule().databaseAccess === "selected" || overrideKeys().length > 0;
 
-            return (
-              <View
-                class={`min-w-0 gap-2.5 px-3.5 py-3 ${idx === 0 ? "" : "border-t border-hairline"}`}
-              >
-                <View class="flex-row flex-wrap items-center justify-between gap-2">
-                  <View class="min-w-[140px] flex-1 gap-0.5">
-                    <View class="flex-row flex-wrap items-center gap-1.5">
-                      <Text class="text-[13px] font-semibold text-foreground">{conn.name}</Text>
-                      <Badge label={conn.dialect.toUpperCase()} tone="neutral" />
-                      <If when={Boolean(conn.readOnly)}>
-                        <Badge label={t("mcp.badge_read_only")} tone="warning" />
-                      </If>
-                      <If when={Boolean(conn.isProduction)}>
-                        <Badge label={t("mcp.badge_production")} tone="danger" />
-                      </If>
+              return (
+                <View
+                  class={`min-w-0 gap-2.5 px-3.5 py-3 ${idx() === 0 ? "" : "border-t border-hairline"}`}
+                >
+                  <View class="flex-row flex-wrap items-center justify-between gap-2">
+                    <View class="min-w-[140px] flex-1 gap-0.5">
+                      <View class="flex-row flex-wrap items-center gap-1.5">
+                        <Text class="text-[13px] font-semibold text-foreground">{conn().name}</Text>
+                        <Badge label={conn().dialect.toUpperCase()} tone="neutral" />
+                        <If when={Boolean(conn().readOnly)}>
+                          <Badge label={t("mcp.badge_read_only")} tone="warning" />
+                        </If>
+                        <If when={Boolean(conn().isProduction)}>
+                          <Badge label={t("mcp.badge_production")} tone="danger" />
+                        </If>
+                      </View>
+                      <Text class="truncate font-mono text-[11px] text-muted-foreground">
+                        {conn().dialect === "sqlite"
+                          ? conn().sqlitePath ?? ""
+                          : `${conn().host}:${conn().port}${conn().database ? `/${conn().database}` : ""}`}
+                      </Text>
                     </View>
-                    <Text class="truncate font-mono text-[11px] text-muted-foreground">
-                      {conn.dialect === "sqlite"
-                        ? conn.sqlitePath ?? ""
-                        : `${conn.host}:${conn.port}${conn.database ? `/${conn.database}` : ""}`}
-                    </Text>
+
+                    <If when={props.draft.connectionAccess === "selected"}>
+                      <View class="shrink-0">
+                        <Switch
+                          checked={isSelected()}
+                          onChange={(checked: boolean) =>
+                            toggleSelectedConnection(conn().id, checked)
+                          }
+                          label={t("mcp.expose_connection")}
+                        />
+                      </View>
+                    </If>
                   </View>
 
-                  <If when={props.draft.connectionAccess === "selected"}>
-                    <View class="shrink-0">
-                      <Switch
-                        checked={isSelected}
-                        onChange={(checked: boolean) =>
-                          toggleSelectedConnection(conn.id, checked)
+                  <View class="flex-row flex-wrap items-end gap-2.5">
+                    <View class="min-w-[140px] flex-1 gap-1">
+                      <Text class="text-[11px] font-medium text-muted-foreground">
+                        {t("mcp.connection_perm_override")}
+                      </Text>
+                      <Select
+                        accessibilityLabel={t("mcp.connection_perm_override")}
+                        value={rule().permission ?? "inherit"}
+                        onChange={(v: string | null) =>
+                          patchRule(conn().id, (r) => ({
+                            ...r,
+                            permission:
+                              !v || v === "inherit" ? null : (v as McpPermissionLevel),
+                          }))
                         }
-                        label={t("mcp.expose_connection")}
+                        options={permissionOptions}
                       />
+                    </View>
+
+                    <View class="min-w-[140px] flex-1 gap-1">
+                      <Text class="text-[11px] font-medium text-muted-foreground">
+                        {t("mcp.database_scope_label")}
+                      </Text>
+                      <Select
+                        accessibilityLabel={t("mcp.database_scope_label")}
+                        value={rule().databaseAccess}
+                        onChange={(v: string | null) =>
+                          patchRule(conn().id, (r) => ({
+                            ...r,
+                            databaseAccess: (v ?? "all") as McpDatabaseAccess,
+                          }))
+                        }
+                        options={[
+                          { value: "all", label: t("mcp.db_access_all") },
+                          { value: "selected", label: t("mcp.db_access_selected") },
+                          { value: "none", label: t("mcp.db_access_none") },
+                        ]}
+                      />
+                    </View>
+                  </View>
+
+                  <If when={showDatabasePanel()}>
+                    <View class="min-w-0 gap-2 rounded-lg border border-hairline bg-surface-subtle/40 p-2.5">
+                      <If when={rule().databaseAccess !== "selected"}>
+                        <Text class="text-[11px] font-medium text-muted-foreground">
+                          {t("mcp.db_overrides_title")}
+                        </Text>
+                      </If>
+
+                      <If when={rule().databaseAccess === "selected"}>
+                        <View class="flex-row flex-wrap items-center gap-2">
+                          <Field
+                            label=""
+                            value={dbDraft()}
+                            onChange={(v: string) => dbDraft.set(v)}
+                            placeholder={t("mcp.add_database_placeholder")}
+                            monospace
+                            class="min-w-[140px] flex-1"
+                          />
+                          <View class="shrink-0">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              icon="plus"
+                              label={t("mcp.add_database")}
+                              onPress={() => {
+                                if (addDatabaseRule(conn().id, rule().databaseAccess, dbDraft())) {
+                                  dbDraft.set("");
+                                }
+                              }}
+                            />
+                          </View>
+                        </View>
+                      </If>
+
+                      <Each of={listedDatabases()} key={(dbName) => dbName}>
+                        {(dbName) => (
+                          <View class="flex-row flex-wrap items-center justify-between gap-2">
+                            <Text class="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+                              {dbName()}
+                            </Text>
+                            <View class="shrink-0 flex-row items-center gap-1.5">
+                              <View class="w-32">
+                                <Select
+                                  accessibilityLabel={dbName()}
+                                  value={rule().databasePermissions[dbName()] ?? "inherit"}
+                                  onChange={(v: string | null) =>
+                                    patchRule(conn().id, (r) => {
+                                      if (!v || v === "inherit") {
+                                        delete r.databasePermissions[dbName()];
+                                      } else {
+                                        r.databasePermissions[dbName()] = v as McpPermissionLevel;
+                                      }
+                                      return r;
+                                    })
+                                  }
+                                  options={permissionOptions}
+                                />
+                              </View>
+                              <IconButton
+                                icon="trash"
+                                size="xs"
+                                accessibilityLabel={t("common.delete")}
+                                onPress={() => removeDatabaseRule(conn().id, dbName())}
+                              />
+                            </View>
+                          </View>
+                        )}
+                      </Each>
                     </View>
                   </If>
                 </View>
-
-                <View class="flex-row flex-wrap items-end gap-2.5">
-                  <View class="min-w-[140px] flex-1 gap-1">
-                    <Text class="text-[11px] font-medium text-muted-foreground">
-                      {t("mcp.connection_perm_override")}
-                    </Text>
-                    <Select
-                      accessibilityLabel={t("mcp.connection_perm_override")}
-                      value={rule.permission ?? "inherit"}
-                      onChange={(v: string | null) =>
-                        patchRule(conn.id, (r) => ({
-                          ...r,
-                          permission:
-                            !v || v === "inherit" ? null : (v as McpPermissionLevel),
-                        }))
-                      }
-                      options={permissionOptions}
-                    />
-                  </View>
-
-                  <View class="min-w-[140px] flex-1 gap-1">
-                    <Text class="text-[11px] font-medium text-muted-foreground">
-                      {t("mcp.database_scope_label")}
-                    </Text>
-                    <Select
-                      accessibilityLabel={t("mcp.database_scope_label")}
-                      value={rule.databaseAccess}
-                      onChange={(v: string | null) =>
-                        patchRule(conn.id, (r) => ({
-                          ...r,
-                          databaseAccess: (v ?? "all") as McpDatabaseAccess,
-                        }))
-                      }
-                      options={[
-                        { value: "all", label: t("mcp.db_access_all") },
-                        { value: "selected", label: t("mcp.db_access_selected") },
-                        { value: "none", label: t("mcp.db_access_none") },
-                      ]}
-                    />
-                  </View>
-                </View>
-
-                <If when={showDatabasePanel}>
-                  <View class="min-w-0 gap-2 rounded-lg border border-hairline bg-surface-subtle/40 p-2.5">
-                    <If when={rule.databaseAccess !== "selected"}>
-                      <Text class="text-[11px] font-medium text-muted-foreground">
-                        {t("mcp.db_overrides_title")}
-                      </Text>
-                    </If>
-
-                    <If when={rule.databaseAccess === "selected"}>
-                      <View class="flex-row flex-wrap items-center gap-2">
-                        <Field
-                          label=""
-                          value={dbDraft}
-                          onChange={(v: string) =>
-                            newDbInput.set({ ...newDbInput(), [conn.id]: v })
-                          }
-                          placeholder={t("mcp.add_database_placeholder")}
-                          monospace
-                          class="min-w-[140px] flex-1"
-                        />
-                        <View class="shrink-0">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            icon="plus"
-                            label={t("mcp.add_database")}
-                            onPress={() => addDatabaseRule(conn.id, rule.databaseAccess)}
-                          />
-                        </View>
-                      </View>
-                    </If>
-
-                    {listedDatabases.map((dbName) => (
-                      <View class="flex-row flex-wrap items-center justify-between gap-2">
-                        <Text class="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                          {dbName}
-                        </Text>
-                        <View class="shrink-0 flex-row items-center gap-1.5">
-                          <View class="w-32">
-                            <Select
-                              accessibilityLabel={dbName}
-                              value={rule.databasePermissions[dbName] ?? "inherit"}
-                              onChange={(v: string | null) =>
-                                patchRule(conn.id, (r) => {
-                                  if (!v || v === "inherit") {
-                                    delete r.databasePermissions[dbName];
-                                  } else {
-                                    r.databasePermissions[dbName] = v as McpPermissionLevel;
-                                  }
-                                  return r;
-                                })
-                              }
-                              options={permissionOptions}
-                            />
-                          </View>
-                          <IconButton
-                            icon="trash"
-                            size="xs"
-                            accessibilityLabel={t("common.delete")}
-                            onPress={() => removeDatabaseRule(conn.id, dbName)}
-                          />
-                        </View>
-                      </View>
-                    ))}
-                  </View>
-                </If>
-              </View>
-            );
-          })}
+              );
+            }}
+          </Each>
         </View>
       </SettingsGroup>
     </View>

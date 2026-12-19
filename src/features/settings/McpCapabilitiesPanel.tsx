@@ -43,31 +43,67 @@ export function McpCapabilitiesPanel(props: McpCapabilitiesPanelProps) {
   const groupFilter = signal<ToolGroupFilter>("all");
   const query = signal("");
 
-  const isEnabled = (name: string) => !props.draft.disabledTools.includes(name);
+  const isEnabled = (name: string) => {
+    if (props.draft.disabledTools.includes(name)) return false;
+    if (props.draft.toolAllowlist != null) {
+      return props.draft.toolAllowlist.includes(name);
+    }
+    return true;
+  };
 
   const toggleTool = (name: string, enabled: boolean) => {
     props.onUpdateDraft((p) => {
-      const next = new Set(p.disabledTools);
+      const nextDisabled = new Set(p.disabledTools);
       if (enabled) {
-        next.delete(name);
+        nextDisabled.delete(name);
       } else {
-        next.add(name);
+        nextDisabled.add(name);
       }
-      return { ...p, disabledTools: Array.from(next).sort() };
+      let nextAllowlist = p.toolAllowlist;
+      if (nextAllowlist != null) {
+        const allowSet = new Set(nextAllowlist);
+        if (enabled) {
+          allowSet.add(name);
+        } else {
+          allowSet.delete(name);
+        }
+        nextAllowlist = Array.from(allowSet).sort();
+      }
+      return {
+        ...p,
+        disabledTools: Array.from(nextDisabled).sort(),
+        toolAllowlist: nextAllowlist,
+      };
     });
   };
 
   const setGroupEnabled = (tools: McpToolDescriptor[], enabled: boolean) => {
     props.onUpdateDraft((p) => {
-      const next = new Set(p.disabledTools);
+      const nextDisabled = new Set(p.disabledTools);
       for (const tool of tools) {
         if (enabled) {
-          next.delete(tool.name);
+          nextDisabled.delete(tool.name);
         } else {
-          next.add(tool.name);
+          nextDisabled.add(tool.name);
         }
       }
-      return { ...p, disabledTools: Array.from(next).sort() };
+      let nextAllowlist = p.toolAllowlist;
+      if (nextAllowlist != null) {
+        const allowSet = new Set(nextAllowlist);
+        for (const tool of tools) {
+          if (enabled) {
+            allowSet.add(tool.name);
+          } else {
+            allowSet.delete(tool.name);
+          }
+        }
+        nextAllowlist = Array.from(allowSet).sort();
+      }
+      return {
+        ...p,
+        disabledTools: Array.from(nextDisabled).sort(),
+        toolAllowlist: nextAllowlist,
+      };
     });
   };
 
@@ -166,6 +202,7 @@ export function McpCapabilitiesPanel(props: McpCapabilitiesPanelProps) {
               </View>
               <View class="shrink-0">
                 <Switch
+                  accessibilityLabel={tool.title}
                   checked={isEnabled(tool.name)}
                   onChange={(checked: boolean) => toggleTool(tool.name, checked)}
                 />

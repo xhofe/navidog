@@ -23,7 +23,7 @@ function quoteShellExecutable(command: string): string {
     return command;
   }
   if (platform.os === "windows") {
-    return `& "${command.replace(/"/g, '`"')}"`;
+    return `& '${command.replace(/'/g, "''")}'`;
   }
   return `'${command.replace(/'/g, `'\\''`)}'`;
 }
@@ -121,6 +121,7 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
               tone={props.httpStatus?.running ? "success" : "neutral"}
             />
             <Switch
+              accessibilityLabel={t("mcp.http_enable_label")}
               checked={props.httpStatus ? props.httpStatus.running : props.draft.http.enabled}
               disabled={props.busy}
               onChange={(enabled: boolean) => void props.onToggleHttp(enabled)}
