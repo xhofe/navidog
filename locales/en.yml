@@ -167,6 +167,7 @@ settings:
   update_dev_notice: Auto-updates are disabled in development runs.
   update_failed: "Update check failed: %{error}"
   version_label: Version %{version} (Build %{build})
+  github: GitHub
 
 ctx:
   copy_name: Copy Name
