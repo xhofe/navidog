@@ -3,6 +3,7 @@ import {
   NavidogConfig,
   NavidogDataset,
   NavidogDb,
+  NavidogMcp,
   NavidogSchema,
   NavidogSql,
 } from "navidog-native";
@@ -30,6 +31,9 @@ import type {
   Dialect,
   MaintenanceAction,
   MaintenanceOutput,
+  McpHttpStatus,
+  McpPolicy,
+  McpToolDescriptor,
   ObjectKind,
   ObjectSummary,
   PageResult,
@@ -575,5 +579,31 @@ export const nativeApi = {
     database?: string | null,
   ): Promise<SchemaDiffPlan> {
     return NavidogSchema.applyTableDraft(connectionId, database ?? null, before, after);
+  },
+
+  // --- MCP & CLI Central Policy ---
+  getMcpPolicy(): McpPolicy {
+    return NavidogMcp.getPolicy();
+  },
+  saveMcpPolicy(policy: McpPolicy): Promise<McpHttpStatus> {
+    return NavidogMcp.savePolicy(policy);
+  },
+  getMcpHttpStatus(): Promise<McpHttpStatus> {
+    return NavidogMcp.httpStatus();
+  },
+  startMcpHttp(): Promise<McpHttpStatus> {
+    return NavidogMcp.startHttp();
+  },
+  stopMcpHttp(): Promise<McpHttpStatus> {
+    return NavidogMcp.stopHttp();
+  },
+  rotateMcpHttpToken(): Promise<McpHttpStatus> {
+    return NavidogMcp.rotateHttpToken();
+  },
+  listMcpToolCatalog(): McpToolDescriptor[] {
+    return NavidogMcp.listToolCatalog();
+  },
+  detectCliPath(): string | null {
+    return NavidogMcp.detectCliPath();
   },
 };

@@ -80,7 +80,6 @@ pub struct McpConnectionRule {
     pub selected_databases: Vec<String>,
     /// Per-database permission overrides (keyed by exact database name).
     #[serde(default)]
-    #[ts(type = "Record<string, McpPermissionLevel>")]
     pub database_permissions: BTreeMap<String, McpPermissionLevel>,
 }
 
@@ -184,7 +183,6 @@ pub struct McpPolicy {
     pub selected_connection_ids: Vec<String>,
     /// Per-connection permission and database scope overrides (keyed by connection ID).
     #[serde(default)]
-    #[ts(type = "Record<string, McpConnectionRule>")]
     pub connection_rules: BTreeMap<String, McpConnectionRule>,
     /// Built-in MCP tool names explicitly disabled by the user.
     #[serde(default)]

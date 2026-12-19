@@ -31,11 +31,12 @@ import {
 import { getAppVersionLabel } from "../../stores/updater";
 import { refreshVaultStatus } from "../../stores/connections";
 import { AiSettingsTab } from "./AiSettingsTab";
+import { McpSettingsTab } from "./McpSettingsTab";
 import { SecuritySettingsTab } from "./SecuritySettingsTab";
 import { SettingsGroup, SettingsItem } from "./SettingsShared";
 import { UpdatesSettingsTab } from "./UpdatesSettingsTab";
 
-type SettingsTab = "general" | "editor" | "ai" | "security" | "updates" | "about";
+type SettingsTab = "general" | "editor" | "ai" | "mcp" | "security" | "updates" | "about";
 
 interface SidebarNavItem {
   id: SettingsTab;
@@ -48,6 +49,7 @@ const NAV_ITEMS: SidebarNavItem[] = [
   { id: "general", label: () => t("settings.tab_general"), icon: "settings", tileBg: "#007AFF" },
   { id: "editor", label: () => t("settings.tab_editor"), icon: "code", tileBg: "#5856D6" },
   { id: "ai", label: () => t("settings.tab_ai"), icon: "sparkles", tileBg: "#AF52DE" },
+  { id: "mcp", label: () => t("settings.tab_mcp"), icon: "terminal", tileBg: "#0A84FF" },
   { id: "security", label: () => t("settings.tab_security"), icon: "shield", tileBg: "#34C759" },
   { id: "updates", label: () => t("settings.tab_updates"), icon: "download", tileBg: "#FF9500" },
   { id: "about", label: () => t("settings.tab_about"), icon: "info", tileBg: "#8E8E93" },
@@ -322,6 +324,7 @@ export function SettingsDialog() {
             )}
 
             {tab() === "ai" && <AiSettingsTab />}
+            {tab() === "mcp" && <McpSettingsTab />}
             {tab() === "security" && <SecuritySettingsTab />}
             {tab() === "updates" && <UpdatesSettingsTab />}
 

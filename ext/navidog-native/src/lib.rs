@@ -13,8 +13,12 @@ use navidog_ai::{
 use navidog_core::{
     AiConversation, AiConversationSummary, AiProfile, AiSettingsConfig, AiStore, ConfigStore,
     ConnectionConfig, ConnectionGroup, CredentialKind, CredentialStore, CryptoError, Dialect,
-    KeyringStore, QueryStore, SavedQueryFile, SqlHistoryEntry, SqlSnippet, VaultStatus,
+    KeyringStore, McpPolicy, QueryStore, SavedQueryFile, SqlHistoryEntry, SqlSnippet, VaultStatus,
     ai_profile_secret_slot, parse_connection_uri,
+};
+use navidog_mcp::{
+    HttpServerManager, McpHttpStatus, McpRuntime, McpToolDescriptor, builtin_tool_catalog,
+    ensure_http_token, peek_http_token, rotate_http_token,
 };
 use navidog_db::{
     CellValue, ConnectSecrets, DatabaseInfo, DatasetCellDetail, DatasetRowSnapshot, DatasetStats,
@@ -48,7 +52,8 @@ fn native(registry: &mut Registry) {
         .module::<NavidogDataset>()
         .module::<NavidogSql>()
         .module::<NavidogSchema>()
-        .module::<NavidogAi>();
+        .module::<NavidogAi>()
+        .module::<NavidogMcp>();
 }
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
@@ -2178,6 +2183,184 @@ impl NavidogSchema {
             Ok(BridgeOut(plan))
         })
         .await
+    }
+}
+
+fn mcp_http_manager() -> &'static Arc<HttpServerManager> {
+    static MANAGER: OnceLock<Arc<HttpServerManager>> = OnceLock::new();
+    MANAGER.get_or_init(|| Arc::new(HttpServerManager::new()))
+}
+
+fn mcp_runtime_for_desktop() -> McpRuntime {
+    let root = app_data_root();
+    let vault = Arc::new(credential_vault().clone());
+    McpRuntime::with_vault(root, vault, navidog_mcp::RuntimeEnvOverrides::from_env())
+}
+
+fn detect_navidog_cli_binary() -> Option<String> {
+    let exe_name = if cfg!(windows) { "navidog.exe" } else { "navidog" };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(parent) = cur.parent() {
+            candidates.push(parent.join(exe_name));
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            candidates.push(dir.join(exe_name));
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        candidates.push(home.join(".local").join("bin").join(exe_name));
+        candidates.push(home.join(".cargo").join("bin").join(exe_name));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from("/opt/homebrew/bin").join(exe_name));
+        candidates.push(PathBuf::from("/usr/local/bin").join(exe_name));
+    }
+
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.display().to_string())
+}
+
+/// Central MCP policy persistence and Desktop-hosted Streamable HTTP MCP server control.
+#[module]
+pub struct NavidogMcp;
+
+#[module]
+impl NavidogMcp {
+    /// Loads `<data_dir>/mcp.json` (returning safe defaults when absent).
+    pub fn get_policy() -> Result<BridgeOut<McpPolicy>, String> {
+        let store = ConfigStore::new(app_data_root());
+        let policy = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
+        Ok(BridgeOut(policy))
+    }
+
+    /// Saves `mcp.json` and reconciles the Desktop Streamable HTTP server state accordingly.
+    pub async fn save_policy(
+        policy: Bridge<McpPolicy>,
+    ) -> Result<BridgeOut<McpHttpStatus>, String> {
+        let policy = policy.0;
+        let store = ConfigStore::new(app_data_root());
+        store
+            .save_mcp_policy(&policy)
+            .map_err(|e| format!("{e:#}"))?;
+        let mgr = Arc::clone(mcp_http_manager());
+        run_bg(async move {
+            let vault = credential_vault();
+            if policy.http.enabled {
+                let token = ensure_http_token(vault).map_err(|e| e.to_string())?;
+                let status = mgr
+                    .start(mcp_runtime_for_desktop(), &policy.http, token)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(BridgeOut(status))
+            } else {
+                mgr.stop().await;
+                let status = mgr
+                    .status(&policy.http, peek_http_token(vault))
+                    .await;
+                Ok(BridgeOut(status))
+            }
+        })
+        .await
+    }
+
+    /// Returns the live status of the Desktop Streamable HTTP MCP server (auto-starting once if enabled).
+    pub async fn http_status() -> Result<BridgeOut<McpHttpStatus>, String> {
+        static AUTO_STARTED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let store = ConfigStore::new(app_data_root());
+        let policy = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
+        let mgr = Arc::clone(mcp_http_manager());
+        let should_autostart = policy.http.enabled
+            && !AUTO_STARTED.swap(true, Ordering::SeqCst);
+
+        run_bg(async move {
+            let vault = credential_vault();
+            if should_autostart {
+                if let Ok(token) = ensure_http_token(vault) {
+                    let _ = mgr
+                        .start(mcp_runtime_for_desktop(), &policy.http, token)
+                        .await;
+                }
+            }
+            let status = mgr
+                .status(&policy.http, peek_http_token(vault))
+                .await;
+            Ok(BridgeOut(status))
+        })
+        .await
+    }
+
+    /// Explicitly starts (or restarts) the Desktop Streamable HTTP MCP server using saved `mcp.json`.
+    pub async fn start_http() -> Result<BridgeOut<McpHttpStatus>, String> {
+        let store = ConfigStore::new(app_data_root());
+        let mut policy = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
+        policy.http.enabled = true;
+        store
+            .save_mcp_policy(&policy)
+            .map_err(|e| format!("{e:#}"))?;
+        let mgr = Arc::clone(mcp_http_manager());
+        run_bg(async move {
+            let vault = credential_vault();
+            let token = ensure_http_token(vault).map_err(|e| e.to_string())?;
+            let status = mgr
+                .start(mcp_runtime_for_desktop(), &policy.http, token)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(BridgeOut(status))
+        })
+        .await
+    }
+
+    /// Stops the Desktop Streamable HTTP MCP server and marks `http.enabled = false`.
+    pub async fn stop_http() -> Result<BridgeOut<McpHttpStatus>, String> {
+        let store = ConfigStore::new(app_data_root());
+        let mut policy = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
+        policy.http.enabled = false;
+        store
+            .save_mcp_policy(&policy)
+            .map_err(|e| format!("{e:#}"))?;
+        let mgr = Arc::clone(mcp_http_manager());
+        run_bg(async move {
+            mgr.stop().await;
+            let status = mgr
+                .status(&policy.http, peek_http_token(credential_vault()))
+                .await;
+            Ok(BridgeOut(status))
+        })
+        .await
+    }
+
+    /// Rotates the encrypted Streamable HTTP Bearer Token and updates any running server immediately.
+    pub async fn rotate_http_token() -> Result<BridgeOut<McpHttpStatus>, String> {
+        let store = ConfigStore::new(app_data_root());
+        let policy = store.load_mcp_policy().map_err(|e| format!("{e:#}"))?;
+        let mgr = Arc::clone(mcp_http_manager());
+        run_bg(async move {
+            let vault = credential_vault();
+            let token = rotate_http_token(vault).map_err(|e| e.to_string())?;
+            mgr.update_live_token(&token).await;
+            let status = mgr.status(&policy.http, Some(token)).await;
+            Ok(BridgeOut(status))
+        })
+        .await
+    }
+
+    /// Returns the complete catalog of built-in `navidog_*` MCP tools for Settings -> MCP UI.
+    pub fn list_tool_catalog() -> Result<BridgeOut<Vec<McpToolDescriptor>>, String> {
+        Ok(BridgeOut(builtin_tool_catalog()))
+    }
+
+    /// Detects the installed `navidog` CLI binary path if present on PATH or standard locations.
+    pub fn detect_cli_path() -> Result<Option<String>, String> {
+        Ok(detect_navidog_cli_binary())
     }
 }
 

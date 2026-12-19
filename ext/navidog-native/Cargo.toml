@@ -10,6 +10,7 @@ chrono.workspace = true
 navidog-core = { path = "../../crates/navidog-core" }
 navidog-ai = { path = "../../crates/navidog-ai" }
 navidog-db = { path = "../../crates/navidog-db" }
+navidog-mcp = { path = "../../crates/navidog-mcp" }
 navidog-mysql = { path = "../../crates/navidog-mysql" }
 navidog-postgres = { path = "../../crates/navidog-postgres" }
 navidog-schema = { path = "../../crates/navidog-schema" }

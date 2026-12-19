@@ -358,6 +358,18 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
             placeholder={t("connection.ai_rules_placeholder")}
             multiline
           />
+          <View class="gap-2 border-t border-hairline pt-3">
+            <Switch
+              checked={Boolean(props.draft.readOnly)}
+              onChange={(readOnly: boolean) => props.patch({ readOnly })}
+              label={t("connection.read_only_guard")}
+            />
+            <Switch
+              checked={Boolean(props.draft.isProduction)}
+              onChange={(isProduction: boolean) => props.patch({ isProduction })}
+              label={t("connection.production_guard")}
+            />
+          </View>
         </FormCard>
       </If>
     </>

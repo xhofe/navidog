@@ -2911,6 +2911,7 @@ dependencies = [
  "navidog-ai",
  "navidog-core",
  "navidog-db",
+ "navidog-mcp",
  "navidog-mysql",
  "navidog-postgres",
  "navidog-schema",

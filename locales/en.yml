@@ -127,6 +127,7 @@ settings:
   tab_general: General
   tab_editor: Editor & Grid
   tab_ai: AI Assistant
+  tab_mcp: MCP & CLI
   tab_security: Security
   tab_updates: Updates
   tab_about: About
@@ -257,6 +258,8 @@ connection:
   ai_policy_disabled: Disabled for This Connection
   ai_rules: AI Rules
   ai_rules_placeholder: Optional custom rules injected into AI prompts for this connection (e.g., soft-delete filters, naming conventions)…
+  read_only_guard: Read-only protection (block all CLI & MCP writes)
+  production_guard: Production database (block all CLI & MCP writes and DDL)
   test_connection: Test Connection
   testing: Testing…
   test_success: Connection succeeded (%{version}, %{ms} ms).
@@ -620,5 +623,85 @@ ai:
   settings_approval_desc: Controls which SQL statements Agent mode may execute without asking first.
   settings_max_tables: Max Schema Tables in Context
   settings_max_steps: Max Agent Steps per Turn
+
+mcp:
+  subtab_access: Access & HTTP
+  subtab_capabilities: Capabilities
+  subtab_permissions: Permissions
+  unsaved_draft: Unsaved Draft
+  draft_hint: Policy changes take effect across all CLI and MCP clients after applying.
+  apply_and_save: Save & Apply
+  saved_notice: MCP policy saved and applied.
+  token_rotated_notice: Bearer token rotated; previous token is now invalid.
+  http_section_title: Streamable HTTP Server
+  http_section_footnote: Stateless POST /mcp endpoint protected by a vault-encrypted Bearer token. Keep loopback binding (127.0.0.1) unless remote access is explicitly needed.
+  http_enable_label: Enable Streamable HTTP
+  http_enable_desc: Host the MCP HTTP endpoint directly from Navidog Desktop.
+  http_running: Running
+  http_stopped: Stopped
+  http_bind_host: Bind Host
+  http_port: Port
+  http_path: Route Path
+  http_allow_remote: Allow non-loopback remote access (requires explicit Allowed Hosts)
+  http_allowed_hosts: Allowed Host Headers (comma-separated)
+  http_allowed_origins: Allowed Browser Origins (comma-separated)
+  http_start: Start
+  http_stop: Stop
+  token_not_generated: Token will be generated when HTTP is started
+  reveal: Reveal
+  hide: Hide
+  copy_token: Copy Token
+  rotate_token: Rotate Token
+  client_setup_title: Client Setup & CLI
+  client_setup_footnote: Use the absolute navidog binary path in GUI MCP clients so they do not depend on shell PATH.
+  cli_binary_path: Detected CLI Binary
+  cli_not_detected: Not found on PATH (install navidog CLI or build navidog-cli)
+  client_preset_label: Client Preset
+  copy_config: Copy Config
+  copied: Copied
+  runtime_defaults_title: Runtime Defaults
+  default_timeout_secs: Default Query Timeout (s)
+  default_timeout_desc: Applied when MCP or CLI calls omit an explicit timeout (1–3600 seconds).
+  group_all: All
+  group_connections: Connections
+  group_schema: Schema
+  group_query: Query
+  group_sessions: Sessions
+  tools_enabled_count: "%{enabled} / %{total} enabled"
+  search_tools_placeholder: Search tools by name or description…
+  enable_visible: Enable All
+  disable_visible: Disable All
+  capabilities_list_title: Built-in MCP Tools
+  capabilities_footnote: Disabled tools are rejected server-side on every request even if a client caches an older tool list.
+  risk_read_only: Read
+  risk_write: Write
+  risk_full: Full
+  risk_dynamic: Per-SQL
+  global_permission_title: Global Policy & Visibility
+  global_permission_footnote: Permissions resolve from most specific to least specific (Database -> Connection -> Global). Connection read-only and production flags always remain hard ceilings.
+  global_permission_label: Global Default Permission
+  global_permission_desc: Default access ceiling for connections without an explicit override.
+  connection_access_label: Connection Visibility
+  connection_access_desc: Control whether all saved connections or only selected ones are visible to MCP and CLI.
+  access_all: All Connections
+  access_selected: Selected Only
+  perm_inherit: Inherit
+  perm_read_only: Read Only
+  perm_write: Read & Write
+  perm_full: Full Access
+  per_connection_title: Per-Connection & Database Rules
+  per_connection_footnote: Configure per-connection permission overrides, database allowlists, and per-database permission levels.
+  no_connections: No saved connections yet.
+  badge_read_only: Read-only
+  badge_production: Production
+  expose_connection: Visible
+  connection_perm_override: Permission Override
+  database_scope_label: Database Scope
+  db_access_all: All Databases
+  db_access_selected: Selected Databases
+  db_access_none: Block All Databases
+  add_database_placeholder: Exact database name…
+  add_database: Add DB
+
 
 
