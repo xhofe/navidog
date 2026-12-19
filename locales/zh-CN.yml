@@ -167,6 +167,7 @@ settings:
   update_dev_notice: 开发运行模式下不执行自动更新检查。
   update_failed: "检查更新失败：%{error}"
   version_label: 版本 %{version} (Build %{build})
+  github: GitHub
 
 ctx:
   copy_name: 复制名称

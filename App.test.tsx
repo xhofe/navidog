@@ -61,6 +61,12 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
   // Switch to About tab
   await app.press("About");
   await app.waitFor("Version 0.1.0 (Build 1)");
+  await app.waitFor("GitHub");
+  await app.press("GitHub");
+  assert(
+    app.openedUrls().includes("https://github.com/xhofe/navidog"),
+    `About GitHub link should open the repository, got ${JSON.stringify(app.openedUrls())}`,
+  );
 
   // Re-opening Settings while it is already open should keep a single window and focus it.
   await app.keyboard.press("mod+,");
