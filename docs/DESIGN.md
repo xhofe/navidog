@@ -31,7 +31,7 @@ Navidog pairs Navicat's proven database workbench mental model (navigation tree,
 8. **High-Density Desktop Ergonomics & Local Components.**
    - Default UI text is `12.5–13pt`, labels/metadata `11–12pt`, SQL/grid cells monospace `12pt` with `tabular-nums`. Compact `24pt/28pt/32pt` control heights maximize visible rows.
    - Wrap `nsh/base` controls once under `src/components/`. Feature files stay modular and cohesive (avoid >450-line monoliths).
-   - Keyboard-first flows (`Cmd/Ctrl+K` command palette, `Cmd/Ctrl+P` quick switcher, `Cmd/Ctrl+S` save query/changes) and quiet brand identity (`NavidogMark` only in welcome, empty states, About, and app icon).
+   - Keyboard-first flows (`Cmd/Ctrl+K` command palette, `Cmd/Ctrl+P` quick switcher, `Cmd/Ctrl+S` save query/changes) and quiet brand identity (`NavidogMark` only in welcome and empty states; About and the packaged app icon use `assets/icon.svg`).
 
 ## Semantic Tokens (`src/theme/theme.json`)
 
