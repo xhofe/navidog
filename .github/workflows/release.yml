@@ -214,6 +214,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          NAVIDOG_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           cargo build --release -p navidog-cli --target "${{ matrix.rust_target }}"
           mkdir -p dist/cli-staging
@@ -226,6 +227,7 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          NAVIDOG_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           cargo build --release -p navidog-cli --target "${{ matrix.rust_target }}"
           New-Item -ItemType Directory -Force -Path dist/cli-staging | Out-Null

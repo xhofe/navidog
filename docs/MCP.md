@@ -47,8 +47,9 @@ Client configuration:
 ```
 
 - Stateless endpoint: accepts `POST` only (`GET` and `DELETE` return `405 Method Not Allowed`).
-- Constant-time Bearer Token verification; rotating the token in Desktop Settings invalidates the old token immediately.
-- Non-loopback bindings require explicit `allowRemote: true` (`--allow-remote`) and explicit `allowedHosts` (`--allowed-hosts`).
+- Constant-time Bearer Token verification; rotating the token in Desktop Settings invalidates the old token on the Desktop-hosted listener immediately (restart any running standalone `navidog mcp --http` process so it reloads the rotated vault token).
+- Origin validation is enforced even when `allowedOrigins` is empty (requests carrying an unlisted `Origin` header are rejected; non-browser MCP clients without an `Origin` header continue to work).
+- Non-loopback bindings require explicit `allowRemote: true` (`--allow-remote`) and explicit `allowedHosts` (`--allowed-hosts`). Because the built-in listener serves HTTP without TLS, keep it bound to loopback (`127.0.0.1`) or place remote deployments behind a TLS-terminating reverse proxy or encrypted tunnel (SSH / WireGuard / Tailscale) so Bearer tokens are never sent in plaintext across untrusted networks.
 
 ## Built-in MCP Tools (`navidog_*`)
 

@@ -76,7 +76,7 @@ pub fn status(skills_dir_override: Option<&Path>) -> AppResult<AgentSkillStatus>
     reject_if_symlink(&skill_file)?;
     reject_if_symlink(&manifest_file)?;
 
-    let cli_version = env!("CARGO_PKG_VERSION").to_owned();
+    let cli_version = crate::CLI_VERSION.to_owned();
     let expected_hash = sha256_hex(EMBEDDED_SKILL_MD.as_bytes());
 
     if !skill_file.exists() {
@@ -167,7 +167,7 @@ pub fn setup(skills_dir_override: Option<&Path>, force: bool) -> AppResult<Agent
     })?;
 
     let manifest = ManagedSkillManifest {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::CLI_VERSION.to_owned(),
         sha256: sha256_hex(EMBEDDED_SKILL_MD.as_bytes()),
     };
     let manifest_json = serde_json::to_string_pretty(&manifest).map_err(|e| {

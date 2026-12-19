@@ -18,10 +18,15 @@ use serde_json::{Value, json};
 
 use crate::output::{OutputFormat, emit_error, json_cell_to_string, print_csv, print_json, print_table};
 
+pub(crate) const CLI_VERSION: &str = match option_env!("NAVIDOG_RELEASE_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Debug, Parser)]
 #[command(
     name = "navidog",
-    version,
+    version = CLI_VERSION,
     about = "Navidog CLI and MCP Server for MySQL, MariaDB, PostgreSQL, and SQLite"
 )]
 struct Cli {
@@ -399,7 +404,7 @@ async fn run(cli: Cli) -> AppResult<()> {
             let vault_res = runtime.vault().status();
 
             let report = json!({
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": CLI_VERSION,
                 "dataDir": data_root.display().to_string(),
                 "dataDirExists": data_root.exists(),
                 "connectionsStore": {
@@ -428,32 +433,49 @@ async fn run(cli: Cli) -> AppResult<()> {
             if json {
                 print_json(&report)?;
             } else {
-                println!("Navidog CLI v{}", env!("CARGO_PKG_VERSION"));
+                println!("Navidog CLI v{CLI_VERSION}");
                 println!("Data dir:         {}", data_root.display());
-                println!(
-                    "Connections:      {} ({})",
-                    report["connectionsStore"]["count"],
-                    if report["connectionsStore"]["ok"] == true {
-                        "ok"
-                    } else {
-                        "error"
-                    }
-                );
-                println!(
-                    "MCP policy:       global={}, access={}",
-                    report["mcpPolicy"]["globalPermission"]
-                        .as_str()
-                        .unwrap_or("read-only"),
-                    report["mcpPolicy"]["connectionAccess"]
-                        .as_str()
-                        .unwrap_or("all")
-                );
-                println!(
-                    "Vault:            mode={}, locked={}, secrets={}",
-                    report["vault"]["mode"].as_str().unwrap_or("unknown"),
-                    report["vault"]["locked"],
-                    report["vault"]["secretCount"]
-                );
+                if report["connectionsStore"]["ok"] == true {
+                    println!("Connections:      {} (ok)", report["connectionsStore"]["count"]);
+                } else {
+                    println!(
+                        "Connections:      error ({})",
+                        report["connectionsStore"]["error"]
+                            .as_str()
+                            .unwrap_or("unreadable")
+                    );
+                }
+                if report["mcpPolicy"]["ok"] == true {
+                    println!(
+                        "MCP policy:       global={}, access={}",
+                        report["mcpPolicy"]["globalPermission"]
+                            .as_str()
+                            .unwrap_or("read-only"),
+                        report["mcpPolicy"]["connectionAccess"]
+                            .as_str()
+                            .unwrap_or("all")
+                    );
+                } else {
+                    println!(
+                        "MCP policy:       error ({})",
+                        report["mcpPolicy"]["error"]
+                            .as_str()
+                            .unwrap_or("unreadable")
+                    );
+                }
+                if report["vault"]["ok"] == true {
+                    println!(
+                        "Vault:            mode={}, locked={}, secrets={}",
+                        report["vault"]["mode"].as_str().unwrap_or("unknown"),
+                        report["vault"]["locked"],
+                        report["vault"]["secretCount"]
+                    );
+                } else {
+                    println!(
+                        "Vault:            error ({})",
+                        report["vault"]["error"].as_str().unwrap_or("unreadable")
+                    );
+                }
                 println!("Native drivers:   mysql, mariadb, postgres, sqlite");
             }
             Ok(())
@@ -461,7 +483,7 @@ async fn run(cli: Cli) -> AppResult<()> {
 
         Commands::Capabilities { json } => {
             let payload = json!({
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": CLI_VERSION,
                 "nativeDirectDialects": [
                     { "dialect": "mysql", "displayName": "MySQL", "transactions": true, "sshTunnel": true, "ssl": true },
                     { "dialect": "mariadb", "displayName": "MariaDB", "transactions": true, "sshTunnel": true, "ssl": true },
@@ -710,18 +732,42 @@ async fn run(cli: Cli) -> AppResult<()> {
                 OutputFormat::Json => print_json(&data)?,
                 OutputFormat::Table | OutputFormat::Csv => {
                     let results = data["results"].as_array().cloned().unwrap_or_default();
+                    if fmt == OutputFormat::Csv {
+                        let tabular_count = results
+                            .iter()
+                            .filter(|rs| {
+                                rs["columns"]
+                                    .as_array()
+                                    .is_some_and(|cols| !cols.is_empty())
+                            })
+                            .count();
+                        if tabular_count > 1 {
+                            return Err(McpAppError::invalid_argument(
+                                "CSV output only supports a single tabular result set; use --json or --format table for multi-statement queries",
+                            ));
+                        }
+                    }
                     for (idx, rs) in results.iter().enumerate() {
                         if results.len() > 1 && fmt == OutputFormat::Table {
                             println!("--- Result #{} ---", idx + 1);
                         }
-                        let headers: Vec<String> = rs["columns"]
+                        let col_specs: Vec<(String, String)> = rs["columns"]
                             .as_array()
                             .map(|cols| {
                                 cols.iter()
-                                    .map(|c| c["name"].as_str().unwrap_or("").to_owned())
+                                    .map(|c| {
+                                        let name = c["name"].as_str().unwrap_or("").to_owned();
+                                        let key = c["key"]
+                                            .as_str()
+                                            .map(str::to_owned)
+                                            .unwrap_or_else(|| name.clone());
+                                        (name, key)
+                                    })
                                     .collect()
                             })
                             .unwrap_or_default();
+                        let headers: Vec<String> =
+                            col_specs.iter().map(|(name, _)| name.clone()).collect();
                         if headers.is_empty() {
                             if fmt == OutputFormat::Table {
                                 println!(
@@ -737,16 +783,10 @@ async fn run(cli: Cli) -> AppResult<()> {
                             .map(|arr| {
                                 arr.iter()
                                     .map(|obj| {
-                                        headers
+                                        col_specs
                                             .iter()
-                                            .enumerate()
-                                            .map(|(col_idx, name)| {
-                                                let val = obj
-                                                    .get(name)
-                                                    .or_else(|| {
-                                                        obj.get(&format!("{}_{}", name, col_idx + 1))
-                                                    })
-                                                    .unwrap_or(&Value::Null);
+                                            .map(|(_, key)| {
+                                                let val = obj.get(key).unwrap_or(&Value::Null);
                                                 json_cell_to_string(val)
                                             })
                                             .collect()
@@ -843,8 +883,10 @@ async fn run(cli: Cli) -> AppResult<()> {
                 let mut cfg: McpHttpConfig = runtime
                     .config_store()
                     .load_mcp_policy()
-                    .map(|p| p.http)
-                    .unwrap_or_default();
+                    .map_err(|e| {
+                        McpAppError::connection_store(format!("failed to load mcp.json: {e}"))
+                    })?
+                    .http;
                 cfg.enabled = true;
                 if http_target != "default" {
                     if let Ok(sock) = http_target.parse::<std::net::SocketAddr>() {
@@ -898,6 +940,7 @@ async fn run(cli: Cli) -> AppResult<()> {
                         .trim()
                         .to_owned()
                 } else {
+                    maybe_unlock_vault_interactive(&runtime)?;
                     ensure_http_token(runtime.vault())?
                 };
 
