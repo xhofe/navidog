@@ -1,5 +1,5 @@
 import { Scroll, Text, View, computed, effect, platform, signal } from "nsh";
-import { Button as BaseButton, Link } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import { Window, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
@@ -7,6 +7,7 @@ import {
   Button,
   Icon,
   IconButton,
+  Link,
   ModalDialog,
   Select,
   Switch,
@@ -350,11 +351,7 @@ export function SettingsDialog() {
                     })}
                     tone="primary"
                   />
-                  <Link
-                    href={GITHUB_URL}
-                    accessibilityLabel={t("settings.github")}
-                    class="text-xs text-primary underline hover:opacity-80 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-                  >
+                  <Link href={GITHUB_URL} accessibilityLabel={t("settings.github")} class="text-xs">
                     <Text class="text-xs text-primary underline">{t("settings.github")}</Text>
                   </Link>
                 </View>

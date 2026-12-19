@@ -69,8 +69,15 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
   );
 
   // Re-opening Settings while it is already open should keep a single window and focus it.
+  await app.reopen();
+  await app.waitUntil(() => app.window("main").state()?.focused === true);
+  assert(
+    app.window("settings").state()?.focused !== true,
+    "main window should take focus before Settings is reopened",
+  );
   await app.keyboard.press("mod+,");
   await app.waitUntil(() => app.windowIds().filter((id) => id === "settings").length === 1);
+  await app.waitUntil(() => app.window("settings").state()?.focused === true);
   assert(
     app.window("settings").state()?.focused === true,
     "re-opening Settings should focus the existing settings window",
