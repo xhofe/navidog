@@ -6,6 +6,7 @@ pub mod config;
 pub mod credentials;
 pub mod crypto;
 pub mod history;
+pub mod mcp;
 pub mod queries;
 pub mod uri;
 
@@ -16,10 +17,15 @@ pub use ai::{
 };
 pub use config::{
     AiConnectionPolicy, ConfigStore, ConnectionConfig, ConnectionGroup, Dialect, SshAuthMethod,
-    SshConfig, SslConfig, SslMode,
+    SshConfig, SslConfig, SslMode, app_data_root,
 };
 pub use credentials::{CredentialKind, CredentialStore, KeyringStore, SecretVault, VaultStatus};
 pub use crypto::{CryptoError, CryptoMode, Key, Secret};
 pub use history::{SqlHistoryEntry, SqlSnippet};
+pub use mcp::{
+    DEFAULT_MCP_HTTP_HOST, DEFAULT_MCP_HTTP_PATH, DEFAULT_MCP_HTTP_PORT, DEFAULT_MCP_TIMEOUT_SECS,
+    MAX_MCP_TIMEOUT_SECS, MCP_HTTP_TOKEN_SECRET_SLOT, McpConnectionAccess, McpConnectionRule,
+    McpDatabaseAccess, McpHttpConfig, McpPermissionLevel, McpPolicy,
+};
 pub use queries::{QueryStore, SavedQueryFile};
 pub use uri::parse_connection_uri;

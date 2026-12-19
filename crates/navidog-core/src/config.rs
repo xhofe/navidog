@@ -134,6 +134,14 @@ pub struct ConnectionConfig {
     pub ai_policy: AiConnectionPolicy,
     #[serde(default)]
     pub ai_rules: Option<String>,
+    /// Hard read-only protection enforced by CLI and MCP regardless of policy overrides.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub read_only: bool,
+    /// Production environment marker blocking CLI/MCP writes and DDL unconditionally.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub is_production: bool,
 }
 
 impl ConnectionConfig {
@@ -177,6 +185,8 @@ impl ConnectionConfig {
             notes: None,
             ai_policy: AiConnectionPolicy::Full,
             ai_rules: None,
+            read_only: false,
+            is_production: false,
         }
     }
 }
@@ -328,6 +338,52 @@ impl ConfigStore {
         }
         self.save_history(&items)
     }
+
+    pub fn load_mcp_policy(&self) -> Result<crate::mcp::McpPolicy> {
+        self.read_json("mcp.json")
+    }
+
+    pub fn save_mcp_policy(&self, policy: &crate::mcp::McpPolicy) -> Result<()> {
+        self.write_json("mcp.json", policy)
+    }
+}
+
+/// Resolves the canonical Navidog application data root directory.
+///
+/// Honors `NAVIDOG_DATA_DIR` when non-empty; otherwise falls back to the OS-standard
+/// application data directory shared by Navidog Desktop, CLI, and MCP Server.
+pub fn app_data_root() -> PathBuf {
+    if let Ok(explicit) = std::env::var("NAVIDOG_DATA_DIR") {
+        if !explicit.trim().is_empty() {
+            return PathBuf::from(explicit);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Navidog");
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join("Navidog");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("navidog");
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("navidog");
+        }
+    }
+    std::env::temp_dir().join("navidog")
 }
 
 #[cfg(test)]
@@ -385,5 +441,24 @@ mod tests {
         assert!(bounded[0].sql.ends_with("-- [truncated]"));
 
         let _ = fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn connection_config_defaults_read_only_and_production_to_false() {
+        let legacy_json = serde_json::json!({
+            "id": "legacy-1",
+            "name": "Legacy",
+            "dialect": "sqlite",
+            "host": "",
+            "port": 0,
+            "username": "",
+            "sqlitePath": "/tmp/a.db",
+            "savePassword": true,
+            "connectTimeoutSecs": 15,
+            "readTimeoutSecs": 60
+        });
+        let conn: ConnectionConfig = serde_json::from_value(legacy_json).unwrap();
+        assert!(!conn.read_only);
+        assert!(!conn.is_production);
     }
 }
