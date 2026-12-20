@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 
+mod tls;
+
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
-use native_tls::{Certificate, TlsConnector};
 use navidog_core::{ConnectionConfig, Dialect, SslMode};
 use navidog_db::{
     CellValue, CheckConstraintInfo, ColumnInfo, ConnectSecrets, DatabaseInfo, Driver,
@@ -13,7 +14,6 @@ use navidog_db::{
     SshTunnel, TableMetadata, TableReadRequest, build_order_by, build_row_change_sql,
     build_where_clause, quote_ident, quote_table,
 };
-use postgres_native_tls::MakeTlsConnector;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_postgres::types::{Kind, Type};
@@ -158,19 +158,7 @@ async fn connect_pg_client(spec: &PgConnectSpec, dbname: &str) -> Result<PgClien
             (client, task)
         }
         SslMode::Prefer | SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
-            let mut builder = TlsConnector::builder();
-            if matches!(spec.ssl_mode, SslMode::Prefer | SslMode::Require) {
-                builder.danger_accept_invalid_certs(true);
-            }
-            if !matches!(spec.ssl_mode, SslMode::VerifyFull) {
-                builder.danger_accept_invalid_hostnames(true);
-            }
-            if let Some(ca_path) = spec.ca_cert_path.as_deref().filter(|s| !s.is_empty()) {
-                let pem = std::fs::read(ca_path)
-                    .with_context(|| format!("failed to read SSL CA cert {ca_path}"))?;
-                builder.add_root_certificate(Certificate::from_pem(&pem)?);
-            }
-            let tls = MakeTlsConnector::new(builder.build()?);
+            let tls = tls::build_rustls_connector(spec.ssl_mode, spec.ca_cert_path.as_deref())?;
             match pg.connect(tls).await {
                 Ok((client, connection)) => {
                     let task = tokio::spawn(async move {

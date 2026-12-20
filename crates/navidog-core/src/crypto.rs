@@ -9,7 +9,7 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload, rand_core::RngCore};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +59,7 @@ impl std::fmt::Debug for Key {
 impl Key {
     pub fn random() -> Self {
         let mut bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut bytes);
+        getrandom::fill(&mut bytes).expect("OS RNG failed");
         Self(bytes)
     }
 
@@ -72,7 +72,9 @@ impl Key {
     }
 
     pub fn encrypt(&self, aad: &str, plaintext: &str) -> Secret {
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let mut nonce_bytes = [0u8; 24];
+        getrandom::fill(&mut nonce_bytes).expect("OS RNG failed");
+        let nonce = XNonce::from(nonce_bytes);
         let ct = self
             .cipher()
             .encrypt(
@@ -98,7 +100,7 @@ impl Key {
         let plain = self
             .cipher()
             .decrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::try_from(nonce.as_slice()).map_err(|_| CryptoError::Format)?,
                 Payload {
                     msg: &ct,
                     aad: aad.as_bytes(),
@@ -146,7 +148,7 @@ pub fn derive_master_key(
 /// Creates a new `CryptoMode::Master` metadata record and its derived key.
 pub fn new_master(password: &str) -> Result<(CryptoMode, Key), CryptoError> {
     let mut salt = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
+    getrandom::fill(&mut salt).expect("OS RNG failed");
     let key = derive_master_key(password, &salt, ARGON2_M_KIB, ARGON2_T, ARGON2_P)?;
     let check = key.encrypt("check", std::str::from_utf8(CHECK_PLAINTEXT).unwrap());
     let mode = CryptoMode::Master {
