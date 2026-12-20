@@ -143,7 +143,7 @@ A practical log of Native Shell (`nsh` v0.9.x) pitfalls encountered while buildi
 
 ## 11. CI, Packaging & Auto-Updater
 
-- **Pinning `nsh` CLI version**: `https://nsh.dev/install.sh` reads the `NSH_VERSION` environment variable (e.g. `NSH_VERSION="v0.10.0"`), **not** a `--version` CLI flag. On Windows, install with `irm https://nsh.dev/install.ps1 | iex`. From 0.8.x, `nsh update` upgrades the CLI one last time; after that, `nsh upgrade` upgrades NSH and `nsh update` only updates the app's nshm.
+- **Pinning `nsh` CLI version**: `https://nsh.dev/install.sh` reads the `NSH_VERSION` environment variable (e.g. `NSH_VERSION="v0.10.1"`), **not** a `--version` CLI flag. On Windows, install with `irm https://nsh.dev/install.ps1 | iex`. From 0.8.x, `nsh update` upgrades the CLI one last time; after that, `nsh upgrade` upgrades NSH and `nsh update` only updates the app's nshm.
 - **macOS packages need `--sign`**: From 0.10, `nsh package --target macos` leaves the `.app` unsigned and writes no update archive unless `--sign` is set. Pass `--sign -` for the previous ad-hoc signature, or a real identity for release signing.
 - **Stale `.nsh/rust/Cargo.lock` after upgrading `nsh`**: Generated `.nsh/rust/Cargo.lock` and `.nsh/rust-describe/Cargo.lock` can retain older `nsh-core` versions (e.g. `0.9.0` next to `0.10.0`) for nshms with open semver ranges such as `nsh-icon` (`nsh-core = ">=0.7"`), causing `E0308: mismatched types ... multiple different versions of crate nsh_core` during `nsh check` / `nsh test` / `nsh build`. Delete both lockfiles so `nsh` resolves a single `nsh-core` version.
 - **Linux dependencies**: Building `navidog-core` / `keyring` / `libdbus-sys` alongside GTK4 requires `libgtk-4-dev libglib2.0-dev libdbus-1-dev pkg-config`.
