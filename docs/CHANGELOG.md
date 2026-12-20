@@ -15,7 +15,7 @@
 
 - Highlight MCP client configuration snippets in Settings with a read-only editor.
 - Show the app icon on the Settings About page.
-- Build against Native Shell 0.10.0.
+- Build against Native Shell 0.10.1.
 - Focus the name field when opening New Group, rename, duplicate, save query, new snippet, and create database or schema.
 
 ### 🐛 Bug Fixes
