@@ -4,6 +4,7 @@ import {
   NavidogDataset,
   NavidogDb,
   NavidogMcp,
+  NavidogRedis,
   NavidogSchema,
   NavidogSql,
 } from "navidog-native";
@@ -40,6 +41,22 @@ import type {
   ParsedUriResult,
   QueryExecution,
   QueryResultSet,
+  RedisCommandResult,
+  RedisCreateKeyRequest,
+  RedisDbInfo,
+  RedisHashPage,
+  RedisKeyDetail,
+  RedisListPage,
+  RedisMonitorEvent,
+  RedisPubSubEvent,
+  RedisScanPage,
+  RedisServerInfo,
+  RedisSetPage,
+  RedisSlowlogEntry,
+  RedisStreamField,
+  RedisStreamGroupInfo,
+  RedisStreamPage,
+  RedisZSetPage,
   RowChange,
   SavedQueryFile,
   SchemaDiffPlan,
@@ -605,5 +622,243 @@ export const nativeApi = {
   },
   detectCliPath(): string | null {
     return NavidogMcp.detectCliPath();
+  },
+
+  // --- Redis Workbench ---
+  redisListDbs(connectionId: string): Promise<RedisDbInfo[]> {
+    return NavidogRedis.listDbs(connectionId);
+  },
+  redisScanKeys(
+    connectionId: string,
+    db: number,
+    cursor = "0",
+    pattern = "*",
+    keyType?: string | null,
+    count = 200,
+  ): Promise<RedisScanPage> {
+    return NavidogRedis.scanKeys(connectionId, db, cursor, pattern, keyType ?? null, count);
+  },
+  redisGetKeyDetail(connectionId: string, db: number, key: string): Promise<RedisKeyDetail> {
+    return NavidogRedis.getKeyDetail(connectionId, db, key);
+  },
+  redisCreateKey(connectionId: string, request: RedisCreateKeyRequest): Promise<void> {
+    return NavidogRedis.createKey(connectionId, request);
+  },
+  redisSetString(
+    connectionId: string,
+    db: number,
+    key: string,
+    value: string,
+    ttlSecs?: number | null,
+  ): Promise<void> {
+    return NavidogRedis.setString(connectionId, db, key, value, ttlSecs ?? null);
+  },
+  redisDeleteKeys(connectionId: string, db: number, keys: string[]): Promise<number> {
+    return NavidogRedis.deleteKeys(connectionId, db, keys);
+  },
+  redisRenameKey(
+    connectionId: string,
+    db: number,
+    oldKey: string,
+    newKey: string,
+  ): Promise<void> {
+    return NavidogRedis.renameKey(connectionId, db, oldKey, newKey);
+  },
+  redisSetTtl(connectionId: string, db: number, key: string, ttlSecs: number): Promise<void> {
+    return NavidogRedis.setTtl(connectionId, db, key, ttlSecs);
+  },
+  redisFlushDb(connectionId: string, db: number): Promise<void> {
+    return NavidogRedis.flushDb(connectionId, db);
+  },
+  redisHashScan(
+    connectionId: string,
+    db: number,
+    key: string,
+    cursor = "0",
+    pattern = "*",
+    count = 100,
+  ): Promise<RedisHashPage> {
+    return NavidogRedis.hashScan(connectionId, db, key, cursor, pattern, count);
+  },
+  redisHashSet(
+    connectionId: string,
+    db: number,
+    key: string,
+    field: string,
+    value: string,
+  ): Promise<void> {
+    return NavidogRedis.hashSet(connectionId, db, key, field, value);
+  },
+  redisHashDel(
+    connectionId: string,
+    db: number,
+    key: string,
+    fields: string[],
+  ): Promise<number> {
+    return NavidogRedis.hashDel(connectionId, db, key, fields);
+  },
+  redisListRange(
+    connectionId: string,
+    db: number,
+    key: string,
+    start = 0,
+    count = 100,
+  ): Promise<RedisListPage> {
+    return NavidogRedis.listRange(connectionId, db, key, start, count);
+  },
+  redisListPush(
+    connectionId: string,
+    db: number,
+    key: string,
+    value: string,
+    head = false,
+  ): Promise<void> {
+    return NavidogRedis.listPush(connectionId, db, key, value, head);
+  },
+  redisListSet(
+    connectionId: string,
+    db: number,
+    key: string,
+    index: number,
+    value: string,
+  ): Promise<void> {
+    return NavidogRedis.listSet(connectionId, db, key, index, value);
+  },
+  redisListRem(
+    connectionId: string,
+    db: number,
+    key: string,
+    value: string,
+    count = 1,
+  ): Promise<number> {
+    return NavidogRedis.listRem(connectionId, db, key, value, count);
+  },
+  redisSetScan(
+    connectionId: string,
+    db: number,
+    key: string,
+    cursor = "0",
+    pattern = "*",
+    count = 100,
+  ): Promise<RedisSetPage> {
+    return NavidogRedis.setScan(connectionId, db, key, cursor, pattern, count);
+  },
+  redisSetAdd(
+    connectionId: string,
+    db: number,
+    key: string,
+    members: string[],
+  ): Promise<number> {
+    return NavidogRedis.setAdd(connectionId, db, key, members);
+  },
+  redisSetRem(
+    connectionId: string,
+    db: number,
+    key: string,
+    members: string[],
+  ): Promise<number> {
+    return NavidogRedis.setRem(connectionId, db, key, members);
+  },
+  redisZSetRange(
+    connectionId: string,
+    db: number,
+    key: string,
+    offset = 0,
+    count = 100,
+    descending = false,
+  ): Promise<RedisZSetPage> {
+    return NavidogRedis.zsetRange(connectionId, db, key, offset, count, descending);
+  },
+  redisZSetAdd(
+    connectionId: string,
+    db: number,
+    key: string,
+    member: string,
+    score: number,
+  ): Promise<void> {
+    return NavidogRedis.zsetAdd(connectionId, db, key, member, score);
+  },
+  redisZSetRem(
+    connectionId: string,
+    db: number,
+    key: string,
+    members: string[],
+  ): Promise<number> {
+    return NavidogRedis.zsetRem(connectionId, db, key, members);
+  },
+  redisStreamRange(
+    connectionId: string,
+    db: number,
+    key: string,
+    cursor?: string | null,
+    count = 100,
+    reverse = true,
+  ): Promise<RedisStreamPage> {
+    return NavidogRedis.streamRange(connectionId, db, key, cursor ?? null, count, reverse);
+  },
+  redisStreamAdd(
+    connectionId: string,
+    db: number,
+    key: string,
+    fields: RedisStreamField[],
+    id?: string | null,
+  ): Promise<string> {
+    return NavidogRedis.streamAdd(connectionId, db, key, id ?? null, fields);
+  },
+  redisStreamDel(
+    connectionId: string,
+    db: number,
+    key: string,
+    ids: string[],
+  ): Promise<number> {
+    return NavidogRedis.streamDel(connectionId, db, key, ids);
+  },
+  redisStreamGroups(
+    connectionId: string,
+    db: number,
+    key: string,
+  ): Promise<RedisStreamGroupInfo[]> {
+    return NavidogRedis.streamGroups(connectionId, db, key);
+  },
+  redisExecuteCommands(
+    connectionId: string,
+    db: number,
+    script: string,
+  ): Promise<RedisCommandResult[]> {
+    return NavidogRedis.executeCommands(connectionId, db, script);
+  },
+  redisServerInfo(connectionId: string): Promise<RedisServerInfo> {
+    return NavidogRedis.serverInfo(connectionId);
+  },
+  redisSlowlogGet(connectionId: string, count = 64): Promise<RedisSlowlogEntry[]> {
+    return NavidogRedis.slowlogGet(connectionId, count);
+  },
+  redisSlowlogReset(connectionId: string): Promise<void> {
+    return NavidogRedis.slowlogReset(connectionId);
+  },
+  redisPublish(connectionId: string, channel: string, message: string): Promise<number> {
+    return NavidogRedis.publish(connectionId, channel, message);
+  },
+  redisStartPubSub(
+    streamId: string,
+    connectionId: string,
+    channels: string[],
+    patterns: string[],
+    onEvent: (event: RedisPubSubEvent) => void,
+  ): Promise<void> {
+    return NavidogRedis.startPubsub(streamId, connectionId, channels, patterns, onEvent);
+  },
+  redisStopPubSub(streamId: string): void {
+    NavidogRedis.stopPubsub(streamId);
+  },
+  redisStartMonitor(
+    streamId: string,
+    connectionId: string,
+    onEvent: (event: RedisMonitorEvent) => void,
+  ): Promise<void> {
+    return NavidogRedis.startMonitor(streamId, connectionId, onEvent);
+  },
+  redisStopMonitor(streamId: string): void {
+    NavidogRedis.stopMonitor(streamId);
   },
 };
