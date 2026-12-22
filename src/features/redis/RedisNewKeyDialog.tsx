@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button, ErrorBanner, Field, ModalDialog, Select } from "../../components";
 import { nativeApi } from "../../lib/native";
@@ -7,6 +7,7 @@ export interface RedisNewKeyDialogProps {
   open: boolean;
   connectionId: string;
   db: number;
+  initialPrefix?: string;
   onClose: () => void;
   onCreated: (key: string) => void;
 }
@@ -21,6 +22,14 @@ export function RedisNewKeyDialog(props: RedisNewKeyDialogProps) {
   const value = signal("");
   const saving = signal(false);
   const error = signal<string | null>(null);
+
+  effect(() => {
+    if (!props.open) return;
+    error.set(null);
+    if (props.initialPrefix) {
+      keyName.set(props.initialPrefix);
+    }
+  });
 
   const needsField = () => keyType() === "hash" || keyType() === "stream";
   const needsScore = () => keyType() === "zset";

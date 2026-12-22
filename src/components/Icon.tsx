@@ -13,6 +13,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CircleCheck,
   Clock,
   Code,
@@ -26,6 +28,7 @@ import {
   FileCode,
   FileText,
   Folder,
+  FolderOpen,
   Funnel,
   Globe,
   HardDrive,
@@ -81,6 +84,8 @@ export type IconName =
   | "chevron-down"
   | "chevron-left"
   | "chevron-up"
+  | "chevrons-up-down"
+  | "chevrons-down-up"
   | "search"
   | "filter"
   | "play"
@@ -99,6 +104,7 @@ export type IconName =
   | "edit"
   | "copy"
   | "folder"
+  | "folder-open"
   | "file-code"
   | "sparkles"
   | "wrench"
@@ -150,6 +156,8 @@ const LUCIDE_MAP: Record<IconName, string> = {
   "chevron-down": ChevronDown,
   "chevron-left": ChevronLeft,
   "chevron-up": ChevronUp,
+  "chevrons-up-down": ChevronsUpDown,
+  "chevrons-down-up": ChevronsDownUp,
   search: Search,
   filter: Funnel,
   play: Play,
@@ -168,6 +176,7 @@ const LUCIDE_MAP: Record<IconName, string> = {
   edit: Pencil,
   copy: Copy,
   folder: Folder,
+  "folder-open": FolderOpen,
   "file-code": FileCode,
   sparkles: Sparkles,
   wrench: Wrench,
