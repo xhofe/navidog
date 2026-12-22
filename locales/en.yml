@@ -733,6 +733,25 @@ redis:
   pubsub: Pub/Sub
   monitor: Monitor
   select_db: Select Redis database
+  query_mode: Query Mode
+  mode_contains: "Contains (*)"
+  mode_prefix: "Prefix (a*)"
+  mode_exact: Exact
+  mode_regex: Regex
+  placeholder_contains: "Filter keys… (Enter to scan)"
+  placeholder_prefix: "Key prefix, e.g. user: (Enter to scan)"
+  placeholder_exact: "Exact key name (Enter to open)"
+  placeholder_regex: "Regex pattern, e.g. ^user:[0-9]+$"
+  ttl_filter: TTL Filter
+  ttl_all: "TTL: All"
+  ttl_expiring: With TTL
+  ttl_persistent: No Expiry
+  ttl_under_5m: TTL < 5m
+  ttl_under_1h: TTL < 1h
+  sort_keys: Sort Keys
+  sort_name_asc: Name A→Z
+  sort_name_desc: Name Z→A
+  sort_ttl_asc: TTL Shortest
   key_pattern_placeholder: "Key pattern (e.g. user:*)"
   scan: Scan
   new_key: New Key

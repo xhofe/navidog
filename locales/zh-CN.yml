@@ -733,6 +733,25 @@ redis:
   pubsub: 发布/订阅
   monitor: 实时监控
   select_db: 选择 Redis 数据库
+  query_mode: 查询模式
+  mode_contains: "包含 (*)"
+  mode_prefix: "前缀 (a*)"
+  mode_exact: 精确
+  mode_regex: 正则
+  placeholder_contains: "按关键词过滤键…（回车扫描服务端）"
+  placeholder_prefix: "键前缀，如 user:（回车扫描）"
+  placeholder_exact: "输入完整键名（回车直接打开）"
+  placeholder_regex: "正则表达式，如 ^user:[0-9]+$"
+  ttl_filter: TTL 筛选
+  ttl_all: "TTL：全部"
+  ttl_expiring: 有过期时间
+  ttl_persistent: 永不过期
+  ttl_under_5m: 5 分钟内过期
+  ttl_under_1h: 1 小时内过期
+  sort_keys: 键排序
+  sort_name_asc: 名称 A→Z
+  sort_name_desc: 名称 Z→A
+  sort_ttl_asc: TTL 最短优先
   key_pattern_placeholder: "键匹配模式（例如 user:*）"
   scan: 扫描
   new_key: 新建键

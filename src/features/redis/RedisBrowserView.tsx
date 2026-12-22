@@ -17,6 +17,7 @@ import {
   Spinner,
   TextInput,
 } from "../../components";
+import { createDebouncedSearch } from "../../lib/debounce";
 import {
   nativeApi,
   type RedisKeyDetail,
@@ -37,10 +38,15 @@ import { RedisNewKeyDialog } from "./RedisNewKeyDialog";
 import { RedisStringEditor } from "./RedisStringEditor";
 import {
   buildKeyPrefixTree,
+  buildScanMatchPattern,
   collectFolderIds,
+  filterAndSortKeys,
   formatBytes,
   typeBadgeTone,
+  type RedisKeySort,
   type RedisKeyTreeMeta,
+  type RedisQueryMode,
+  type RedisTtlFilter,
 } from "./redisUtils";
 
 export interface RedisBrowserViewProps {
@@ -53,8 +59,15 @@ const TYPE_FILTERS = ["all", "string", "hash", "list", "set", "zset", "stream"] 
 /** Split-pane Redis Key Browser with prefix tree / flat list, SCAN pagination, and 6-type editors. */
 export function RedisBrowserView(props: RedisBrowserViewProps) {
   const activeDb = signal(props.initialDb ?? 0);
-  const pattern = signal("*");
+  const {
+    value: keyword,
+    debounced: debouncedKeyword,
+    set: setKeywordDebounced,
+  } = createDebouncedSearch(100);
+  const queryMode = signal<RedisQueryMode>("contains");
   const typeFilter = signal<string>("all");
+  const ttlFilter = signal<RedisTtlFilter>("all");
+  const keySort = signal<RedisKeySort>("name-asc");
   const viewMode = signal<"tree" | "flat">("tree");
   const keys = signal<RedisKeyEntry[]>([]);
   const cursor = signal("0");
@@ -62,6 +75,7 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
   const dbSize = signal<number | null>(null);
   const scanning = signal(false);
   const scanError = signal<string | null>(null);
+  let lastScannedKeyword = "";
 
   const selectedKey = signal<string | null>(null);
   const keyDetail = signal<RedisKeyDetail | null>(null);
@@ -89,6 +103,30 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
       .map(([k]) => k),
   );
 
+  const filteredResult = computed(() =>
+    filterAndSortKeys(keys(), {
+      keyword: debouncedKeyword(),
+      mode: queryMode(),
+      ttlFilter: ttlFilter(),
+      sort: keySort(),
+    }),
+  );
+  const visibleKeys = computed(() => filteredResult().items);
+  const regexError = computed(() => filteredResult().regexError);
+
+  const searchPlaceholder = computed(() => {
+    switch (queryMode()) {
+      case "prefix":
+        return t("redis.placeholder_prefix");
+      case "exact":
+        return t("redis.placeholder_exact");
+      case "regex":
+        return t("redis.placeholder_regex");
+      default:
+        return t("redis.placeholder_contains");
+    }
+  });
+
   // Sync db when parent prop changes (e.g. clicking db2 in NavigatorTree).
   effect(() => {
     const nextDb = props.initialDb ?? 0;
@@ -100,12 +138,44 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
   const runScan = async (reset: boolean) => {
     scanning.set(true);
     scanError.set(null);
+    const kw = keyword().trim();
+    const mode = queryMode();
     try {
+      // Exact mode: instant O(1) direct lookup without scanning the whole keyspace.
+      if (reset && mode === "exact" && kw) {
+        lastScannedKeyword = kw;
+        try {
+          const detail = await nativeApi.redisGetKeyDetail(props.connectionId, activeDb(), kw);
+          keys.set([{ key: detail.key, keyType: detail.keyType, ttl: detail.ttl }]);
+          selectedKey.set(detail.key);
+          keyDetail.set(detail);
+          ttlDraft.set(String(detail.ttl));
+          detailError.set(null);
+          cursor.set("0");
+          finished.set(true);
+          checkedKeys.set({});
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/not exist|not found|none/i.test(msg)) {
+            keys.set([]);
+            selectedKey.set(null);
+            keyDetail.set(null);
+            cursor.set("0");
+            finished.set(true);
+          } else {
+            scanError.set(msg);
+          }
+        }
+        return;
+      }
+
+      const matchPattern = buildScanMatchPattern(kw, mode);
+      if (reset) lastScannedKeyword = kw;
       const page = await nativeApi.redisScanKeys(
         props.connectionId,
         activeDb(),
         reset ? "0" : cursor(),
-        pattern() || "*",
+        matchPattern,
         typeFilter() === "all" ? null : typeFilter(),
         200,
       );
@@ -117,10 +187,9 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
       }
       if (reset) {
         checkedKeys.set({});
-        // Auto-expand matching folders when filtering with a specific pattern
+        // Auto-expand matching folders when filtering with a non-empty keyword
         // so search hits are never hidden inside collapsed namespaces.
-        const activePat = (pattern() || "*").trim();
-        if (activePat && activePat !== "*") {
+        if (kw && kw !== "*") {
           const tmpMeta = new Map<string, RedisKeyTreeMeta>();
           const items = buildKeyPrefixTree(page.keys, keySeparator(), tmpMeta);
           treeExpanded.set(collectFolderIds(items));
@@ -130,6 +199,14 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
       scanError.set(err instanceof Error ? err.message : String(err));
     } finally {
       scanning.set(false);
+    }
+  };
+
+  const handleKeywordChange = (next: string) => {
+    setKeywordDebounced(next);
+    // Clearing a previously filtered search immediately restores the full keyspace.
+    if (next.trim() === "" && lastScannedKeyword !== "") {
+      void runScan(true);
     }
   };
 
@@ -158,6 +235,23 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     selectedKey.set(null);
     keyDetail.set(null);
     void runScan(true);
+  });
+
+  // Auto-expand matching folders when narrowing keys locally by keyword or TTL.
+  let lastExpandedFilter = "";
+  effect(() => {
+    const kw = debouncedKeyword().trim();
+    const mode = queryMode();
+    const ttl = ttlFilter();
+    const filterKey = `${kw}|${mode}|${ttl}`;
+    if (filterKey === lastExpandedFilter) return;
+    lastExpandedFilter = filterKey;
+    if (!kw && ttl === "all") return;
+    const items = visibleKeys();
+    if (items.length === 0) return;
+    const tmpMeta = new Map<string, RedisKeyTreeMeta>();
+    const tree = buildKeyPrefixTree(items, keySeparator(), tmpMeta);
+    treeExpanded.set(collectFolderIds(tree));
   });
 
   const handleSaveTtl = async () => {
@@ -254,14 +348,32 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
               }
             />
           </View>
+          <View class="w-28">
+            <Select
+              accessibilityLabel={t("redis.query_mode")}
+              value={queryMode()}
+              onChange={(v) => {
+                const next = (v ?? "contains") as RedisQueryMode;
+                queryMode.set(next);
+                if (keyword().trim()) {
+                  void runScan(true);
+                }
+              }}
+              options={[
+                { value: "contains", label: t("redis.mode_contains") },
+                { value: "prefix", label: t("redis.mode_prefix") },
+                { value: "exact", label: t("redis.mode_exact") },
+                { value: "regex", label: t("redis.mode_regex") },
+              ]}
+            />
+          </View>
           <SearchInput
-            value={pattern()}
-            onChange={(v) => pattern.set(v)}
+            value={keyword()}
+            onChange={handleKeywordChange}
             onSubmit={() => void runScan(true)}
-            placeholder={t("redis.key_pattern_placeholder")}
-            class="w-52"
+            placeholder={searchPlaceholder()}
+            class="w-56"
           />
-          <Button variant="outline" size="xs" label={t("redis.scan")} onPress={() => void runScan(true)} />
           <RefreshButton
             loading={scanning()}
             accessibilityLabel={t("common.refresh")}
@@ -341,11 +453,39 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
               onPress={() => deleteConfirmKeys.set(checkedList())}
             />
           </If>
+          <View class="w-28">
+            <Select
+              accessibilityLabel={t("redis.ttl_filter")}
+              value={ttlFilter()}
+              onChange={(v) => ttlFilter.set((v ?? "all") as RedisTtlFilter)}
+              options={[
+                { value: "all", label: t("redis.ttl_all") },
+                { value: "expiring", label: t("redis.ttl_expiring") },
+                { value: "persistent", label: t("redis.ttl_persistent") },
+                { value: "under5m", label: t("redis.ttl_under_5m") },
+                { value: "under1h", label: t("redis.ttl_under_1h") },
+              ]}
+            />
+          </View>
+          <View class="w-28">
+            <Select
+              accessibilityLabel={t("redis.sort_keys")}
+              value={keySort()}
+              onChange={(v) => keySort.set((v ?? "name-asc") as RedisKeySort)}
+              options={[
+                { value: "name-asc", label: t("redis.sort_name_asc") },
+                { value: "name-desc", label: t("redis.sort_name_desc") },
+                { value: "ttl-asc", label: t("redis.sort_ttl_asc") },
+              ]}
+            />
+          </View>
           <Badge
             label={
-              dbSize() !== null
-                ? `${keys().length} / ${dbSize()}`
-                : `${keys().length}`
+              visibleKeys().length !== keys().length
+                ? `${visibleKeys().length} / ${keys().length}`
+                : dbSize() !== null
+                  ? `${keys().length} / ${dbSize()}`
+                  : `${keys().length}`
             }
             tone="neutral"
           />
@@ -359,7 +499,7 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
         </View>
       </View>
 
-      <If when={scanError()}>
+      <If when={scanError() || regexError()}>
         {(msg) => (
           <View class="px-3 pt-2">
             <ErrorBanner message={msg()} variant="box" />
@@ -371,7 +511,7 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
       <ResizablePanelGroup axis="horizontal" class="min-h-0 flex-1">
         <ResizablePanel size={300} minSize={200}>
           <RedisKeyListPane
-            keys={keys()}
+            keys={visibleKeys()}
             viewMode={viewMode()}
             keySeparator={keySeparator()}
             selectedKey={selectedKey()}
@@ -390,7 +530,9 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
             onPersistKey={(key) => void handlePersistKey(key)}
             onDeleteKeys={(targets) => deleteConfirmKeys.set(targets)}
             onFilterPrefix={(prefixPat) => {
-              pattern.set(prefixPat);
+              const cleaned = prefixPat.replace(/\*+$/, "");
+              queryMode.set("prefix");
+              setKeywordDebounced(cleaned);
               void runScan(true);
             }}
             onNewKeyWithPrefix={(prefix) => {
