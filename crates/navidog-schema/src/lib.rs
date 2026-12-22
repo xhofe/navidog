@@ -280,7 +280,7 @@ fn using_method_clause(dialect: Dialect, method: Option<&str>) -> String {
     }
     match dialect {
         Dialect::Postgres | Dialect::MySql | Dialect::MariaDb => format!(" USING {m}"),
-        Dialect::Sqlite => String::new(),
+        Dialect::Sqlite | Dialect::Redis => String::new(),
     }
 }
 
@@ -480,7 +480,7 @@ fn format_create_trigger_sql(
     };
     let target = quote_table(dialect, schema, table);
     let trig_name = match dialect {
-        Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => {
+        Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite | Dialect::Redis => {
             quote_table(dialect, schema, &trig.name)
         }
         Dialect::Postgres => quote_ident(dialect, &trig.name),
@@ -511,6 +511,9 @@ fn format_check_clause(dialect: Dialect, chk: &CheckConstraintInfo) -> Option<St
 
 /// Builds complete `CREATE TABLE`, owner, index, comment, and trigger DDL for a table draft.
 pub fn build_create_table_sql(draft: &TableDraft) -> Result<Vec<String>> {
+    if draft.dialect == Dialect::Redis {
+        bail!("SQL table DDL is not supported for Redis connections");
+    }
     if draft.name.trim().is_empty() {
         bail!("table name cannot be empty");
     }
@@ -679,6 +682,7 @@ pub fn diff_table_draft(
         Dialect::Sqlite => diff_sqlite(old, after),
         Dialect::MySql | Dialect::MariaDb => diff_mysql(old, after),
         Dialect::Postgres => diff_postgres(old, after),
+        Dialect::Redis => bail!("schema diffing is only supported for relational SQL databases"),
     }
 }
 
@@ -1393,7 +1397,7 @@ fn diff_indexes(
                         quote_ident(dialect, &idx.name)
                     ));
                 }
-                Dialect::Postgres | Dialect::Sqlite => {
+                Dialect::Postgres | Dialect::Sqlite | Dialect::Redis => {
                     out.push(format!(
                         "DROP INDEX IF EXISTS {};",
                         quote_table(dialect, schema, &idx.name)
@@ -1460,7 +1464,7 @@ fn diff_foreign_keys(
                         quote_ident(dialect, &fk.name)
                     ));
                 }
-                Dialect::Sqlite => {}
+                Dialect::Sqlite | Dialect::Redis => {}
             }
         }
     }
@@ -1492,7 +1496,7 @@ fn diff_triggers(
                         quote_ident(dialect, &trig.name)
                     ));
                 }
-                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => {
+                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite | Dialect::Redis => {
                     out.push(format!(
                         "DROP TRIGGER IF EXISTS {};",
                         quote_table(dialect, schema, &trig.name)
@@ -1541,7 +1545,7 @@ fn diff_checks(
                         quote_ident(dialect, &chk.name)
                     ));
                 }
-                Dialect::Sqlite => {}
+                Dialect::Sqlite | Dialect::Redis => {}
             }
         }
     }

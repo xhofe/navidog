@@ -427,7 +427,7 @@ async fn run(cli: Cli) -> AppResult<()> {
                     Ok(v) => json!({ "ok": true, "mode": v.mode, "locked": v.locked, "secretCount": v.secret_count }),
                     Err(e) => json!({ "ok": false, "error": e.to_string() }),
                 },
-                "drivers": ["mysql", "mariadb", "postgres", "sqlite"],
+                "drivers": ["mysql", "mariadb", "postgres", "sqlite", "redis"],
             });
 
             if json {
@@ -476,7 +476,7 @@ async fn run(cli: Cli) -> AppResult<()> {
                         report["vault"]["error"].as_str().unwrap_or("unreadable")
                     );
                 }
-                println!("Native drivers:   mysql, mariadb, postgres, sqlite");
+                println!("Native drivers:   mysql, mariadb, postgres, sqlite, redis");
             }
             Ok(())
         }
@@ -488,7 +488,8 @@ async fn run(cli: Cli) -> AppResult<()> {
                     { "dialect": "mysql", "displayName": "MySQL", "transactions": true, "sshTunnel": true, "ssl": true },
                     { "dialect": "mariadb", "displayName": "MariaDB", "transactions": true, "sshTunnel": true, "ssl": true },
                     { "dialect": "postgres", "displayName": "PostgreSQL", "transactions": true, "sshTunnel": true, "ssl": true },
-                    { "dialect": "sqlite", "displayName": "SQLite", "transactions": true, "sshTunnel": false, "ssl": false }
+                    { "dialect": "sqlite", "displayName": "SQLite", "transactions": true, "sshTunnel": false, "ssl": false },
+                    { "dialect": "redis", "displayName": "Redis", "transactions": false, "sshTunnel": true, "ssl": true }
                 ],
                 "mcp": {
                     "transports": ["stdio", "streamable-http"],
@@ -511,6 +512,7 @@ async fn run(cli: Cli) -> AppResult<()> {
                     vec!["MariaDB".into(), "native".into(), "yes".into(), "yes / yes".into()],
                     vec!["PostgreSQL".into(), "native".into(), "yes".into(), "yes / yes".into()],
                     vec!["SQLite".into(), "native".into(), "yes".into(), "n/a".into()],
+                    vec!["Redis".into(), "native".into(), "no".into(), "yes / yes".into()],
                 ];
                 print_table(&headers, &rows);
                 println!(

@@ -208,11 +208,22 @@ pub async fn build_system_prompt(
     input: &PromptContextInput<'_>,
     session: Option<&dyn Session>,
 ) -> String {
+    let is_redis = input
+        .connection
+        .is_some_and(|c| c.dialect == Dialect::Redis);
     let mut out = String::new();
-    out.push_str(
-        "You are Navidog AI, an expert relational database assistant embedded inside the Navidog desktop database workbench.\n\
-         Respond clearly and concisely in the user's language. Put executable SQL inside fenced ```sql code blocks.\n",
-    );
+    if is_redis {
+        out.push_str(
+            "You are Navidog AI, an expert Redis and database assistant embedded inside the Navidog desktop workbench.\n\
+             Respond clearly and concisely in the user's language. Put executable Redis CLI commands inside fenced ```redis code blocks.\n\
+             Prefer non-blocking SCAN/HSCAN/SSCAN/ZSCAN over KEYS * in production.\n",
+        );
+    } else {
+        out.push_str(
+            "You are Navidog AI, an expert relational database assistant embedded inside the Navidog desktop database workbench.\n\
+             Respond clearly and concisely in the user's language. Put executable SQL inside fenced ```sql code blocks.\n",
+        );
+    }
 
     match input.mode {
         AiMode::Ask => {
@@ -304,6 +315,25 @@ pub async fn build_system_prompt(
         );
         return out;
     };
+
+    if conn.dialect == Dialect::Redis {
+        if let Ok(dbs) = sess.list_databases().await {
+            let non_empty: Vec<String> = dbs
+                .into_iter()
+                .filter(|d| d.charset.as_deref() != Some("0 keys"))
+                .take(16)
+                .map(|d| format!("- `{}` ({})", d.name, d.charset.unwrap_or_default()))
+                .collect();
+            if !non_empty.is_empty() {
+                out.push_str("\n## Redis Keyspace Summary\n");
+                for line in non_empty {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+        }
+        return out;
+    }
 
     // Preload detailed metadata for explicitly `@`-mentioned tables and up to 4 SQL-referenced tables.
     let mut detailed_names = HashSet::new();

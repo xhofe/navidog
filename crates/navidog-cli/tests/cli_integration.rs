@@ -48,7 +48,9 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
         .unwrap();
     assert!(out.status.success());
     let caps: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(caps["nativeDirectDialects"].as_array().unwrap().len(), 4);
+    let dialects = caps["nativeDirectDialects"].as_array().unwrap();
+    assert_eq!(dialects.len(), 5);
+    assert!(dialects.iter().any(|d| d["dialect"] == "redis"));
 
     // 3. Default central policy is read-only -> CREATE TABLE blocked even with --allow-writes --allow-dangerous-sql
     let out = Command::new(navidog_bin())
