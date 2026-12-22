@@ -851,18 +851,46 @@ test("Redis prefix tree, URI parsing, and New Connection Redis wizard work end-t
 test("AutoScrollView sticks to bottom on append and toggles floating jump-to-bottom button", async () => {
   // 1. Pure state machine edge-case checks
   const st = createAutoScrollState();
-  // Viewport 200, short content 120 -> fits without overflow, stays sticky, button hidden
-  let tr = applyLayoutChange(st, { viewportHeight: 200, contentHeight: 120 });
-  assert(!tr.showButton && tr.scrollToY === null && st.stickyToBottom, "short content hides button");
+  // Initial layout with overflowing content snaps immediately without startup animation
+  let tr = applyLayoutChange(st, { viewportHeight: 200, contentHeight: 320 });
+  assert(
+    !tr.showButton && tr.scrollToY === 120 && !tr.animated && st.stickyToBottom,
+    "initial overflow snaps to bottom without animation",
+  );
+  st.scrollOffsetY = 120;
 
-  // Content grows to 420 while sticky -> auto-scrolls to 220, button stays hidden
+  // Subsequent content growth while sticky -> smoothly scrolls to 220, button stays hidden
   tr = applyLayoutChange(st, { contentHeight: 420 });
-  assert(!tr.showButton && tr.scrollToY === 220 && st.stickyToBottom, "growing content auto-scrolls");
+  assert(
+    !tr.showButton && tr.scrollToY === 220 && tr.animated && st.stickyToBottom,
+    "growing content smoothly auto-scrolls",
+  );
+  st.programmaticScroll = true;
+  st.programmaticTargetY = 220;
+
+  // Duplicate layout/scroll for the exact same target does not restart the animation
+  tr = applyLayoutChange(st, { contentHeight: 420 });
+  assert(!tr.showButton && tr.scrollToY === null, "same target skips duplicate scrollTo");
+  st.programmaticScroll = false;
+  st.programmaticTargetY = null;
   st.scrollOffsetY = 220;
 
-  // Content grows further via onScroll before onLayout -> still sticky, scrolls to 300
+  // Viewport resize tracks 1:1 without animation lag
+  tr = applyLayoutChange(st, { viewportHeight: 180 });
+  assert(
+    !tr.showButton && tr.scrollToY === 240 && !tr.animated && st.stickyToBottom,
+    "viewport resize snaps without animation",
+  );
+  st.scrollOffsetY = 240;
+
+  // Restore viewport to 200, then content grows via onScroll before onLayout -> still sticky, animated scroll to 300
+  applyLayoutChange(st, { viewportHeight: 200 });
+  st.scrollOffsetY = 220;
   tr = applyScrollEvent(st, { offsetY: 220, contentHeight: 500, viewportHeight: 200 });
-  assert(!tr.showButton && tr.scrollToY === 300 && st.stickyToBottom, "content growth keeps stickiness");
+  assert(
+    !tr.showButton && tr.scrollToY === 300 && tr.animated && st.stickyToBottom,
+    "content growth via onScroll keeps stickiness and animates",
+  );
   st.scrollOffsetY = 300;
 
   // User scrolls up away from bottom -> detaches and shows floating button

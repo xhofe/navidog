@@ -78,4 +78,4 @@ Every screen's state transitions are verified in both light and dark appearance:
 - **Object Designers & Maintenance**:
   - Unsaved dirty dot in tab header (`120ms`), `<RefreshButton />` reload, live SQL diff preview, and maintenance output log.
 - **Auto-Scroll Streams (AI Assistant, Redis Console/Monitor/PubSub, Query Messages)**:
-  - Instant stick-to-bottom tracking when pinned at the end during streaming/appends; floating circular scroll-to-bottom button (`AutoScrollView`) fades and rises in (`160ms` ease-out via `createMotion`, instant under `reduceMotion()`) when scrolled up with content below, and smooth-scrolls back to the bottom on press.
+  - Smooth animated stick-to-bottom scrolling when new content arrives while pinned at the end (snapping immediately on initial mount, conversation switches, viewport resizes, and under `reduceMotion()`); floating circular scroll-to-bottom button (`AutoScrollView`) fades and rises in (`160ms` ease-out via `createMotion`, instant under `reduceMotion()`) when scrolled up with content below, and smooth-scrolls back to the bottom on press.

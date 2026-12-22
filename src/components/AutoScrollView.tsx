@@ -20,7 +20,7 @@ import { Icon } from "./Icon";
 
 const DEFAULT_BOTTOM_THRESHOLD = 24;
 const SUBPIXEL_EPS = 1;
-const PROGRAMMATIC_SCROLL_FALLBACK_MS = 500;
+const PROGRAMMATIC_SCROLL_FALLBACK_MS = 650;
 
 export interface AutoScrollState {
   viewportHeight: number;
@@ -28,11 +28,14 @@ export interface AutoScrollState {
   scrollOffsetY: number;
   stickyToBottom: boolean;
   programmaticScroll: boolean;
+  programmaticTargetY: number | null;
+  hasInitialLayout: boolean;
 }
 
 export interface AutoScrollTransition {
   showButton: boolean;
   scrollToY: number | null;
+  animated: boolean;
 }
 
 /** Pure scroll-state helpers kept separate from JSX so edge cases stay deterministic and unit-testable. */
@@ -43,6 +46,8 @@ export function createAutoScrollState(): AutoScrollState {
     scrollOffsetY: 0,
     stickyToBottom: true,
     programmaticScroll: false,
+    programmaticTargetY: null,
+    hasInitialLayout: false,
   };
 }
 
@@ -50,34 +55,61 @@ function computeMaxScrollY(state: AutoScrollState): number {
   return Math.max(0, state.contentHeight - state.viewportHeight);
 }
 
+function isAlreadyTargeting(state: AutoScrollState, targetY: number): boolean {
+  return (
+    state.programmaticScroll &&
+    state.programmaticTargetY !== null &&
+    Math.abs(state.programmaticTargetY - targetY) <= SUBPIXEL_EPS
+  );
+}
+
 export function applyLayoutChange(
   state: AutoScrollState,
   next: { viewportHeight?: number; contentHeight?: number },
   threshold = DEFAULT_BOTTOM_THRESHOLD,
 ): AutoScrollTransition {
+  const wasInitialized = state.hasInitialLayout;
+  const prevContentHeight = state.contentHeight;
   const prevMax = computeMaxScrollY(state);
+
   if (next.viewportHeight !== undefined) state.viewportHeight = next.viewportHeight;
   if (next.contentHeight !== undefined) state.contentHeight = next.contentHeight;
+  if (state.viewportHeight > 0 && state.contentHeight > 0) {
+    state.hasInitialLayout = true;
+  }
+
   const nextMax = computeMaxScrollY(state);
 
   if (nextMax <= threshold) {
     state.stickyToBottom = true;
     state.programmaticScroll = false;
-    return { showButton: false, scrollToY: null };
+    state.programmaticTargetY = null;
+    return { showButton: false, scrollToY: null, animated: false };
   }
 
   if (state.stickyToBottom) {
     const dist = Math.max(0, nextMax - state.scrollOffsetY);
     const shouldScroll = nextMax !== prevMax || dist > SUBPIXEL_EPS;
-    return { showButton: false, scrollToY: shouldScroll ? nextMax : null };
+    if (!shouldScroll || isAlreadyTargeting(state, nextMax)) {
+      return { showButton: false, scrollToY: null, animated: false };
+    }
+    const contentGrew =
+      next.contentHeight !== undefined &&
+      next.contentHeight > prevContentHeight + SUBPIXEL_EPS &&
+      nextMax > prevMax + SUBPIXEL_EPS;
+    return {
+      showButton: false,
+      scrollToY: nextMax,
+      animated: wasInitialized && contentGrew,
+    };
   }
 
   const dist = Math.max(0, nextMax - state.scrollOffsetY);
   if (dist <= threshold) {
     state.stickyToBottom = true;
-    return { showButton: false, scrollToY: null };
+    return { showButton: false, scrollToY: null, animated: false };
   }
-  return { showButton: true, scrollToY: null };
+  return { showButton: true, scrollToY: null, animated: false };
 }
 
 export function applyScrollEvent(
@@ -85,12 +117,16 @@ export function applyScrollEvent(
   event: { offsetY: number; contentHeight: number; viewportHeight: number },
   threshold = DEFAULT_BOTTOM_THRESHOLD,
 ): AutoScrollTransition {
+  const wasInitialized = state.hasInitialLayout;
   const prevY = state.scrollOffsetY;
   const prevMax = computeMaxScrollY(state);
 
   state.scrollOffsetY = event.offsetY;
   state.contentHeight = event.contentHeight;
   state.viewportHeight = event.viewportHeight;
+  if (state.viewportHeight > 0 && state.contentHeight > 0) {
+    state.hasInitialLayout = true;
+  }
 
   const nextMax = computeMaxScrollY(state);
   const dist = Math.max(0, nextMax - event.offsetY);
@@ -98,17 +134,19 @@ export function applyScrollEvent(
   if (nextMax <= threshold || dist <= threshold) {
     state.stickyToBottom = true;
     state.programmaticScroll = false;
-    return { showButton: false, scrollToY: null };
+    state.programmaticTargetY = null;
+    return { showButton: false, scrollToY: null, animated: false };
   }
 
   if (state.programmaticScroll) {
     // User scrolled upward mid-animation -> interrupt programmatic jump immediately.
     if (event.offsetY < prevY - SUBPIXEL_EPS) {
       state.programmaticScroll = false;
+      state.programmaticTargetY = null;
       state.stickyToBottom = false;
-      return { showButton: true, scrollToY: null };
+      return { showButton: true, scrollToY: null, animated: false };
     }
-    return { showButton: false, scrollToY: null };
+    return { showButton: false, scrollToY: null, animated: false };
   }
 
   if (state.stickyToBottom) {
@@ -116,13 +154,16 @@ export function applyScrollEvent(
     const scrolledUp = event.offsetY < prevY - SUBPIXEL_EPS;
     const maxGrew = nextMax > prevMax + SUBPIXEL_EPS;
     if (!scrolledUp && maxGrew) {
-      return { showButton: false, scrollToY: nextMax };
+      if (isAlreadyTargeting(state, nextMax)) {
+        return { showButton: false, scrollToY: null, animated: false };
+      }
+      return { showButton: false, scrollToY: nextMax, animated: wasInitialized };
     }
     state.stickyToBottom = false;
-    return { showButton: true, scrollToY: null };
+    return { showButton: true, scrollToY: null, animated: false };
   }
 
-  return { showButton: true, scrollToY: null };
+  return { showButton: true, scrollToY: null, animated: false };
 }
 
 export function applyScrollEnd(
@@ -130,13 +171,14 @@ export function applyScrollEnd(
   threshold = DEFAULT_BOTTOM_THRESHOLD,
 ): AutoScrollTransition {
   state.programmaticScroll = false;
+  state.programmaticTargetY = null;
   const nextMax = computeMaxScrollY(state);
   const dist = Math.max(0, nextMax - state.scrollOffsetY);
   if (nextMax <= threshold || dist <= threshold) {
     state.stickyToBottom = true;
-    return { showButton: false, scrollToY: null };
+    return { showButton: false, scrollToY: null, animated: false };
   }
-  return { showButton: !state.stickyToBottom, scrollToY: null };
+  return { showButton: !state.stickyToBottom, scrollToY: null, animated: false };
 }
 
 export interface AutoScrollViewProps {
@@ -212,7 +254,7 @@ function ScrollToBottomButton(props: {
 
 /**
  * Sticky-bottom vertical scroll container for streaming chats, command consoles, and live logs.
- * Keeps following newly appended content while pinned at the bottom, and displays a floating
+ * Smoothly follows newly appended content while pinned at the bottom, and displays a floating
  * scroll-to-bottom button whenever scrolled up with unread content below.
  */
 export function AutoScrollView(props: AutoScrollViewProps) {
@@ -246,14 +288,17 @@ export function AutoScrollView(props: AutoScrollViewProps) {
     const clampedY = Math.max(0, y);
     if (animated && !reduceMotion()) {
       state.programmaticScroll = true;
+      state.programmaticTargetY = clampedY;
       clearProgrammaticTimer();
       programmaticTimer = setTimeout(() => {
         state.programmaticScroll = false;
+        state.programmaticTargetY = null;
         programmaticTimer = null;
       }, PROGRAMMATIC_SCROLL_FALLBACK_MS);
       scrollRef.scrollTo({ y: clampedY, animated: true });
     } else {
       state.programmaticScroll = false;
+      state.programmaticTargetY = null;
       clearProgrammaticTimer();
       state.scrollOffsetY = clampedY;
       scrollRef.scrollTo({ y: clampedY, animated: false });
@@ -263,7 +308,7 @@ export function AutoScrollView(props: AutoScrollViewProps) {
   const applyTransition = (transition: AutoScrollTransition) => {
     setShowButton(transition.showButton);
     if (transition.scrollToY !== null) {
-      scrollToY(transition.scrollToY, false);
+      scrollToY(transition.scrollToY, transition.animated);
     }
   };
 
@@ -296,6 +341,7 @@ export function AutoScrollView(props: AutoScrollViewProps) {
   const handleScrollDragStart = () => {
     if (state.programmaticScroll) {
       state.programmaticScroll = false;
+      state.programmaticTargetY = null;
       clearProgrammaticTimer();
     }
   };
@@ -320,6 +366,8 @@ export function AutoScrollView(props: AutoScrollViewProps) {
     if (isInitial) return;
     state.stickyToBottom = true;
     state.programmaticScroll = false;
+    state.programmaticTargetY = null;
+    state.hasInitialLayout = false;
     clearProgrammaticTimer();
     setShowButton(false);
     const maxY = computeMaxScrollY(state);
