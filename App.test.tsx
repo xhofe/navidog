@@ -13,7 +13,9 @@ import { nativeApi } from "./src/lib/native";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 import {
   buildKeyPrefixTree,
+  buildScanMatchPattern,
   collectFolderIds,
+  filterAndSortKeys,
   formatTtl,
   parseRedisDbIndex,
   type RedisKeyTreeMeta,
@@ -734,6 +736,46 @@ test("Redis prefix tree, URI parsing, and New Connection Redis wizard work end-t
   assert(
     allFolders.length === 2 && allFolders.includes("dir:user") && allFolders.includes("dir:user:1001"),
     `expected 2 nested folder IDs, got ${allFolders.join(",")}`,
+  );
+
+  // Zedis-aligned query modes, keyword filtering, TTL filter, and sorting.
+  assert(buildScanMatchPattern("user", "contains") === "*user*", "contains mode wraps keyword");
+  assert(buildScanMatchPattern("user:*", "contains") === "user:*", "explicit glob preserved");
+  assert(buildScanMatchPattern("user:", "prefix") === "user:*", "prefix mode appends *");
+  assert(buildScanMatchPattern("user:1", "exact") === "user:1", "exact mode returns exact key");
+  assert(buildScanMatchPattern("^user:\\d+$", "regex") === "*", "regex mode scans * for client filter");
+
+  const sampleKeys = [
+    { key: "user:1001:name", keyType: "string", ttl: -1 },
+    { key: "user:1002:roles", keyType: "set", ttl: 120 },
+    { key: "cache:session:9", keyType: "hash", ttl: 30 },
+  ];
+  const byRegex = filterAndSortKeys(sampleKeys, {
+    keyword: "^user:\\d+:roles$",
+    mode: "regex",
+    ttlFilter: "all",
+    sort: "name-asc",
+  });
+  assert(byRegex.regexError === null && byRegex.items.length === 1, "regex filter should match 1 key");
+  assert(byRegex.items[0]?.key === "user:1002:roles", "regex filter should return user:1002:roles");
+
+  const badRegex = filterAndSortKeys(sampleKeys, {
+    keyword: "[unclosed",
+    mode: "regex",
+    ttlFilter: "all",
+    sort: "name-asc",
+  });
+  assert(badRegex.regexError !== null && badRegex.items.length === 0, "invalid regex returns error cleanly");
+
+  const expiringSorted = filterAndSortKeys(sampleKeys, {
+    keyword: "",
+    mode: "contains",
+    ttlFilter: "under5m",
+    sort: "ttl-asc",
+  });
+  assert(
+    expiringSorted.items.length === 2 && expiringSorted.items[0]?.key === "cache:session:9",
+    "TTL filter + ttl-asc sort should order shortest expiring key first",
   );
 
   // Native URI parser handles rediss:// with sentinel mode & DB index.
