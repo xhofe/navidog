@@ -1,6 +1,6 @@
 # Navidog CLI
 
-`navidog` is a standalone Rust command-line binary built on Navidog's pure-Rust database drivers (`MySQL`, `MariaDB`, `PostgreSQL`, and `SQLite`). It shares the same connection store (`connections.json`), encrypted secret vault (`secrets.enc.json`), and central permission policy (`mcp.json`) as Navidog Desktop and the Navidog MCP Server.
+`navidog` is a standalone Rust command-line binary built on Navidog's pure-Rust database drivers (`MySQL`, `MariaDB`, `PostgreSQL`, `SQLite`, and `Redis`). It shares the same connection store (`connections.json`), encrypted secret vault (`secrets.enc.json`), and central permission policy (`mcp.json`) as Navidog Desktop and the Navidog MCP Server.
 
 ## Installation
 

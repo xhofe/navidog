@@ -189,6 +189,7 @@ impl NavidogRedis {
         run_bg(async move { session.flush_db(db).await.map_err(|e| format!("{e:#}")) }).await
     }
 
+    /// Scans hash fields and values using `HSCAN`.
     pub async fn hash_scan(
         connection_id: String,
         db: u32,
@@ -208,6 +209,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Sets a field value in a Redis hash (`HSET`).
     pub async fn hash_set(
         connection_id: String,
         db: u32,
@@ -225,6 +227,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Deletes one or more fields from a Redis hash (`HDEL`).
     pub async fn hash_del(
         connection_id: String,
         db: u32,
@@ -241,6 +244,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Reads a slice of items from a Redis list (`LRANGE`).
     pub async fn list_range(
         connection_id: String,
         db: u32,
@@ -259,6 +263,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Pushes an element to the head (`LPUSH`) or tail (`RPUSH`) of a Redis list.
     pub async fn list_push(
         connection_id: String,
         db: u32,
@@ -276,6 +281,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Updates a Redis list element at the specified index (`LSET`).
     pub async fn list_set(
         connection_id: String,
         db: u32,
@@ -293,6 +299,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Removes matching elements from a Redis list (`LREM`).
     pub async fn list_rem(
         connection_id: String,
         db: u32,
@@ -310,6 +317,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Scans members of a Redis set using `SSCAN`.
     pub async fn set_scan(
         connection_id: String,
         db: u32,
@@ -329,6 +337,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Adds one or more members to a Redis set (`SADD`).
     pub async fn set_add(
         connection_id: String,
         db: u32,
@@ -345,6 +354,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Removes one or more members from a Redis set (`SREM`).
     pub async fn set_rem(
         connection_id: String,
         db: u32,
@@ -361,6 +371,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Reads a score-ordered slice of a Redis sorted set (`ZRANGE` / `ZREVRANGE`).
     pub async fn zset_range(
         connection_id: String,
         db: u32,
@@ -380,6 +391,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Adds or updates a scored member in a Redis sorted set (`ZADD`).
     pub async fn zset_add(
         connection_id: String,
         db: u32,
@@ -397,6 +409,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Removes one or more members from a Redis sorted set (`ZREM`).
     pub async fn zset_rem(
         connection_id: String,
         db: u32,
@@ -413,6 +426,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Reads paginated entries from a Redis stream (`XRANGE` / `XREVRANGE`).
     pub async fn stream_range(
         connection_id: String,
         db: u32,
@@ -432,6 +446,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Appends a new entry to a Redis stream (`XADD`).
     pub async fn stream_add(
         connection_id: String,
         db: u32,
@@ -453,6 +468,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Deletes one or more entries from a Redis stream by ID (`XDEL`).
     pub async fn stream_del(
         connection_id: String,
         db: u32,
@@ -469,6 +485,7 @@ impl NavidogRedis {
         .await
     }
 
+    /// Lists consumer groups attached to a Redis stream (`XINFO GROUPS`).
     pub async fn stream_groups(
         connection_id: String,
         db: u32,
