@@ -19,7 +19,10 @@ use crate::policy::{
     CliWriteFlags, EffectivePermission, PolicySnapshot, RuntimeEnvOverrides,
     contains_explain_analyze, contains_explicit_tx_control,
 };
-use crate::session::{SessionManager, TransactionState, open_driver_session, try_unlock_vault_from_env};
+use crate::session::{
+    SessionManager, TransactionState, open_driver_session, open_redis_session,
+    try_unlock_vault_from_env,
+};
 
 pub const DEFAULT_MAX_ROWS: usize = 100;
 pub const MAX_ALLOWED_ROWS: usize = 1000;
@@ -113,6 +116,12 @@ impl McpRuntime {
             "navidog_list_routines" => self.tool_list_routines(&snap, parse_args(raw_args)?).await,
             "navidog_get_routine_source" => {
                 self.tool_get_routine_source(&snap, parse_args(raw_args)?).await
+            }
+            "navidog_redis_scan_keys" => {
+                self.tool_redis_scan_keys(&snap, parse_args(raw_args)?).await
+            }
+            "navidog_redis_get_key" => {
+                self.tool_redis_get_key(&snap, parse_args(raw_args)?).await
             }
             "navidog_get_schema_context" => {
                 self.tool_get_schema_context(&snap, parse_args(raw_args)?).await
@@ -361,9 +370,10 @@ impl McpRuntime {
                 "mariadb" => Dialect::MariaDb,
                 "postgres" | "postgresql" | "pg" => Dialect::Postgres,
                 "sqlite" | "sqlite3" => Dialect::Sqlite,
+                "redis" | "valkey" => Dialect::Redis,
                 other => {
                     return Err(McpAppError::invalid_argument(format!(
-                        "unsupported dialect '{other}'; expected mysql, mariadb, postgres, or sqlite"
+                        "unsupported dialect '{other}'; expected mysql, mariadb, postgres, sqlite, or redis"
                     )));
                 }
             };
@@ -622,6 +632,59 @@ impl McpRuntime {
             "connectionId": conn.id,
             "connectionName": conn.name,
             "databases": filtered,
+        }))
+    }
+
+    async fn tool_redis_scan_keys(
+        &self,
+        snap: &PolicySnapshot,
+        args: RedisScanKeysArgs,
+    ) -> AppResult<Value> {
+        let conn = snap.resolve_connection(
+            args.connection_id.as_deref(),
+            args.connection_name.as_deref(),
+        )?;
+        let db = args.db.unwrap_or(conn.redis.db);
+        let db_name = format!("db{db}");
+        snap.ensure_database_allowed(conn, Some(&db_name))?;
+        let session = open_redis_session(conn, &self.vault).await?;
+        let cursor = args.cursor.as_deref().unwrap_or("0");
+        let pattern = args.pattern.as_deref().unwrap_or("*");
+        let count = args.count.unwrap_or(100).clamp(10, 500);
+        let page = session
+            .scan_keys(db, cursor, pattern, args.key_type.as_deref(), count)
+            .await
+            .map_err(|e| McpAppError::runtime(format!("redis scan failed: {e}")))?;
+        Ok(json!({
+            "connectionId": conn.id,
+            "connectionName": conn.name,
+            "db": db,
+            "page": page,
+        }))
+    }
+
+    async fn tool_redis_get_key(
+        &self,
+        snap: &PolicySnapshot,
+        args: RedisGetKeyArgs,
+    ) -> AppResult<Value> {
+        let conn = snap.resolve_connection(
+            args.connection_id.as_deref(),
+            args.connection_name.as_deref(),
+        )?;
+        let db = args.db.unwrap_or(conn.redis.db);
+        let db_name = format!("db{db}");
+        snap.ensure_database_allowed(conn, Some(&db_name))?;
+        let session = open_redis_session(conn, &self.vault).await?;
+        let detail = session
+            .get_key_detail(db, &args.key)
+            .await
+            .map_err(|e| McpAppError::runtime(format!("redis get_key failed: {e}")))?;
+        Ok(json!({
+            "connectionId": conn.id,
+            "connectionName": conn.name,
+            "db": db,
+            "detail": detail,
         }))
     }
 
@@ -1844,6 +1907,32 @@ pub struct DuplicateConnectionArgs {
     pub new_name: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RedisScanKeysArgs {
+    pub connection_id: Option<String>,
+    pub connection_name: Option<String>,
+    /// Logical Redis database index (default: connection's default DB).
+    pub db: Option<u32>,
+    /// SCAN cursor returned by the previous call (default: "0").
+    pub cursor: Option<String>,
+    /// Glob pattern passed to SCAN MATCH (default: "*").
+    pub pattern: Option<String>,
+    /// Optional Redis type filter (string, hash, list, set, zset, stream).
+    pub key_type: Option<String>,
+    /// Approximate keys per page (10..500, default 100).
+    pub count: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RedisGetKeyArgs {
+    pub connection_id: Option<String>,
+    pub connection_name: Option<String>,
+    /// Logical Redis database index (default: connection's default DB).
+    pub db: Option<u32>,
+    /// Exact Redis key name to inspect.
+    pub key: String,
+}
+
 /// Generates JSON schema objects for every built-in MCP tool via `rmcp::schemars`.
 pub fn tool_input_schema(tool_name: &str) -> Arc<serde_json::Map<String, Value>> {
     fn schema_of<T: JsonSchema>() -> Arc<serde_json::Map<String, Value>> {
@@ -1867,6 +1956,8 @@ pub fn tool_input_schema(tool_name: &str) -> Arc<serde_json::Map<String, Value>>
         "navidog_get_table_ddl" => schema_of::<TableTargetArgs>(),
         "navidog_list_routines" => schema_of::<ListRoutinesArgs>(),
         "navidog_get_routine_source" => schema_of::<GetRoutineSourceArgs>(),
+        "navidog_redis_scan_keys" => schema_of::<RedisScanKeysArgs>(),
+        "navidog_redis_get_key" => schema_of::<RedisGetKeyArgs>(),
         "navidog_get_schema_context" => schema_of::<GetSchemaContextArgs>(),
         "navidog_query" => schema_of::<ReadOnlyQueryArgs>(),
         "navidog_execute_query" => schema_of::<ExecuteQueryArgs>(),

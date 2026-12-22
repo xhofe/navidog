@@ -269,8 +269,11 @@ fn split_statement_ranges(spans: &[TokenSpan], sql: &str) -> Vec<(usize, usize)>
     out
 }
 
-/// Splits a SQL script into individual statements with original byte offsets.
+/// Splits a SQL script (or line-oriented Redis command batch) into individual statements with original byte offsets.
 pub fn split_statements(dialect: Dialect, sql: &str) -> Vec<SqlStatement> {
+    if dialect == Dialect::Redis {
+        return split_redis_lines(sql);
+    }
     let spans = tokenize_spans(dialect, sql);
     split_statement_ranges(&spans, sql)
         .into_iter()
@@ -280,6 +283,26 @@ pub fn split_statements(dialect: Dialect, sql: &str) -> Vec<SqlStatement> {
             end,
         })
         .collect()
+}
+
+fn split_redis_lines(input: &str) -> Vec<SqlStatement> {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    for raw_line in input.split_inclusive('\n') {
+        let trimmed_start = raw_line.len() - raw_line.trim_start().len();
+        let trimmed = raw_line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with("--") {
+            let start = offset + trimmed_start;
+            let end = start + trimmed.len();
+            out.push(SqlStatement {
+                text: trimmed.to_owned(),
+                start,
+                end,
+            });
+        }
+        offset += raw_line.len();
+    }
+    out
 }
 
 fn statement_range_at_offset(
@@ -324,6 +347,9 @@ pub fn statement_at_offset(
 /// Returns true if any statement in `sql` starts with a keyword that may mutate schema metadata
 /// (including DDL, procedural blocks, and SQL-text `ROLLBACK`/`ABORT` of transactional DDL).
 pub fn contains_ddl_statement(dialect: Dialect, sql: &str) -> bool {
+    if dialect == Dialect::Redis {
+        return false;
+    }
     let spans = tokenize_spans(dialect, sql);
     let mut at_stmt_start = true;
     for tok in spans {
@@ -993,7 +1019,7 @@ fn classify_single_statement(dialect: Dialect, sql: &str) -> (SqlRiskLevel, Stri
     }
 }
 
-/// Classifies one or more SQL statements by execution risk, escalating to the highest risk level.
+/// Classifies one or more SQL statements (or Redis CLI commands) by execution risk, escalating to the highest risk level.
 pub fn classify_sql_risk(dialect: Dialect, sql: &str) -> SqlRiskClassification {
     let statements = split_statements(dialect, sql);
     if statements.is_empty() {
@@ -1007,7 +1033,11 @@ pub fn classify_sql_risk(dialect: Dialect, sql: &str) -> SqlRiskClassification {
     let mut worst_level = SqlRiskLevel::ReadOnly;
     let mut worst_reason = String::new();
     for stmt in &statements {
-        let (level, reason) = classify_single_statement(dialect, &stmt.text);
+        let (level, reason) = if dialect == Dialect::Redis {
+            classify_single_redis_command(&stmt.text)
+        } else {
+            classify_single_statement(dialect, &stmt.text)
+        };
         if level > worst_level || worst_reason.is_empty() {
             worst_level = level;
             worst_reason = reason;
@@ -1018,6 +1048,106 @@ pub fn classify_sql_risk(dialect: Dialect, sql: &str) -> SqlRiskClassification {
         level: worst_level,
         statement_count: statements.len(),
         reason: worst_reason,
+    }
+}
+
+fn classify_single_redis_command(line: &str) -> (SqlRiskLevel, String) {
+    let Some(argv) = shlex::split(line) else {
+        return (
+            SqlRiskLevel::Destructive,
+            "invalid Redis command quoting".to_owned(),
+        );
+    };
+    let Some(first) = argv.first() else {
+        return (SqlRiskLevel::ReadOnly, "empty Redis command".to_owned());
+    };
+    let cmd = first.to_ascii_uppercase();
+    let sub = argv.get(1).map(|s| s.to_ascii_uppercase());
+
+    match cmd.as_str() {
+        "PING" | "ECHO" | "TIME" | "DBSIZE" | "INFO" | "ROLE" | "LASTSAVE" | "EXISTS"
+        | "TYPE" | "TTL" | "PTTL" | "EXPIRETIME" | "PEXPIRETIME" | "RANDOMKEY" | "SCAN"
+        | "KEYS" | "DUMP" | "TOUCH" | "GET" | "MGET" | "GETRANGE" | "SUBSTR" | "STRLEN"
+        | "GETBIT" | "BITCOUNT" | "BITPOS" | "LCS" | "HGET" | "HMGET" | "HGETALL" | "HKEYS"
+        | "HVALS" | "HLEN" | "HEXISTS" | "HSTRLEN" | "HSCAN" | "HRANDFIELD" | "HTTL"
+        | "HPTTL" | "LLEN" | "LRANGE" | "LINDEX" | "LPOS" | "SCARD" | "SISMEMBER"
+        | "SMISMEMBER" | "SMEMBERS" | "SRANDMEMBER" | "SSCAN" | "SDIFF" | "SINTER"
+        | "SINTERCARD" | "SUNION" | "ZCARD" | "ZCOUNT" | "ZLEXCOUNT" | "ZSCORE" | "ZMSCORE"
+        | "ZRANK" | "ZREVRANK" | "ZRANGE" | "ZREVRANGE" | "ZRANGEBYSCORE"
+        | "ZREVRANGEBYSCORE" | "ZRANGEBYLEX" | "ZREVRANGEBYLEX" | "ZSCAN" | "ZRANDMEMBER"
+        | "ZDIFF" | "ZINTER" | "ZINTERCARD" | "ZUNION" | "XLEN" | "XRANGE" | "XREVRANGE"
+        | "XPENDING" | "XREAD" | "XINFO" | "PUBSUB" | "PFCOUNT" | "GEOHASH" | "GEOPOS"
+        | "GEODIST" | "GEOSEARCH" | "GEORADIUS_RO" | "GEORADIUSBYMEMBER_RO" | "JSON.GET"
+        | "JSON.MGET" | "JSON.TYPE" | "JSON.STRLEN" | "JSON.ARRLEN" | "JSON.OBJKEYS"
+        | "JSON.OBJLEN" | "FT.INFO" | "FT.SEARCH" | "FT.AGGREGATE" | "FT._LIST" | "SELECT"
+        | "HELLO" | "COMMAND" => (SqlRiskLevel::ReadOnly, format!("Redis {cmd} read")),
+        "CONFIG" if sub.as_deref() == Some("GET") => {
+            (SqlRiskLevel::ReadOnly, "Redis CONFIG GET read".to_owned())
+        }
+        "CLIENT"
+            if matches!(
+                sub.as_deref(),
+                Some("LIST" | "ID" | "GETNAME" | "INFO" | "NO-EVICT" | "GETREDIR")
+            ) =>
+        {
+            (SqlRiskLevel::ReadOnly, "Redis CLIENT read".to_owned())
+        }
+        "CLUSTER"
+            if matches!(
+                sub.as_deref(),
+                Some(
+                    "INFO" | "NODES" | "SLOTS" | "SHARDS" | "KEYSLOT" | "COUNTKEYSINSLOT"
+                    | "GETKEYSINSLOT" | "MYID" | "REPLICAS" | "LINKS"
+                )
+            ) =>
+        {
+            (SqlRiskLevel::ReadOnly, "Redis CLUSTER read".to_owned())
+        }
+        "SLOWLOG" if matches!(sub.as_deref(), Some("GET" | "LEN")) => {
+            (SqlRiskLevel::ReadOnly, "Redis SLOWLOG read".to_owned())
+        }
+        "MEMORY"
+            if matches!(
+                sub.as_deref(),
+                Some("USAGE" | "STATS" | "DOCTOR" | "MALLOC-STATS")
+            ) =>
+        {
+            (SqlRiskLevel::ReadOnly, "Redis MEMORY read".to_owned())
+        }
+        "OBJECT"
+            if matches!(
+                sub.as_deref(),
+                Some("ENCODING" | "FREQ" | "IDLETIME" | "REFCOUNT" | "HELP")
+            ) =>
+        {
+            (SqlRiskLevel::ReadOnly, "Redis OBJECT read".to_owned())
+        }
+        "ACL"
+            if matches!(
+                sub.as_deref(),
+                Some("LIST" | "USERS" | "GETUSER" | "WHOAMI" | "CAT" | "LOG" | "DRYRUN")
+            ) =>
+        {
+            (SqlRiskLevel::ReadOnly, "Redis ACL read".to_owned())
+        }
+        "CONFIG" | "CLIENT" | "CLUSTER" | "SLOWLOG" | "MEMORY" | "ACL" | "LATENCY" | "SCRIPT"
+        | "FUNCTION" => (SqlRiskLevel::Ddl, format!("Redis {cmd} admin command")),
+        "SET" | "SETNX" | "SETEX" | "PSETEX" | "MSET" | "MSETNX" | "APPEND" | "INCR"
+        | "INCRBY" | "INCRBYFLOAT" | "DECR" | "DECRBY" | "GETSET" | "GETEX" | "SETRANGE"
+        | "SETBIT" | "BITOP" | "BITFIELD" | "EXPIRE" | "PEXPIRE" | "EXPIREAT" | "PEXPIREAT"
+        | "PERSIST" | "RENAME" | "RENAMENX" | "COPY" | "HSET" | "HSETNX" | "HMSET" | "HINCRBY"
+        | "HINCRBYFLOAT" | "HEXPIRE" | "HPERSIST" | "LPUSH" | "LPUSHX" | "RPUSH" | "RPUSHX"
+        | "LSET" | "LINSERT" | "LPOP" | "RPOP" | "LMOVE" | "LMPOP" | "LTRIM" | "LREM" | "SADD"
+        | "SMOVE" | "SPOP" | "ZADD" | "ZINCRBY" | "ZPOPMIN" | "ZPOPMAX" | "ZMPOP" | "XADD"
+        | "XACK" | "XCLAIM" | "XAUTOCLAIM" | "XTRIM" | "PFADD" | "PFMERGE" | "GEOADD"
+        | "PUBLISH" | "SPUBLISH" | "JSON.SET" | "JSON.MERGE" | "JSON.NUMINCRBY"
+        | "JSON.ARRAPPEND" | "JSON.STRAPPEND" => {
+            (SqlRiskLevel::DmlWrite, format!("Redis {cmd} write"))
+        }
+        _ => (
+            SqlRiskLevel::Destructive,
+            format!("Redis {cmd} high-risk/destructive command"),
+        ),
     }
 }
 
@@ -1280,6 +1410,9 @@ fn classify_with_statement(
 
 /// Extracts distinct table/view names referenced after FROM/JOIN/INTO/UPDATE/TABLE clauses.
 pub fn extract_referenced_tables(dialect: Dialect, sql: &str) -> Vec<String> {
+    if dialect == Dialect::Redis {
+        return Vec::new();
+    }
     let tokens: Vec<TokenSpan> = tokenize_spans(dialect, sql)
         .into_iter()
         .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
@@ -1562,5 +1695,32 @@ mod tests {
             "SELECT u.id FROM \"public\".\"users\" u JOIN orders o ON o.user_id = u.id LEFT JOIN products p ON p.id = o.product_id",
         );
         assert_eq!(tables, vec!["users", "orders", "products"]);
+    }
+
+    #[test]
+    fn splits_and_classifies_redis_commands() {
+        let stmts = split_statements(Dialect::Redis, "# comment\nGET foo\nSET bar \"baz\"\n");
+        assert_eq!(stmts.len(), 2);
+        assert_eq!(stmts[0].text, "GET foo");
+        assert_eq!(stmts[1].text, "SET bar \"baz\"");
+
+        assert_eq!(
+            classify_sql_risk(Dialect::Redis, "SCAN 0 MATCH user:* COUNT 100").level,
+            SqlRiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Redis, "SET k v EX 60").level,
+            SqlRiskLevel::DmlWrite
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Redis, "CONFIG SET maxmemory 1gb").level,
+            SqlRiskLevel::Ddl
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Redis, "GET foo\nFLUSHDB").level,
+            SqlRiskLevel::Destructive
+        );
+        assert!(!contains_ddl_statement(Dialect::Redis, "CREATE foo"));
+        assert!(extract_referenced_tables(Dialect::Redis, "GET users").is_empty());
     }
 }

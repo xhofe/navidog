@@ -20,7 +20,8 @@ use crate::context::{PromptContextInput, build_system_prompt};
 use crate::events::{AiStreamEvent, AiTurnRequest};
 use crate::provider::build_client;
 use crate::tools::{
-    GateDecision, agent_tool_definitions, evaluate_tool_gate, execute_tool, resolve_tool_database,
+    GateDecision, agent_tool_definitions_for_dialect, evaluate_tool_gate, execute_tool,
+    resolve_tool_database,
 };
 
 /// Callback sink that emits incremental JSON-serializable events to the native bridge.
@@ -159,8 +160,12 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         .connection
         .map(|c| c.ai_policy)
         .unwrap_or(AiConnectionPolicy::Disabled);
+    let dialect = ctx
+        .connection
+        .map(|c| c.dialect)
+        .unwrap_or(Dialect::Sqlite);
     let tools = if req.mode == AiMode::Agent && ctx.session.is_some() {
-        agent_tool_definitions(policy)
+        agent_tool_definitions_for_dialect(policy, dialect)
     } else {
         Vec::new()
     };

@@ -110,8 +110,47 @@ fn gate_for_sql_risk(
 
 /// Returns the tool definitions exposed to `genai` in Agent mode.
 pub fn agent_tool_definitions(policy: AiConnectionPolicy) -> Vec<Tool> {
+    agent_tool_definitions_for_dialect(policy, Dialect::Sqlite)
+}
+
+/// Returns dialect-appropriate tool definitions exposed to `genai` in Agent mode.
+pub fn agent_tool_definitions_for_dialect(
+    policy: AiConnectionPolicy,
+    dialect: Dialect,
+) -> Vec<Tool> {
     if policy == AiConnectionPolicy::Disabled {
         return Vec::new();
+    }
+
+    if dialect == Dialect::Redis {
+        let mut tools = vec![
+            Tool::new("list_databases")
+                .with_description(
+                    "List logical Redis databases (db0..dbN) and their key counts on the active connection.",
+                )
+                .with_schema(json!({
+                    "type": "object",
+                    "properties": {},
+                    "required": []
+                })),
+        ];
+        if policy == AiConnectionPolicy::Full {
+            tools.push(
+                Tool::new("execute_query")
+                    .with_description(
+                        "Execute a Redis CLI command (e.g. `SCAN 0 MATCH user:* COUNT 50`, `GET key`, `INFO memory`). Results are capped. Write/admin/destructive commands require user approval depending on approval mode.",
+                    )
+                    .with_schema(json!({
+                        "type": "object",
+                        "properties": {
+                            "sql": { "type": "string", "description": "Redis CLI command to execute" },
+                            "database": { "type": "string", "description": "Optional Redis DB name such as db0" }
+                        },
+                        "required": ["sql"]
+                    })),
+            );
+        }
+        return tools;
     }
 
     let mut tools = vec![

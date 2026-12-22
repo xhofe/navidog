@@ -37,7 +37,7 @@ impl ServerHandler for NavidogMcpServer {
         ServerConfig::new(caps)
             .with_server_info(Implementation::new("navidog-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Navidog MCP Server provides policy-governed access to saved MySQL, MariaDB, PostgreSQL, and SQLite connections. \
+                "Navidog MCP Server provides policy-governed access to saved MySQL, MariaDB, PostgreSQL, SQLite, and Redis connections. \
                  Call navidog_list_connections first to discover visible connections and their effective permissions.",
             )
     }

@@ -8,6 +8,7 @@ use navidog_core::{
 use navidog_db::{ConnectSecrets, Driver, Session};
 use navidog_mysql::MySqlDriver;
 use navidog_postgres::PostgresDriver;
+use navidog_redis::{RedisDriver, RedisSession};
 use navidog_sqlite::SqliteDriver;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock};
@@ -103,10 +104,57 @@ pub async fn open_driver_session(
         Dialect::Sqlite => SqliteDriver.connect(config, &secrets).await,
         Dialect::MySql | Dialect::MariaDb => MySqlDriver.connect(config, &secrets).await,
         Dialect::Postgres => PostgresDriver.connect(config, &secrets).await,
+        Dialect::Redis => RedisDriver.connect(config, &secrets).await,
     }
     .map_err(|e| McpAppError::runtime(format!("failed to connect to '{}': {e}", config.name)))?;
 
     Ok(Arc::from(boxed))
+}
+
+/// Opens a typed `RedisSession` for Redis-specific MCP tools.
+pub async fn open_redis_session(
+    config: &ConnectionConfig,
+    vault: &SecretVault,
+) -> AppResult<Arc<RedisSession>> {
+    if config.dialect != Dialect::Redis {
+        return Err(McpAppError::invalid_argument(format!(
+            "connection '{}' is {}, not Redis",
+            config.name,
+            config.dialect.display_name()
+        )));
+    }
+    let mut db_password = None;
+    let mut ssh_secret = None;
+    let needs_db_secret = config.save_password
+        && vault
+            .has_secret(&config.id, CredentialKind::DbPassword)
+            .map_err(map_vault_err)?;
+    let needs_ssh_secret = config.ssh.enabled
+        && config.ssh.save_secret
+        && vault
+            .has_secret(&config.id, CredentialKind::SshPassword)
+            .map_err(map_vault_err)?;
+    if needs_db_secret || needs_ssh_secret {
+        try_unlock_vault_from_env(vault)?;
+    }
+    if needs_db_secret {
+        db_password = vault
+            .get_secret(&config.id, CredentialKind::DbPassword)
+            .map_err(map_vault_err)?;
+    }
+    if needs_ssh_secret {
+        ssh_secret = vault
+            .get_secret(&config.id, CredentialKind::SshPassword)
+            .map_err(map_vault_err)?;
+    }
+    let secrets = ConnectSecrets {
+        db_password,
+        ssh_secret,
+    };
+    let session = RedisSession::connect(config, &secrets)
+        .await
+        .map_err(|e| McpAppError::runtime(format!("failed to connect to '{}': {e}", config.name)))?;
+    Ok(Arc::new(session))
 }
 
 /// Pinned stateful database session managed by `SessionManager`.

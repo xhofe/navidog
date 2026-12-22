@@ -15,6 +15,7 @@ navidog-core = { path = "../navidog-core" }
 navidog-db = { path = "../navidog-db" }
 navidog-mysql = { path = "../navidog-mysql" }
 navidog-postgres = { path = "../navidog-postgres" }
+navidog-redis = { path = "../navidog-redis" }
 navidog-sql = { path = "../navidog-sql" }
 navidog-sqlite = { path = "../navidog-sqlite" }
 rand = "0.10"

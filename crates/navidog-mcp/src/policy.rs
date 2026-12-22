@@ -213,6 +213,20 @@ pub fn builtin_tool_catalog() -> Vec<McpToolDescriptor> {
             McpToolRisk::ReadOnly,
         ),
         tool_desc(
+            "navidog_redis_scan_keys",
+            "schema",
+            "Redis Scan Keys",
+            "Scan Redis keys non-blockingly using SCAN with optional pattern and type filter.",
+            McpToolRisk::ReadOnly,
+        ),
+        tool_desc(
+            "navidog_redis_get_key",
+            "query",
+            "Redis Get Key",
+            "Inspect a Redis key's type, TTL, metadata, and bounded value/collection preview.",
+            McpToolRisk::ReadOnly,
+        ),
+        tool_desc(
             "navidog_get_schema_context",
             "schema",
             "Get Schema Context",
@@ -614,7 +628,10 @@ impl PolicySnapshot {
         }
 
         // CLI refuses explicit transaction control statements (use MCP stateful sessions instead).
-        if cli_flags.is_some() && contains_explicit_tx_control(conn.dialect, sql) {
+        if cli_flags.is_some()
+            && conn.dialect != Dialect::Redis
+            && contains_explicit_tx_control(conn.dialect, sql)
+        {
             return Err(McpAppError::sql_blocked(
                 "explicit transaction statements (BEGIN/COMMIT/ROLLBACK/SAVEPOINT) are blocked in CLI; use MCP stateful sessions or Navidog Desktop instead",
             ));
@@ -890,6 +907,31 @@ mod tests {
         );
         assert!(
             snap.check_strict_read_only_sql(&dev, Some("app"), "SELECT 1; SELECT 2")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn redis_commands_follow_policy_risk_gates() {
+        let mut policy = McpPolicy::default();
+        policy.global_permission = McpPermissionLevel::ReadOnly;
+        let redis_conn = sample_conn("c-redis", "Local Redis", Dialect::Redis);
+        let snap = PolicySnapshot {
+            policy,
+            connections: vec![redis_conn.clone()],
+            env: RuntimeEnvOverrides::default(),
+        };
+        assert_eq!(
+            snap.check_sql_execution(&redis_conn, Some("db0"), "GET user:1", None)
+                .unwrap(),
+            SqlRiskLevel::ReadOnly
+        );
+        assert!(
+            snap.check_sql_execution(&redis_conn, Some("db0"), "SET user:1 alice", None)
+                .is_err()
+        );
+        assert!(
+            snap.check_sql_execution(&redis_conn, Some("db0"), "FLUSHDB", None)
                 .is_err()
         );
     }
