@@ -10,7 +10,9 @@ use crate::types::{
 pub fn quote_ident(dialect: Dialect, ident: &str) -> String {
     match dialect {
         Dialect::MySql | Dialect::MariaDb => format!("`{}`", ident.replace('`', "``")),
-        Dialect::Postgres | Dialect::Sqlite => format!("\"{}\"", ident.replace('"', "\"\"")),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Redis => {
+            format!("\"{}\"", ident.replace('"', "\"\""))
+        }
     }
 }
 
@@ -49,19 +51,23 @@ pub fn format_cell_sql(dialect: Dialect, value: &CellValue) -> String {
             use std::fmt::Write as _;
             let extra = match dialect {
                 Dialect::Postgres => 11, // '\x'::bytea
-                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => 3, // X''
+                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite | Dialect::Redis => 3, // X''
             };
             let mut out = String::with_capacity(bytes.len() * 2 + extra);
             match dialect {
                 Dialect::Postgres => out.push_str("'\\x"),
-                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => out.push_str("X'"),
+                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite | Dialect::Redis => {
+                    out.push_str("X'")
+                }
             }
             for &b in bytes {
                 let _ = write!(out, "{b:02X}");
             }
             match dialect {
                 Dialect::Postgres => out.push_str("'::bytea"),
-                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => out.push('\''),
+                Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite | Dialect::Redis => {
+                    out.push('\'')
+                }
             }
             out
         }

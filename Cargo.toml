@@ -6,6 +6,7 @@ members = [
   "crates/navidog-sqlite",
   "crates/navidog-mysql",
   "crates/navidog-postgres",
+  "crates/navidog-redis",
   "crates/navidog-sql",
   "crates/navidog-schema",
   "crates/navidog-ai",
