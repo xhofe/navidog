@@ -1576,7 +1576,7 @@ fn resolve_database(
     if let Some(ref scoped) = snap.env.scope_database {
         return Ok(Some(scoped.clone()));
     }
-    Ok(PolicySnapshot::effective_target_database(conn, None).map(str::to_owned))
+    Ok(PolicySnapshot::effective_target_database_owned(conn, None))
 }
 
 /// Resolves canonical `(database, schema)` passed to drivers so MySQL/MariaDB cannot bypass
@@ -2059,6 +2059,12 @@ fn bound_redis_key_detail_for_mcp(detail: &mut navidog_redis::RedisKeyDetail) ->
         if let Some(ref mut preview) = sv.decoded_preview
             && truncate_utf8_in_place(preview, MCP_REDIS_PREVIEW_MAX_BYTES)
         {
+            sv.truncated = true;
+            truncated = true;
+        }
+        // Omit oversized raw_base64 so MCP responses strictly stay within the 64 KiB budget.
+        if sv.raw_base64.len() > MCP_REDIS_PREVIEW_MAX_BYTES {
+            sv.raw_base64.clear();
             sv.truncated = true;
             truncated = true;
         }

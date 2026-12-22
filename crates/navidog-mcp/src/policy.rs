@@ -447,12 +447,13 @@ impl PolicySnapshot {
     }
 
     /// Resolves the actual database a dialect driver will connect to when an explicit database
-    /// parameter is omitted (e.g. PostgreSQL defaults to `"postgres"` when `conn.database` is `None`).
-    pub fn effective_target_database<'a>(
-        conn: &'a ConnectionConfig,
-        database: Option<&'a str>,
-    ) -> Option<&'a str> {
-        database
+    /// Resolves the effective target database name for policy checks when an explicit `database`
+    /// parameter is omitted (e.g. PostgreSQL defaults to `"postgres"`, Redis defaults to `db<N>`).
+    pub fn effective_target_database_owned(
+        conn: &ConnectionConfig,
+        database: Option<&str>,
+    ) -> Option<String> {
+        let explicit = database
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .or_else(|| {
@@ -460,19 +461,23 @@ impl PolicySnapshot {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-            })
-            .or(match conn.dialect {
-                Dialect::Postgres => Some("postgres"),
-                _ => None,
-            })
+            });
+        match (conn.dialect, explicit) {
+            (Dialect::Redis, Some(raw)) => Some(canonical_db_key(Dialect::Redis, raw)),
+            (Dialect::Redis, None) => Some(format!("db{}", conn.redis.db)),
+            (_, Some(raw)) => Some(raw.to_owned()),
+            (Dialect::Postgres, None) => Some("postgres".to_owned()),
+            (_, None) => None,
+        }
     }
 
     pub fn is_database_allowed(&self, conn: &ConnectionConfig, database: Option<&str>) -> bool {
-        let target_db = Self::effective_target_database(conn, database);
+        let target_db = Self::effective_target_database_owned(conn, database);
 
         if let Some(ref scoped_db) = self.env.scope_database {
-            match target_db {
-                Some(db) if db.eq_ignore_ascii_case(scoped_db) => {}
+            let scoped_canon = canonical_db_key(conn.dialect, scoped_db);
+            match target_db.as_deref() {
+                Some(db) if db.eq_ignore_ascii_case(&scoped_canon) => {}
                 _ => return false,
             }
         }
@@ -483,8 +488,14 @@ impl PolicySnapshot {
         match rule.database_access {
             McpDatabaseAccess::All => true,
             McpDatabaseAccess::None => false,
-            McpDatabaseAccess::Selected => match target_db {
-                Some(db) => rule.selected_databases.iter().any(|d| d == db),
+            McpDatabaseAccess::Selected => match target_db.as_deref() {
+                Some(db) => rule.selected_databases.iter().any(|d| {
+                    if conn.dialect == Dialect::Redis {
+                        canonical_db_key(Dialect::Redis, d) == db
+                    } else {
+                        d == db
+                    }
+                }),
                 None => false,
             },
         }
@@ -498,8 +509,9 @@ impl PolicySnapshot {
         if self.is_database_allowed(conn, database) {
             Ok(())
         } else {
-            let label = Self::effective_target_database(conn, database).unwrap_or("<default>");
-            Err(McpAppError::database_out_of_scope(label))
+            let label = Self::effective_target_database_owned(conn, database)
+                .unwrap_or_else(|| "<default>".to_owned());
+            Err(McpAppError::database_out_of_scope(&label))
         }
     }
 
@@ -510,7 +522,7 @@ impl PolicySnapshot {
         conn: &ConnectionConfig,
         database: Option<&str>,
     ) -> EffectivePermission {
-        let target_db = Self::effective_target_database(conn, database);
+        let target_db = Self::effective_target_database_owned(conn, database);
 
         let mut source = "global".to_owned();
         let mut level = self.policy.global_permission;
@@ -520,8 +532,18 @@ impl PolicySnapshot {
                 level = conn_perm;
                 source = format!("connection:{}", conn.name);
             }
-            if let Some(db) = target_db {
-                if let Some(&db_perm) = rule.database_permissions.get(db) {
+            if let Some(ref db) = target_db {
+                let matched_perm = if conn.dialect == Dialect::Redis {
+                    // Match `"6"`, `"db6"`, `"DB6"` equivalently; pick most restrictive if duplicates exist.
+                    rule.database_permissions
+                        .iter()
+                        .filter(|(k, _)| canonical_db_key(Dialect::Redis, k) == *db)
+                        .map(|(_, &perm)| perm)
+                        .min()
+                } else {
+                    rule.database_permissions.get(db).copied()
+                };
+                if let Some(db_perm) = matched_perm {
                     level = db_perm;
                     source = format!("database:{db}");
                 }
@@ -780,6 +802,24 @@ pub fn contains_explicit_tx_control(dialect: Dialect, sql: &str) -> bool {
     false
 }
 
+/// Canonicalizes Redis logical DB identifiers (`"6"`, `"db6"`, `"DB6"` -> `"db6"`).
+/// Non-Redis dialects keep their trimmed database names verbatim.
+fn canonical_db_key(dialect: Dialect, name: &str) -> String {
+    let trimmed = name.trim();
+    if dialect == Dialect::Redis {
+        let stripped = trimmed
+            .strip_prefix("db")
+            .or_else(|| trimmed.strip_prefix("DB"))
+            .or_else(|| trimmed.strip_prefix("Db"))
+            .or_else(|| trimmed.strip_prefix("dB"))
+            .unwrap_or(trimmed);
+        if let Ok(idx) = stripped.parse::<u32>() {
+            return format!("db{idx}");
+        }
+    }
+    trimmed.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -933,6 +973,39 @@ mod tests {
         assert!(
             snap.check_sql_execution(&redis_conn, Some("db0"), "FLUSHDB", None)
                 .is_err()
+        );
+
+        // Canonical Redis DB matching: rule written for "db6" matches default "6" and vice versa.
+        let mut canon_policy = McpPolicy::default();
+        canon_policy.global_permission = McpPermissionLevel::Full;
+        canon_policy.connection_rules.insert(
+            "c-redis".into(),
+            McpConnectionRule {
+                permission: None,
+                database_access: McpDatabaseAccess::Selected,
+                selected_databases: vec!["db6".into()],
+                database_permissions: BTreeMap::from([("db6".into(), McpPermissionLevel::ReadOnly)]),
+            },
+        );
+        let mut redis6 = sample_conn("c-redis", "Local Redis", Dialect::Redis);
+        redis6.database = Some("6".into());
+        redis6.redis.db = 6;
+        let canon_snap = PolicySnapshot {
+            policy: canon_policy,
+            connections: vec![redis6.clone()],
+            env: RuntimeEnvOverrides::default(),
+        };
+        assert!(canon_snap.is_database_allowed(&redis6, None));
+        assert!(canon_snap.is_database_allowed(&redis6, Some("6")));
+        assert!(canon_snap.is_database_allowed(&redis6, Some("DB6")));
+        assert!(!canon_snap.is_database_allowed(&redis6, Some("0")));
+        assert_eq!(
+            canon_snap.effective_permission(&redis6, None).level,
+            McpPermissionLevel::ReadOnly
+        );
+        assert_eq!(
+            canon_snap.effective_permission(&redis6, Some("6")).level,
+            McpPermissionLevel::ReadOnly
         );
     }
 }

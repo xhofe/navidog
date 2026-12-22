@@ -141,6 +141,8 @@ pub fn parse_connection_uri(raw: &str) -> Result<ParsedUri> {
                     config.ssl.mode = SslMode::Require;
                 }
             }
+            // Never persist plaintext Sentinel passwords into `connections.json`.
+            "sentinelpassword" | "sentinel_password" if dialect == Dialect::Redis => {}
             _ => {
                 config.extra_params.insert(k.into_owned(), v.into_owned());
             }

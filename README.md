@@ -48,7 +48,7 @@ All three surfaces share the same connection store, encrypted Secret Vault, and 
 | **MariaDB** | Full MySQL-compatible driver with MariaDB-aware types & metadata | SSL/TLS (`rustls`), SSH tunneling (`russh`), URI import |
 | **PostgreSQL** | Multi-schema navigation, enums/identity/checks/indexes, overloaded functions, DDL diff | SSL/TLS (`rustls`), SSH tunneling (`russh`), URI import |
 | **SQLite** | Local file databases, safe transactional table rebuilds, `VACUUM` & `integrity_check` | Direct local access, zero external runtime dependencies |
-| **Redis** | Multi-DB Prefix Tree / Flat Key Browser (`SCAN`), String/Hash/List/Set/ZSet/Stream editors, Console, Server Info & Slowlog, live Pub/Sub & Monitor | Standalone / Sentinel / Cluster, TLS (`rustls`), SSH tunneling (`russh`), `redis://` / `rediss://` URI import |
+| **Redis** | Multi-DB Prefix Tree / Flat Key Browser (`SCAN`), String/Hash/List/Set/ZSet/Stream editors, Console, Server Info & Slowlog, live Pub/Sub & Monitor | Standalone / Sentinel / Cluster, TLS (`rustls`), SSH tunneling (`russh`, Standalone only), `redis://` / `rediss://` URI import |
 
 Connections can be organized into groups with color tags, notes, and explicit **`readOnly`** / **`isProduction`** protection flags enforced across Desktop, CLI, and MCP.
 
@@ -73,7 +73,7 @@ Connections can be organized into groups with color tags, notes, and explicit **
 - **Dialect-aware Maintenance**: run `ANALYZE`, `OPTIMIZE`, `CHECK`, `REPAIR`, `VACUUM`, `REINDEX`, and SQLite `integrity_check` directly from the workbench.
 
 ### Redis Workbench
-- **Standalone, Sentinel, and Cluster support**: connect over TLS (`rustls`) or SSH tunnels (`russh`), or import `redis://` / `rediss://` URIs.
+- **Standalone, Sentinel, and Cluster support**: connect over TLS (`rustls`) or SSH tunnels (`russh`, Standalone only), or import `redis://` / `rediss://` URIs.
 - **Non-blocking Key Browser**: switch between Namespace Prefix Tree and Flat List views, filter by glob pattern and data type, paginate via `SCAN`, edit TTLs, rename keys, and batch-delete safely.
 - **6 Core Data Type Editors**: String (Plain / Pretty JSON / Hex / bounded auto-decompression for gzip, zlib, and zstd), Hash, List, Set, Sorted Set, and Stream (entries + consumer groups).
 - **Diagnostics & Real-time Tools**: interactive Command Console with 4-tier safety classification, Server `INFO` & `SLOWLOG` viewer, live **Pub/Sub** (`SUBSCRIBE` / `PSUBSCRIBE` / `PUBLISH`), and live **MONITOR** stream.

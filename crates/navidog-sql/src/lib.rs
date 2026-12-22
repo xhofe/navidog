@@ -1133,6 +1133,29 @@ fn classify_single_redis_command(line: &str) -> (SqlRiskLevel, String) {
         {
             (SqlRiskLevel::ReadOnly, "Redis ACL read".to_owned())
         }
+        "CLIENT" if sub.as_deref() == Some("KILL") => (
+            SqlRiskLevel::Destructive,
+            "Redis CLIENT KILL destructive command".to_owned(),
+        ),
+        "CLUSTER"
+            if matches!(
+                sub.as_deref(),
+                Some("RESET" | "FAILOVER" | "FLUSHSLOTS" | "FORGET")
+            ) =>
+        {
+            (
+                SqlRiskLevel::Destructive,
+                format!("Redis CLUSTER {} destructive command", sub.as_deref().unwrap_or("")),
+            )
+        }
+        "SCRIPT" if matches!(sub.as_deref(), Some("FLUSH" | "KILL")) => (
+            SqlRiskLevel::Destructive,
+            format!("Redis SCRIPT {} destructive command", sub.as_deref().unwrap_or("")),
+        ),
+        "FUNCTION" if matches!(sub.as_deref(), Some("FLUSH" | "DELETE" | "KILL")) => (
+            SqlRiskLevel::Destructive,
+            format!("Redis FUNCTION {} destructive command", sub.as_deref().unwrap_or("")),
+        ),
         "CONFIG" | "CLIENT" | "CLUSTER" | "SLOWLOG" | "MEMORY" | "ACL" | "LATENCY" | "SCRIPT"
         | "FUNCTION" | "SELECT" | "HELLO" | "AUTH" | "RESET" | "QUIT" => {
             (SqlRiskLevel::Ddl, format!("Redis {cmd} admin command"))
