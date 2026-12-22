@@ -389,18 +389,22 @@ impl Session for RedisSession {
     ) -> Result<QueryExecution> {
         let db = parse_db_name(database, self.default_db());
         let parsed = parse_redis_commands(sql)?;
-        let total_started = Instant::now();
-        let mut results = Vec::with_capacity(parsed.len());
-
-        for (line, argv) in parsed {
-            validate_multiplexed_command(&argv)?;
-            let risk = classify_redis_command(&argv);
+        // Validate every command in the script before executing the first command.
+        for (_, argv) in &parsed {
+            validate_multiplexed_command(argv)?;
+            let risk = classify_redis_command(argv);
             if self.read_only && risk != RedisCommandRisk::ReadOnly {
                 bail!(
                     "Command `{}` is blocked because this Redis connection is read-only.",
                     argv.first().map(String::as_str).unwrap_or("")
                 );
             }
+        }
+
+        let total_started = Instant::now();
+        let mut results = Vec::with_capacity(parsed.len());
+
+        for (line, argv) in parsed {
             let started = Instant::now();
             let mut cmd = redis::cmd(&argv[0]);
             for arg in &argv[1..] {

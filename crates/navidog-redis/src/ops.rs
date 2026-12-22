@@ -1058,8 +1058,8 @@ pub(crate) async fn execute_commands(
     read_only_guard: bool,
 ) -> Result<Vec<RedisCommandResult>> {
     let parsed = parse_redis_commands(script)?;
-    let mut results = Vec::with_capacity(parsed.len());
-
+    // Validate the entire script up front so no earlier command mutates state if a later one is disallowed.
+    let mut validated = Vec::with_capacity(parsed.len());
     for (line, argv) in parsed {
         validate_multiplexed_command(&argv)?;
         let risk = classify_redis_command(&argv);
@@ -1069,6 +1069,11 @@ pub(crate) async fn execute_commands(
                 argv.first().map(String::as_str).unwrap_or("")
             );
         }
+        validated.push((line, argv, risk));
+    }
+
+    let mut results = Vec::with_capacity(validated.len());
+    for (line, argv, risk) in validated {
         let started = Instant::now();
         let mut cmd = redis::cmd(&argv[0]);
         for arg in &argv[1..] {

@@ -2,7 +2,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use navidog_core::{ConfigStore, ConnectionConfig, Dialect, McpPermissionLevel, McpPolicy};
+use navidog_core::{
+    ConfigStore, ConnectionConfig, CredentialKind, CredentialStore, Dialect, McpPermissionLevel,
+    McpPolicy, SecretVault,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -295,32 +298,38 @@ fn cli_live_redis_connections_test_query_and_policy_gates() {
     cfg.database = Some("6".into());
 
     let store = ConfigStore::new(&data_dir);
+    let vault_master = "cli-live-redis-test-master";
+    if let Some(pw) = parsed.password.as_deref().filter(|s| !s.is_empty()) {
+        cfg.save_password = true;
+        let vault = SecretVault::new(&data_dir);
+        vault.set_master_password(vault_master, None).unwrap();
+        vault
+            .set_secret(&cfg.id, CredentialKind::DbPassword, pw)
+            .unwrap();
+    }
     store.upsert_connection(cfg).unwrap();
 
+    let run_cli = |args: &[&str]| {
+        let mut cmd = Command::new(navidog_bin());
+        cmd.env("NAVIDOG_DATA_DIR", &data_dir).args(args);
+        if parsed.password.as_deref().is_some_and(|s| !s.is_empty()) {
+            cmd.env("NAVIDOG_MASTER_PASSWORD", vault_master);
+        }
+        cmd.output().unwrap()
+    };
+
     // 1. connections test
-    let out = Command::new(navidog_bin())
-        .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args(["connections", "test", "live-redis", "--json"])
-        .output()
-        .unwrap();
+    let out = run_cli(&["connections", "test", "live-redis", "--json"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let test_res: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(test_res["ok"], true);
 
     // 2. Read-only PING works under default policy
-    let out = Command::new(navidog_bin())
-        .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args(["query", "live-redis", "PING", "--json"])
-        .output()
-        .unwrap();
+    let out = run_cli(&["query", "live-redis", "PING", "--json"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 
     // 3. Write blocked under default read-only policy
-    let out = Command::new(navidog_bin())
-        .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args(["query", "live-redis", "SET cli:live:k1 hello", "--json"])
-        .output()
-        .unwrap();
+    let out = run_cli(&["query", "live-redis", "SET cli:live:k1 hello", "--json"]);
     assert!(!out.status.success(), "write should be blocked by default policy");
 
     // 4. Raise policy to Write, allow --allow-writes, verify SET -> GET -> DEL round-trip
@@ -328,52 +337,36 @@ fn cli_live_redis_connections_test_query_and_policy_gates() {
     policy.global_permission = McpPermissionLevel::Write;
     store.save_mcp_policy(&policy).unwrap();
 
-    let out = Command::new(navidog_bin())
-        .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args([
-            "query",
-            "live-redis",
-            "SET cli:live:k1 hello",
-            "--allow-writes",
-            "--json",
-        ])
-        .output()
-        .unwrap();
+    let out = run_cli(&[
+        "query",
+        "live-redis",
+        "SET cli:live:k1 hello",
+        "--allow-writes",
+        "--json",
+    ]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 
-    let out = Command::new(navidog_bin())
-        .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args(["query", "live-redis", "GET cli:live:k1", "--json"])
-        .output()
-        .unwrap();
+    let out = run_cli(&["query", "live-redis", "GET cli:live:k1", "--json"]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     let get_out = String::from_utf8_lossy(&out.stdout);
     assert!(get_out.contains("hello"), "expected GET output to contain hello, got {get_out}");
 
     // Destructive FLUSHDB still blocked under Write policy even with --allow-writes
-    let out = Command::new(navidog_bin())
-        .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args(["query", "live-redis", "FLUSHDB", "--allow-writes", "--json"])
-        .output()
-        .unwrap();
+    let out = run_cli(&["query", "live-redis", "FLUSHDB", "--allow-writes", "--json"]);
     assert!(!out.status.success(), "FLUSHDB must be blocked under Write policy");
 
     // Raise policy to Full and cleanup key with --allow-writes --allow-dangerous-sql
     policy.global_permission = McpPermissionLevel::Full;
     store.save_mcp_policy(&policy).unwrap();
 
-    let out = Command::new(navidog_bin())
-        .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args([
-            "query",
-            "live-redis",
-            "DEL cli:live:k1",
-            "--allow-writes",
-            "--allow-dangerous-sql",
-            "--json",
-        ])
-        .output()
-        .unwrap();
+    let out = run_cli(&[
+        "query",
+        "live-redis",
+        "DEL cli:live:k1",
+        "--allow-writes",
+        "--allow-dangerous-sql",
+        "--json",
+    ]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 
     let _ = fs::remove_dir_all(data_dir);

@@ -105,12 +105,6 @@ impl RedisTransport {
                 let endpoints = collect_endpoints(config, &effective_host, effective_port)?;
                 let tls_mode = redis_tls_mode(config);
                 let certs = load_tls_certificates(config)?;
-                let explicit_sentinel_pw = config
-                    .extra_params
-                    .get("sentinelPassword")
-                    .or_else(|| config.extra_params.get("sentinel_password"))
-                    .map(String::as_str)
-                    .filter(|s| !s.is_empty());
                 let explicit_sentinel_user = config
                     .extra_params
                     .get("sentinelUsername")
@@ -160,19 +154,19 @@ impl RedisTransport {
                     })
                 };
 
-                // Connect to Sentinel using explicit Sentinel credentials if provided,
-                // otherwise try unauthenticated Sentinel first and fall back to master password on NOAUTH.
-                let mut sentinel = build_sentinel(explicit_sentinel_user, explicit_sentinel_pw)?;
+                // Try unauthenticated Sentinel first (most common deployment), and fall back to
+                // the vaulted DB password on NOAUTH while preserving any explicit Sentinel username.
+                let mut sentinel = build_sentinel(explicit_sentinel_user, None)?;
                 let conn_cfg = async_conn_config(config);
                 let conn = match sentinel.get_async_connection_with_config(&conn_cfg).await {
                     Ok(c) => c,
                     Err(first_err)
-                        if explicit_sentinel_pw.is_none()
-                            && password.is_some()
+                        if password.is_some()
                             && first_err.to_string().to_ascii_uppercase().contains("NOAUTH") =>
                     {
-                        let fallback_user = (!config.username.trim().is_empty())
-                            .then_some(config.username.trim());
+                        let fallback_user = explicit_sentinel_user.or_else(|| {
+                            (!config.username.trim().is_empty()).then_some(config.username.trim())
+                        });
                         sentinel = build_sentinel(fallback_user, password.as_deref())?;
                         sentinel
                             .get_async_connection_with_config(&conn_cfg)
