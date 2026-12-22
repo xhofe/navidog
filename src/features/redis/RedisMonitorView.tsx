@@ -1,6 +1,7 @@
-import { cleanup, Clipboard, computed, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
+  AutoScrollView,
   Badge,
   Button,
   EmptyState,
@@ -164,7 +165,11 @@ export function RedisMonitorView(props: RedisMonitorViewProps) {
         )}
       </If>
 
-      <Scroll class="min-h-0 flex-1 px-4 py-2">
+      <AutoScrollView
+        testID="redis-monitor-scroll"
+        class="min-h-0 flex-1"
+        contentClass="px-4 py-2"
+      >
         <If
           when={visibleLines().length > 0}
           else={<EmptyState title={t("redis.monitor_empty_title")} description={t("redis.monitor_empty_desc")} />}
@@ -175,7 +180,7 @@ export function RedisMonitorView(props: RedisMonitorViewProps) {
             ))}
           </View>
         </If>
-      </Scroll>
+      </AutoScrollView>
     </View>
   );
 }

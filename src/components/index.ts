@@ -81,6 +81,10 @@ export {
   type DatasetMutationSummary,
 } from "./DataGrid";
 export {
+  AutoScrollView,
+  type AutoScrollViewProps,
+} from "./AutoScrollView";
+export {
   MenuBar,
   ResizablePanel,
   ResizablePanelGroup,

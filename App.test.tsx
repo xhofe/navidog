@@ -1,5 +1,11 @@
 import { open, test } from "nsh/test";
 import {
+  applyLayoutChange,
+  applyScrollEnd,
+  applyScrollEvent,
+  createAutoScrollState,
+} from "./src/components/AutoScrollView";
+import {
   columnRowKeys,
   formatStatementsSql,
   isCustomTypeValidForDialect,
@@ -840,6 +846,80 @@ test("Redis prefix tree, URI parsing, and New Connection Redis wizard work end-t
   await app.press("Next");
   await app.waitFor("Deployment Mode");
   await app.waitFor("Default DB Index");
+});
+
+test("AutoScrollView sticks to bottom on append and toggles floating jump-to-bottom button", async () => {
+  // 1. Pure state machine edge-case checks
+  const st = createAutoScrollState();
+  // Viewport 200, short content 120 -> fits without overflow, stays sticky, button hidden
+  let tr = applyLayoutChange(st, { viewportHeight: 200, contentHeight: 120 });
+  assert(!tr.showButton && tr.scrollToY === null && st.stickyToBottom, "short content hides button");
+
+  // Content grows to 420 while sticky -> auto-scrolls to 220, button stays hidden
+  tr = applyLayoutChange(st, { contentHeight: 420 });
+  assert(!tr.showButton && tr.scrollToY === 220 && st.stickyToBottom, "growing content auto-scrolls");
+  st.scrollOffsetY = 220;
+
+  // Content grows further via onScroll before onLayout -> still sticky, scrolls to 300
+  tr = applyScrollEvent(st, { offsetY: 220, contentHeight: 500, viewportHeight: 200 });
+  assert(!tr.showButton && tr.scrollToY === 300 && st.stickyToBottom, "content growth keeps stickiness");
+  st.scrollOffsetY = 300;
+
+  // User scrolls up away from bottom -> detaches and shows floating button
+  tr = applyScrollEvent(st, { offsetY: 140, contentHeight: 500, viewportHeight: 200 });
+  assert(tr.showButton && tr.scrollToY === null && !st.stickyToBottom, "scrolling up shows button");
+
+  // New content arrives while user is scrolled up -> does NOT yank user back to bottom
+  tr = applyLayoutChange(st, { contentHeight: 620 });
+  assert(tr.showButton && tr.scrollToY === null && !st.stickyToBottom, "appending while scrolled up preserves position");
+
+  // Clicking floating button starts programmatic scroll; downward ticks keep button hidden
+  st.stickyToBottom = true;
+  st.programmaticScroll = true;
+  tr = applyScrollEvent(st, { offsetY: 260, contentHeight: 620, viewportHeight: 200 });
+  assert(!tr.showButton && st.stickyToBottom, "downward programmatic scroll keeps button hidden");
+
+  // User scrolling up mid-animation interrupts programmatic jump
+  tr = applyScrollEvent(st, { offsetY: 180, contentHeight: 620, viewportHeight: 200 });
+  assert(tr.showButton && !st.programmaticScroll && !st.stickyToBottom, "upward interrupt re-shows button");
+
+  // Scrolling back near bottom (within 24pt threshold) re-engages stickiness and hides button
+  tr = applyScrollEvent(st, { offsetY: 405, contentHeight: 620, viewportHeight: 200 });
+  assert(!tr.showButton && st.stickyToBottom, "returning within threshold re-engages sticky");
+
+  // macOS overscroll bounce-back past bottom stays sticky
+  tr = applyScrollEvent(st, { offsetY: 440, contentHeight: 620, viewportHeight: 200 });
+  assert(!tr.showButton && st.stickyToBottom, "overscroll stays sticky");
+  tr = applyScrollEvent(st, { offsetY: 420, contentHeight: 620, viewportHeight: 200 });
+  assert(!tr.showButton && st.stickyToBottom, "bounce-back stays sticky");
+  tr = applyScrollEnd(st);
+  assert(!tr.showButton && st.stickyToBottom, "scroll end at bottom keeps button hidden");
+
+  // Clearing/shrinking content while scrolled up hides button and restores sticky
+  applyScrollEvent(st, { offsetY: 100, contentHeight: 620, viewportHeight: 200 });
+  assert(!st.stickyToBottom, "detached before clear");
+  tr = applyLayoutChange(st, { contentHeight: 80 });
+  assert(!tr.showButton && st.stickyToBottom, "clearing content hides button and re-enables sticky");
+
+  // 2. Verify AutoScrollView mounts cleanly in both AI Assistant and Query Messages tabs with button hidden at rest
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+  await app.press("New Query");
+  await app.waitFor("id:query-workbench");
+  await app.waitFor("id:query-messages-scroll");
+  assert(
+    app.layout("id:query-messages-scroll-bottom-btn") === null,
+    "Query messages scroll-to-bottom button should be hidden when at bottom",
+  );
+
+  await app.press("id:titlebar-right-dock-toggle");
+  await app.waitFor("Inspector");
+  await app.press("AI");
+  await app.waitFor("id:ai-message-scroll");
+  assert(
+    app.layout("id:ai-message-scroll-bottom-btn") === null,
+    "AI message scroll-to-bottom button should be hidden when at bottom",
+  );
 });
 
 

@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
+  AutoScrollView,
   Badge,
   Button,
   CopyErrorButton,
@@ -118,7 +119,11 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
 
       {/* Messages tab */}
       <If when={!props.running && props.bottomTab === "messages"}>
-        <Scroll class="flex-1 p-3">
+        <AutoScrollView
+          testID="query-messages-scroll"
+          class="flex-1"
+          contentClass="p-3"
+        >
           <If when={props.messages.length === 0}>
             <Text class="text-xs text-muted-foreground">{t("app.ready")}</Text>
           </If>
@@ -170,7 +175,7 @@ export function QueryBottomPane(props: QueryBottomPaneProps) {
               )}
             </Each>
           </View>
-        </Scroll>
+        </AutoScrollView>
       </If>
 
       {/* EXPLAIN tab */}

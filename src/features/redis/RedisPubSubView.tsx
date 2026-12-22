@@ -1,6 +1,7 @@
-import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
+  AutoScrollView,
   Badge,
   Button,
   EmptyState,
@@ -187,7 +188,11 @@ export function RedisPubSubView(props: RedisPubSubViewProps) {
       </If>
 
       {/* Live messages */}
-      <Scroll class="min-h-0 flex-1 px-4 py-3">
+      <AutoScrollView
+        testID="redis-pubsub-scroll"
+        class="min-h-0 flex-1"
+        contentClass="px-4 py-3"
+      >
         <If
           when={messages().length > 0}
           else={<EmptyState title={t("redis.pubsub_empty_title")} description={t("redis.pubsub_empty_desc")} />}
@@ -207,7 +212,7 @@ export function RedisPubSubView(props: RedisPubSubViewProps) {
             ))}
           </View>
         </If>
-      </Scroll>
+      </AutoScrollView>
 
       {/* Publish composer */}
       <View class="flex-row items-center gap-2 border-t border-hairline bg-surface-subtle px-3 py-2.5">

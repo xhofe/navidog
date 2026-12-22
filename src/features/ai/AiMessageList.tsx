@@ -6,7 +6,7 @@ import {
   type TextViewCodeBlock,
 } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Badge, Button, ErrorBanner, Icon, IconButton, Spinner } from "../../components";
+import { AutoScrollView, Badge, Button, ErrorBanner, Icon, IconButton, Spinner } from "../../components";
 import {
   type AiChatMessage,
   type AiReasoningStep,
@@ -398,7 +398,13 @@ export function AiMessageList(props: AiMessageListProps) {
   ];
 
   return (
-    <Scroll class="min-w-0 flex-1 px-3 py-2.5">
+    <AutoScrollView
+      testID="ai-message-scroll"
+      class="min-w-0 flex-1"
+      contentClass="px-3 py-2.5"
+      glass
+      resetKey={activeAiConversation()?.id ?? null}
+    >
       <View class="min-w-0 gap-3">
         <If when={messages().length === 0 && !aiStreaming()}>
           <View class="items-center gap-3 py-6">
@@ -537,6 +543,6 @@ export function AiMessageList(props: AiMessageListProps) {
           </View>
         </If>
       </View>
-    </Scroll>
+    </AutoScrollView>
   );
 }

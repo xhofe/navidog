@@ -1,7 +1,8 @@
-import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, signal, Text, View } from "nsh";
 import type { EditorCompletionItem, EditorRef } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
+  AutoScrollView,
   Badge,
   Button,
   CodeEditor,
@@ -171,7 +172,11 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
       </If>
 
       {/* Output transcript */}
-      <Scroll class="min-h-0 flex-1 px-4 py-3">
+      <AutoScrollView
+        testID="redis-console-scroll"
+        class="min-h-0 flex-1"
+        contentClass="px-4 py-3"
+      >
         <If
           when={transcript().length > 0}
           else={
@@ -214,7 +219,7 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
             ))}
           </View>
         </If>
-      </Scroll>
+      </AutoScrollView>
 
       {/* Command input bar with native auto-completion and syntax hint */}
       <View class="gap-1.5 border-t border-hairline bg-surface-subtle p-3">

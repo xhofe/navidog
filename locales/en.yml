@@ -79,6 +79,7 @@ common:
   no_results: No matching items
   error_title: Operation Failed
   unsaved_changes: Unsaved changes
+  scroll_to_bottom: Scroll to bottom
 
 shell:
   sidebar_title: Connections

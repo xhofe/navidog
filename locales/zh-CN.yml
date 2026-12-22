@@ -79,6 +79,7 @@ common:
   no_results: 没有匹配项
   error_title: 操作失败
   unsaved_changes: 未保存的更改
+  scroll_to_bottom: 滚动到底部
 
 shell:
   sidebar_title: 连接
