@@ -9,6 +9,7 @@ use redis::Value;
 
 use crate::command::{
     classify_redis_command, format_redis_value, parse_redis_commands, redis_value_to_json,
+    validate_multiplexed_command,
 };
 use crate::connect::RedisTransport;
 use crate::decode::{MAX_STRING_PREVIEW_BYTES, decode_string_payload};
@@ -105,6 +106,9 @@ pub(crate) async fn scan_keys(
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
 
     if transport.is_cluster() {
+        if db != 0 {
+            bail!("Redis Cluster only supports logical database db0 (requested db{db}).");
+        }
         return scan_cluster_keys(transport, cursor, effective_pattern, type_filter, batch_count)
             .await;
     }
@@ -329,29 +333,32 @@ pub(crate) async fn get_key_detail(
 
     match key_type.as_str() {
         "string" => {
+            // Always issue a bounded GETRANGE (fetching up to MAX + 1 bytes) so concurrent
+            // value growth after STRLEN can never bypass the 2 MiB preview cap.
             let total_len = value_to_u64(
                 &transport
                     .query_cmd(db, redis::cmd("STRLEN").arg(key))
                     .await?,
             )
             .unwrap_or(0);
-            let truncated = total_len as usize > MAX_STRING_PREVIEW_BYTES;
-            let raw_val = if truncated {
-                transport
-                    .query_cmd(
-                        db,
-                        redis::cmd("GETRANGE")
-                            .arg(key)
-                            .arg(0)
-                            .arg((MAX_STRING_PREVIEW_BYTES - 1) as i64),
-                    )
-                    .await?
-            } else {
-                transport.query_cmd(db, redis::cmd("GET").arg(key)).await?
-            };
-            let bytes = value_to_bytes(&raw_val).unwrap_or_default();
-            detail.length = total_len;
-            detail.string_value = Some(decode_string_payload(&bytes, total_len, truncated));
+            let raw_val = transport
+                .query_cmd(
+                    db,
+                    redis::cmd("GETRANGE")
+                        .arg(key)
+                        .arg(0)
+                        .arg(MAX_STRING_PREVIEW_BYTES as i64),
+                )
+                .await?;
+            let mut bytes = value_to_bytes(&raw_val).unwrap_or_default();
+            let truncated =
+                bytes.len() > MAX_STRING_PREVIEW_BYTES || total_len as usize > MAX_STRING_PREVIEW_BYTES;
+            if bytes.len() > MAX_STRING_PREVIEW_BYTES {
+                bytes.truncate(MAX_STRING_PREVIEW_BYTES);
+            }
+            let effective_len = total_len.max(bytes.len() as u64);
+            detail.length = effective_len;
+            detail.string_value = Some(decode_string_payload(&bytes, effective_len, truncated));
         }
         "hash" => {
             let page = hash_scan(transport, db, key, "0", "*", DEFAULT_COLLECTION_PAGE).await?;
@@ -388,7 +395,7 @@ pub(crate) async fn get_key_detail(
     Ok(detail)
 }
 
-/// Creates a new key of one of the 6 core Redis types.
+/// Atomically creates a new key of one of the 6 core Redis types, rejecting collisions.
 pub(crate) async fn create_key(
     transport: &RedisTransport,
     req: &RedisCreateKeyRequest,
@@ -400,55 +407,139 @@ pub(crate) async fn create_key(
     let val = req.value.as_deref().unwrap_or("");
     let field = req.field.as_deref().unwrap_or("field1");
     let score = req.score.unwrap_or(0.0);
+    let ttl = req.ttl_secs.filter(|&t| t > 0).unwrap_or(0);
 
     match req.key_type.to_ascii_lowercase().as_str() {
         "string" => {
-            transport
-                .query_cmd(req.db, redis::cmd("SET").arg(key).arg(val))
-                .await?;
+            let mut cmd = redis::cmd("SET");
+            cmd.arg(key).arg(val).arg("NX");
+            if ttl > 0 {
+                cmd.arg("EX").arg(ttl);
+            }
+            let reply = transport.query_cmd(req.db, &cmd).await?;
+            if matches!(reply, Value::Nil) {
+                bail!("Key `{key}` already exists");
+            }
         }
         "hash" => {
-            transport
-                .query_cmd(req.db, redis::cmd("HSET").arg(key).arg(field).arg(val))
-                .await?;
-        }
-        "list" => {
-            transport
-                .query_cmd(req.db, redis::cmd("RPUSH").arg(key).arg(val))
-                .await?;
-        }
-        "set" => {
-            transport
-                .query_cmd(req.db, redis::cmd("SADD").arg(key).arg(val))
-                .await?;
-        }
-        "zset" => {
-            transport
-                .query_cmd(req.db, redis::cmd("ZADD").arg(key).arg(score).arg(val))
-                .await?;
-        }
-        "stream" => {
-            transport
+            let lua = r#"
+                if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+                redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+                if tonumber(ARGV[3]) > 0 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) end
+                return 1
+            "#;
+            let reply = transport
                 .query_cmd(
                     req.db,
-                    redis::cmd("XADD").arg(key).arg("*").arg(field).arg(val),
+                    redis::cmd("EVAL")
+                        .arg(lua)
+                        .arg(1)
+                        .arg(key)
+                        .arg(field)
+                        .arg(val)
+                        .arg(ttl),
                 )
                 .await?;
+            if value_to_i64(&reply).unwrap_or(0) == 0 {
+                bail!("Key `{key}` already exists");
+            }
+        }
+        "list" => {
+            let lua = r#"
+                if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+                redis.call('RPUSH', KEYS[1], ARGV[1])
+                if tonumber(ARGV[2]) > 0 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2])) end
+                return 1
+            "#;
+            let reply = transport
+                .query_cmd(
+                    req.db,
+                    redis::cmd("EVAL")
+                        .arg(lua)
+                        .arg(1)
+                        .arg(key)
+                        .arg(val)
+                        .arg(ttl),
+                )
+                .await?;
+            if value_to_i64(&reply).unwrap_or(0) == 0 {
+                bail!("Key `{key}` already exists");
+            }
+        }
+        "set" => {
+            let lua = r#"
+                if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+                redis.call('SADD', KEYS[1], ARGV[1])
+                if tonumber(ARGV[2]) > 0 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2])) end
+                return 1
+            "#;
+            let reply = transport
+                .query_cmd(
+                    req.db,
+                    redis::cmd("EVAL")
+                        .arg(lua)
+                        .arg(1)
+                        .arg(key)
+                        .arg(val)
+                        .arg(ttl),
+                )
+                .await?;
+            if value_to_i64(&reply).unwrap_or(0) == 0 {
+                bail!("Key `{key}` already exists");
+            }
+        }
+        "zset" => {
+            let lua = r#"
+                if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+                redis.call('ZADD', KEYS[1], tonumber(ARGV[1]), ARGV[2])
+                if tonumber(ARGV[3]) > 0 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) end
+                return 1
+            "#;
+            let reply = transport
+                .query_cmd(
+                    req.db,
+                    redis::cmd("EVAL")
+                        .arg(lua)
+                        .arg(1)
+                        .arg(key)
+                        .arg(score)
+                        .arg(val)
+                        .arg(ttl),
+                )
+                .await?;
+            if value_to_i64(&reply).unwrap_or(0) == 0 {
+                bail!("Key `{key}` already exists");
+            }
+        }
+        "stream" => {
+            let lua = r#"
+                if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+                redis.call('XADD', KEYS[1], '*', ARGV[1], ARGV[2])
+                if tonumber(ARGV[3]) > 0 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) end
+                return 1
+            "#;
+            let reply = transport
+                .query_cmd(
+                    req.db,
+                    redis::cmd("EVAL")
+                        .arg(lua)
+                        .arg(1)
+                        .arg(key)
+                        .arg(field)
+                        .arg(val)
+                        .arg(ttl),
+                )
+                .await?;
+            if value_to_i64(&reply).unwrap_or(0) == 0 {
+                bail!("Key `{key}` already exists");
+            }
         }
         other => bail!("Unsupported Redis key type: {other}"),
-    }
-
-    if let Some(ttl) = req.ttl_secs
-        && ttl > 0
-    {
-        transport
-            .query_cmd(req.db, redis::cmd("EXPIRE").arg(key).arg(ttl))
-            .await?;
     }
     Ok(())
 }
 
-/// Updates a String key while preserving its existing TTL (`KEEPTTL`, with legacy fallback).
+/// Updates a String key while preserving its existing TTL (`KEEPTTL`, with atomic `PX` fallback).
 pub(crate) async fn set_string(
     transport: &RedisTransport,
     db: u32,
@@ -469,7 +560,7 @@ pub(crate) async fn set_string(
         return Ok(());
     }
 
-    // Preserve existing TTL by default.
+    // Preserve existing TTL by default (Redis >= 6.0).
     let res = transport
         .query_cmd(db, redis::cmd("SET").arg(key).arg(value).arg("KEEPTTL"))
         .await;
@@ -477,21 +568,19 @@ pub(crate) async fn set_string(
         return Ok(());
     }
 
-    // Fallback for Redis < 6.0 without KEEPTTL.
-    let pttl = transport
+    // Fallback for Redis < 6.0 without KEEPTTL: read PTTL strictly and apply SET ... PX atomically.
+    let pttl_raw = transport
         .query_cmd(db, redis::cmd("PTTL").arg(key))
         .await
-        .ok()
-        .and_then(|v| value_to_i64(&v))
-        .unwrap_or(-1);
-    transport
-        .query_cmd(db, redis::cmd("SET").arg(key).arg(value))
-        .await?;
+        .context("failed to read key PTTL for legacy KEEPTTL fallback")?;
+    let pttl = value_to_i64(&pttl_raw)
+        .ok_or_else(|| anyhow::anyhow!("unexpected non-integer PTTL response"))?;
+    let mut cmd = redis::cmd("SET");
+    cmd.arg(key).arg(value);
     if pttl > 0 {
-        let _ = transport
-            .query_cmd(db, redis::cmd("PEXPIRE").arg(key).arg(pttl))
-            .await;
+        cmd.arg("PX").arg(pttl);
     }
+    transport.query_cmd(db, &cmd).await?;
     Ok(())
 }
 
@@ -972,6 +1061,7 @@ pub(crate) async fn execute_commands(
     let mut results = Vec::with_capacity(parsed.len());
 
     for (line, argv) in parsed {
+        validate_multiplexed_command(&argv)?;
         let risk = classify_redis_command(&argv);
         if read_only_guard && risk != RedisCommandRisk::ReadOnly {
             bail!(

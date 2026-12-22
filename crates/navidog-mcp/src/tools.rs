@@ -396,11 +396,17 @@ impl McpRuntime {
             cfg.username = username;
         }
         if let Some(database) = args.database {
-            cfg.database = if database.is_empty() {
-                None
+            if cfg.dialect == Dialect::Redis && !database.is_empty() {
+                let idx = parse_redis_db_index_arg(&database)?;
+                cfg.redis.db = idx;
+                cfg.database = Some(idx.to_string());
             } else {
-                Some(database)
-            };
+                cfg.database = if database.is_empty() {
+                    None
+                } else {
+                    Some(database)
+                };
+            }
         }
         if let Some(sqlite_path) = args.sqlite_path {
             cfg.sqlite_path = Some(sqlite_path);
@@ -466,11 +472,17 @@ impl McpRuntime {
             updated.username = username;
         }
         if let Some(database) = args.database {
-            updated.database = if database.is_empty() {
-                None
+            if updated.dialect == Dialect::Redis && !database.is_empty() {
+                let idx = parse_redis_db_index_arg(&database)?;
+                updated.redis.db = idx;
+                updated.database = Some(idx.to_string());
             } else {
-                Some(database)
-            };
+                updated.database = if database.is_empty() {
+                    None
+                } else {
+                    Some(database)
+                };
+            }
         }
         if let Some(notes) = args.notes {
             updated.notes = if notes.is_empty() { None } else { Some(notes) };
@@ -645,6 +657,11 @@ impl McpRuntime {
             args.connection_name.as_deref(),
         )?;
         let db = args.db.unwrap_or(conn.redis.db);
+        if conn.redis.mode == navidog_core::RedisConnectionMode::Cluster && db != 0 {
+            return Err(McpAppError::invalid_argument(format!(
+                "Redis Cluster only supports logical database db0 (requested db{db})"
+            )));
+        }
         let db_name = format!("db{db}");
         snap.ensure_database_allowed(conn, Some(&db_name))?;
         let session = open_redis_session(conn, &self.vault).await?;
@@ -673,17 +690,24 @@ impl McpRuntime {
             args.connection_name.as_deref(),
         )?;
         let db = args.db.unwrap_or(conn.redis.db);
+        if conn.redis.mode == navidog_core::RedisConnectionMode::Cluster && db != 0 {
+            return Err(McpAppError::invalid_argument(format!(
+                "Redis Cluster only supports logical database db0 (requested db{db})"
+            )));
+        }
         let db_name = format!("db{db}");
         snap.ensure_database_allowed(conn, Some(&db_name))?;
         let session = open_redis_session(conn, &self.vault).await?;
-        let detail = session
+        let mut detail = session
             .get_key_detail(db, &args.key)
             .await
             .map_err(|e| McpAppError::runtime(format!("redis get_key failed: {e}")))?;
+        let preview_truncated = bound_redis_key_detail_for_mcp(&mut detail);
         Ok(json!({
             "connectionId": conn.id,
             "connectionName": conn.name,
             "db": db,
+            "previewTruncated": preview_truncated,
             "detail": detail,
         }))
     }
@@ -1978,4 +2002,138 @@ pub fn tool_catalog_map() -> BTreeMap<String, crate::policy::McpToolDescriptor> 
         .into_iter()
         .map(|d| (d.name.clone(), d))
         .collect()
+}
+
+fn parse_redis_db_index_arg(raw: &str) -> AppResult<u32> {
+    let trimmed = raw.trim().trim_start_matches("db").trim_start_matches("DB");
+    trimmed.parse::<u32>().map_err(|_| {
+        McpAppError::invalid_argument(format!("invalid Redis database index: '{raw}'"))
+    })
+}
+
+const MCP_REDIS_PREVIEW_MAX_BYTES: usize = 64 * 1024;
+const MCP_REDIS_ITEM_MAX_BYTES: usize = 8 * 1024;
+
+fn truncate_utf8_in_place(s: &mut String, max_bytes: usize) -> bool {
+    if s.len() <= max_bytes {
+        return false;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+    s.push('…');
+    true
+}
+
+fn take_bounded_str(s: &mut String, remaining: &mut usize, truncated: &mut bool) {
+    let cap = (*remaining).min(MCP_REDIS_ITEM_MAX_BYTES);
+    if cap == 0 {
+        if !s.is_empty() {
+            s.clear();
+            *truncated = true;
+        }
+        return;
+    }
+    if truncate_utf8_in_place(s, cap) {
+        *truncated = true;
+    }
+    *remaining = remaining.saturating_sub(s.len());
+}
+
+/// Bounds Redis key detail preview payloads to a fixed byte budget for MCP responses.
+fn bound_redis_key_detail_for_mcp(detail: &mut navidog_redis::RedisKeyDetail) -> bool {
+    let mut truncated = false;
+    let mut remaining = MCP_REDIS_PREVIEW_MAX_BYTES;
+
+    if let Some(ref mut sv) = detail.string_value {
+        if truncate_utf8_in_place(&mut sv.text, MCP_REDIS_PREVIEW_MAX_BYTES) {
+            sv.truncated = true;
+            truncated = true;
+        }
+        if truncate_utf8_in_place(&mut sv.hex, MCP_REDIS_PREVIEW_MAX_BYTES) {
+            sv.truncated = true;
+            truncated = true;
+        }
+        if let Some(ref mut preview) = sv.decoded_preview
+            && truncate_utf8_in_place(preview, MCP_REDIS_PREVIEW_MAX_BYTES)
+        {
+            sv.truncated = true;
+            truncated = true;
+        }
+        return truncated;
+    }
+
+    if let Some(ref mut hp) = detail.hash_page {
+        let mut kept = Vec::with_capacity(hp.entries.len());
+        for mut entry in std::mem::take(&mut hp.entries) {
+            if remaining == 0 {
+                truncated = true;
+                hp.finished = false;
+                break;
+            }
+            take_bounded_str(&mut entry.field, &mut remaining, &mut truncated);
+            take_bounded_str(&mut entry.value, &mut remaining, &mut truncated);
+            kept.push(entry);
+        }
+        hp.entries = kept;
+    }
+    if let Some(ref mut lp) = detail.list_page {
+        let mut kept = Vec::with_capacity(lp.items.len());
+        for mut item in std::mem::take(&mut lp.items) {
+            if remaining == 0 {
+                truncated = true;
+                lp.has_more = true;
+                break;
+            }
+            take_bounded_str(&mut item.value, &mut remaining, &mut truncated);
+            kept.push(item);
+        }
+        lp.items = kept;
+    }
+    if let Some(ref mut sp) = detail.set_page {
+        let mut kept = Vec::with_capacity(sp.members.len());
+        for mut member in std::mem::take(&mut sp.members) {
+            if remaining == 0 {
+                truncated = true;
+                sp.finished = false;
+                break;
+            }
+            take_bounded_str(&mut member, &mut remaining, &mut truncated);
+            kept.push(member);
+        }
+        sp.members = kept;
+    }
+    if let Some(ref mut zp) = detail.zset_page {
+        let mut kept = Vec::with_capacity(zp.entries.len());
+        for mut entry in std::mem::take(&mut zp.entries) {
+            if remaining == 0 {
+                truncated = true;
+                zp.has_more = true;
+                break;
+            }
+            take_bounded_str(&mut entry.member, &mut remaining, &mut truncated);
+            kept.push(entry);
+        }
+        zp.entries = kept;
+    }
+    if let Some(ref mut stp) = detail.stream_page {
+        let mut kept = Vec::with_capacity(stp.entries.len());
+        for mut entry in std::mem::take(&mut stp.entries) {
+            if remaining == 0 {
+                truncated = true;
+                stp.has_more = true;
+                break;
+            }
+            for f in &mut entry.fields {
+                take_bounded_str(&mut f.field, &mut remaining, &mut truncated);
+                take_bounded_str(&mut f.value, &mut remaining, &mut truncated);
+            }
+            kept.push(entry);
+        }
+        stp.entries = kept;
+    }
+
+    truncated
 }

@@ -19,28 +19,13 @@ export interface RedisConsoleViewProps {
 
 const QUICK_COMMANDS = ["PING", "DBSIZE", "SCAN 0 COUNT 20", "INFO server", "CLIENT LIST"] as const;
 
-const DESTRUCTIVE_KEYWORDS = new Set([
-  "FLUSHDB",
-  "FLUSHALL",
-  "SHUTDOWN",
-  "SWAPDB",
-  "DEBUG",
-  "EVAL",
-  "EVALSHA",
-  "SCRIPT",
-  "RESTORE",
-  "MIGRATE",
-  "FAILOVER",
-]);
-
-function looksDestructive(script: string): boolean {
-  for (const line of script.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("--")) continue;
-    const cmd = trimmed.split(/\s+/)[0]?.toUpperCase() ?? "";
-    if (DESTRUCTIVE_KEYWORDS.has(cmd)) return true;
+/** Delegates confirmation risk checks to the shared native Redis command classifier. */
+function isDestructiveRedisScript(script: string): boolean {
+  try {
+    return nativeApi.classifySqlRisk("redis", script).level === "destructive";
+  } catch {
+    return true;
   }
-  return false;
 }
 
 /** Interactive Redis command console supporting history, batch execution, and safety confirmation. */
@@ -83,7 +68,7 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
   const handleRun = () => {
     const script = input().trim();
     if (!script || running()) return;
-    if (!readOnly() && looksDestructive(script)) {
+    if (!readOnly() && isDestructiveRedisScript(script)) {
       pendingDestructive.set(script);
       return;
     }

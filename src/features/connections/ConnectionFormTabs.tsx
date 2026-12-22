@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button, Field, Select, Switch } from "../../components";
 import type {
@@ -47,6 +47,23 @@ export interface ConnectionFormTabsProps {
 
 /** Tab panels (General, SSL, SSH, Advanced) for ConnectionDialog. */
 export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
+  // Preserve raw comma-separated node text while typing so trailing commas are never stripped mid-edit.
+  const redisNodesText = signal((props.draft.redis?.nodes ?? []).join(", "));
+  let lastSyncedNodesJoined = (props.draft.redis?.nodes ?? []).join(", ");
+  effect(() => {
+    const joined = (props.draft.redis?.nodes ?? []).join(", ");
+    if (joined === lastSyncedNodesJoined) return;
+    const currentParsed = untracked(() => redisNodesText())
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(", ");
+    lastSyncedNodesJoined = joined;
+    if (currentParsed !== joined) {
+      redisNodesText.set(joined);
+    }
+  });
+
   return (
     <>
       <If when={props.tab === "general"}>
@@ -181,21 +198,24 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                 >
                   <Field
                     label={t("connection.redis_nodes")}
-                    value={(props.draft.redis?.nodes ?? []).join(", ")}
-                    onChange={(v: string) =>
+                    value={redisNodesText()}
+                    onChange={(v: string) => {
+                      redisNodesText.set(v);
+                      const parsed = v
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      lastSyncedNodesJoined = parsed.join(", ");
                       props.patch({
                         redis: {
                           mode: props.draft.redis?.mode ?? "cluster",
                           db: props.draft.redis?.db ?? 0,
                           sentinelMasterName: props.draft.redis?.sentinelMasterName ?? null,
-                          nodes: v
-                            .split(",")
-                            .map((s) => s.trim())
-                            .filter(Boolean),
+                          nodes: parsed,
                           keySeparator: props.draft.redis?.keySeparator || ":",
                         },
-                      })
-                    }
+                      });
+                    }}
                     placeholder="127.0.0.1:7000, 127.0.0.1:7001"
                     monospace
                   />

@@ -79,7 +79,7 @@ pub fn parse_connection_uri(raw: &str) -> Result<ParsedUri> {
     if dialect == Dialect::Redis {
         if scheme == "rediss" {
             config.ssl.enabled = true;
-            config.ssl.mode = SslMode::Require;
+            config.ssl.mode = SslMode::VerifyFull;
         }
         if let Some(ref db_str) = database {
             let trimmed_db = db_str.trim().trim_start_matches("db").trim_start_matches("DB");
@@ -225,6 +225,14 @@ mod tests {
         );
         assert_eq!(tls.config.redis.nodes, vec!["s1:26379", "s2:26379"]);
         assert_eq!(tls.password.as_deref(), Some("pw"));
+
+        let tls_default = parse_connection_uri("rediss://secure.local:6379/1").unwrap();
+        assert!(tls_default.config.ssl.enabled);
+        assert_eq!(tls_default.config.ssl.mode, SslMode::VerifyFull);
+
+        let tls_insecure = parse_connection_uri("rediss://selfsigned.local:6379?insecure=true").unwrap();
+        assert!(tls_insecure.config.ssl.enabled);
+        assert_eq!(tls_insecure.config.ssl.mode, SslMode::Require);
 
         let cluster = parse_connection_uri(
             "redis://c1:7000?mode=cluster&nodes=c2:7001,c3:7002&separator=/",

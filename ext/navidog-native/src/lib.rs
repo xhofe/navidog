@@ -887,13 +887,13 @@ impl NavidogDb {
                 .unwrap_or_else(|_| cfg.dialect.display_name().to_owned());
 
             let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
-            {
+            let replaced_existing = {
                 let mut reg = session_registry()
                     .write()
                     .map_err(|_| "session registry lock poisoned".to_owned())?;
                 register_session_meta_cache(&connection_id, session_id);
                 reg.insert(
-                    connection_id,
+                    connection_id.clone(),
                     ActiveSession {
                         id: session_id,
                         name: cfg.name.clone(),
@@ -901,7 +901,11 @@ impl NavidogDb {
                         session,
                         redis,
                     },
-                );
+                )
+                .is_some()
+            };
+            if replaced_existing {
+                redis_bridge::cancel_streams_for_connection(&connection_id);
             }
 
             Ok(BridgeOut(ConnectionStatusResult {

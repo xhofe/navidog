@@ -95,12 +95,14 @@ export function ConnectionDialog() {
           : cur.username || meta.defaultUser,
       database:
         d === "postgres"
-          ? cur.database ?? "postgres"
+          ? cur.dialect === "redis" || !cur.database
+            ? "postgres"
+            : cur.database
           : d === "redis"
             ? String(cur.redis?.db ?? 0)
             : d === "sqlite"
               ? null
-              : cur.database === "postgres"
+              : cur.dialect === "redis" || cur.database === "postgres"
                 ? null
                 : cur.database,
       sqlitePath: d === "sqlite" ? cur.sqlitePath || ":memory:" : cur.sqlitePath,

@@ -1079,8 +1079,8 @@ fn classify_single_redis_command(line: &str) -> (SqlRiskLevel, String) {
         | "XPENDING" | "XREAD" | "XINFO" | "PUBSUB" | "PFCOUNT" | "GEOHASH" | "GEOPOS"
         | "GEODIST" | "GEOSEARCH" | "GEORADIUS_RO" | "GEORADIUSBYMEMBER_RO" | "JSON.GET"
         | "JSON.MGET" | "JSON.TYPE" | "JSON.STRLEN" | "JSON.ARRLEN" | "JSON.OBJKEYS"
-        | "JSON.OBJLEN" | "FT.INFO" | "FT.SEARCH" | "FT.AGGREGATE" | "FT._LIST" | "SELECT"
-        | "HELLO" | "COMMAND" => (SqlRiskLevel::ReadOnly, format!("Redis {cmd} read")),
+        | "JSON.OBJLEN" | "FT.INFO" | "FT.SEARCH" | "FT.AGGREGATE" | "FT._LIST"
+        | "COMMAND" => (SqlRiskLevel::ReadOnly, format!("Redis {cmd} read")),
         "CONFIG" if sub.as_deref() == Some("GET") => {
             (SqlRiskLevel::ReadOnly, "Redis CONFIG GET read".to_owned())
         }
@@ -1125,13 +1125,18 @@ fn classify_single_redis_command(line: &str) -> (SqlRiskLevel, String) {
         "ACL"
             if matches!(
                 sub.as_deref(),
-                Some("LIST" | "USERS" | "GETUSER" | "WHOAMI" | "CAT" | "LOG" | "DRYRUN")
-            ) =>
+                Some("LIST" | "USERS" | "GETUSER" | "WHOAMI" | "CAT" | "DRYRUN")
+            ) || (sub.as_deref() == Some("LOG")
+                && !argv
+                    .get(2)
+                    .is_some_and(|arg| arg.eq_ignore_ascii_case("RESET"))) =>
         {
             (SqlRiskLevel::ReadOnly, "Redis ACL read".to_owned())
         }
         "CONFIG" | "CLIENT" | "CLUSTER" | "SLOWLOG" | "MEMORY" | "ACL" | "LATENCY" | "SCRIPT"
-        | "FUNCTION" => (SqlRiskLevel::Ddl, format!("Redis {cmd} admin command")),
+        | "FUNCTION" | "SELECT" | "HELLO" | "AUTH" | "RESET" | "QUIT" => {
+            (SqlRiskLevel::Ddl, format!("Redis {cmd} admin command"))
+        }
         "SET" | "SETNX" | "SETEX" | "PSETEX" | "MSET" | "MSETNX" | "APPEND" | "INCR"
         | "INCRBY" | "INCRBYFLOAT" | "DECR" | "DECRBY" | "GETSET" | "GETEX" | "SETRANGE"
         | "SETBIT" | "BITOP" | "BITFIELD" | "EXPIRE" | "PEXPIRE" | "EXPIREAT" | "PEXPIREAT"
@@ -1714,6 +1719,18 @@ mod tests {
         );
         assert_eq!(
             classify_sql_risk(Dialect::Redis, "CONFIG SET maxmemory 1gb").level,
+            SqlRiskLevel::Ddl
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Redis, "ACL LOG 10").level,
+            SqlRiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Redis, "ACL LOG RESET").level,
+            SqlRiskLevel::Ddl
+        );
+        assert_eq!(
+            classify_sql_risk(Dialect::Redis, "SELECT 1\nGET secret").level,
             SqlRiskLevel::Ddl
         );
         assert_eq!(

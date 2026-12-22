@@ -37,24 +37,39 @@ where
         bail!("Specify at least one channel or pattern to subscribe to");
     }
 
-    let client = transport.dedicated_client(0).await?;
-    let mut pubsub = client
-        .get_async_pubsub()
-        .await
-        .context("failed to open dedicated Redis Pub/Sub connection")?;
+    // Race full setup (client resolution + dial + SUBSCRIBE/PSUBSCRIBE) against cancellation and timeout.
+    let setup_timeout = transport.connect_timeout();
+    let setup_fut = async {
+        let client = transport.dedicated_client(0).await?;
+        let mut pubsub = client
+            .get_async_pubsub()
+            .await
+            .context("failed to open dedicated Redis Pub/Sub connection")?;
 
-    for ch in &clean_channels {
-        pubsub
-            .subscribe(ch)
-            .await
-            .with_context(|| format!("failed to SUBSCRIBE to `{ch}`"))?;
-    }
-    for pat in &clean_patterns {
-        pubsub
-            .psubscribe(pat)
-            .await
-            .with_context(|| format!("failed to PSUBSCRIBE to `{pat}`"))?;
-    }
+        for ch in &clean_channels {
+            pubsub
+                .subscribe(ch)
+                .await
+                .with_context(|| format!("failed to SUBSCRIBE to `{ch}`"))?;
+        }
+        for pat in &clean_patterns {
+            pubsub
+                .psubscribe(pat)
+                .await
+                .with_context(|| format!("failed to PSUBSCRIBE to `{pat}`"))?;
+        }
+        Ok::<_, anyhow::Error>(pubsub)
+    };
+
+    let mut pubsub = tokio::select! {
+        _ = cancel.cancelled() => {
+            emit(RedisPubSubEvent::Closed);
+            return Ok(());
+        }
+        res = tokio::time::timeout(setup_timeout, setup_fut) => {
+            res.context("timed out establishing Redis Pub/Sub subscription")??
+        }
+    };
 
     emit(RedisPubSubEvent::Subscribed {
         channels: clean_channels,
@@ -102,11 +117,24 @@ pub(crate) async fn run_monitor<F>(
 where
     F: FnMut(RedisMonitorEvent),
 {
-    let client = transport.dedicated_client(0).await?;
-    let mut monitor = client
-        .get_async_monitor()
-        .await
-        .context("failed to open dedicated Redis MONITOR connection (check ACL permissions)")?;
+    let setup_timeout = transport.connect_timeout();
+    let setup_fut = async {
+        let client = transport.dedicated_client(0).await?;
+        client
+            .get_async_monitor()
+            .await
+            .context("failed to open dedicated Redis MONITOR connection (check ACL permissions)")
+    };
+
+    let mut monitor = tokio::select! {
+        _ = cancel.cancelled() => {
+            emit(RedisMonitorEvent::Closed);
+            return Ok(());
+        }
+        res = tokio::time::timeout(setup_timeout, setup_fut) => {
+            res.context("timed out establishing Redis MONITOR stream")??
+        }
+    };
 
     emit(RedisMonitorEvent::Started);
 
