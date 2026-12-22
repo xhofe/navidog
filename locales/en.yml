@@ -723,6 +723,14 @@ mcp:
   add_database: Add DB
 
 redis:
+  databases_tab: Databases
+  databases_summary: "%{dbs} logical databases · %{keys} total keys"
+  no_databases_title: No databases reported
+  no_databases_desc: Click Refresh to query the Redis keyspace.
+  col_expires: Expiring
+  col_avg_ttl: Avg TTL
+  col_actions: Actions
+  open_keys: Open Keys
   keys: Keys
   key_browser: Key Browser
   console: Console

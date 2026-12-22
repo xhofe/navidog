@@ -1,15 +1,17 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import type { EditorCompletionItem, EditorRef } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   Badge,
   Button,
+  CodeEditor,
   ConfirmDialog,
   ErrorBanner,
   Select,
-  TextInput,
 } from "../../components";
 import { nativeApi, type RedisCommandResult } from "../../lib/native";
 import { getConnectionById, redisDbsByConn } from "../../stores/connections";
+import { completeRedisCommand, syntaxHintForInput } from "./redisCommands";
 
 export interface RedisConsoleViewProps {
   connectionId: string;
@@ -42,6 +44,18 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
   const conn = computed(() => getConnectionById(props.connectionId));
   const readOnly = computed(() => Boolean(conn()?.readOnly));
   const dbs = computed(() => redisDbsByConn()[props.connectionId] ?? []);
+  const activeSyntaxHint = computed(() => syntaxHintForInput(input()));
+  const editorFocused = signal(false);
+  let editorRef: EditorRef | null = null;
+
+  effect(() => {
+    if (!editorFocused()) return;
+    return keymap.bind(
+      "mod+enter",
+      () => handleRun(),
+      { when: "always", overFocused: true },
+    );
+  });
 
   const executeRaw = async (script: string) => {
     const trimmed = script.trim();
@@ -202,25 +216,58 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
         </If>
       </Scroll>
 
-      {/* Command input bar */}
-      <View class="flex-row items-end gap-2 border-t border-hairline bg-surface-subtle p-3">
-        <TextInput
-          value={input()}
-          onChange={(v) => input.set(v)}
-          placeholder={t("redis.console_placeholder")}
-          monospace
-          multiline
-          onSubmit={handleRun}
-          class="min-h-14 flex-1"
-        />
-        <Button
-          variant="primary"
-          size="md"
-          icon="play"
-          busy={running()}
-          label={t("query.run")}
-          onPress={handleRun}
-        />
+      {/* Command input bar with native auto-completion and syntax hint */}
+      <View class="gap-1.5 border-t border-hairline bg-surface-subtle p-3">
+        <If when={activeSyntaxHint()}>
+          {(hint) => (
+            <View class="flex-row items-center gap-2 px-1">
+              <Badge label={hint().group.toUpperCase()} tone="primary" />
+              <Text class="font-mono text-[11px] font-medium text-foreground">
+                {hint().syntax}
+              </Text>
+              <Text class="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                {`— ${hint().summary}`}
+              </Text>
+            </View>
+          )}
+        </If>
+        <View class="flex-row items-end gap-2">
+          <View class="h-16 min-w-0 flex-1 overflow-hidden rounded-[8px] border border-border bg-card">
+            <CodeEditor
+              ref={(node) => {
+                editorRef = node;
+              }}
+              value={input()}
+              language="plaintext"
+              lineNumbers={false}
+              completion
+              placeholder={t("redis.console_placeholder")}
+              onFocus={() => editorFocused.set(true)}
+              onBlur={() => editorFocused.set(false)}
+              onChange={(ev) => input.set(ev.value)}
+              onCompletionRequest={(req) => {
+                if (!editorRef) return;
+                const matches = completeRedisCommand(input(), req.offset);
+                const mapped: EditorCompletionItem[] = matches.map((m) => ({
+                  label: m.label,
+                  insertText: m.insertText,
+                  kind: "keyword",
+                  detail: m.detail,
+                }));
+                editorRef.presentCompletions(req.id, mapped, false);
+              }}
+              class="flex-1"
+            />
+          </View>
+          <Button
+            variant="primary"
+            size="md"
+            icon="play"
+            busy={running()}
+            label={t("query.run")}
+            onPress={handleRun}
+          />
+        </View>
       </View>
 
       <ConfirmDialog

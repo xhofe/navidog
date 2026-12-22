@@ -1,4 +1,4 @@
-import { Clipboard, Scroll, Text, View } from "nsh";
+import { Clipboard, computed, Scroll, Text, View } from "nsh";
 import type { TreeEntry } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -17,6 +17,7 @@ import {
   buildKeyPrefixTree,
   collectFolderIds,
   formatTtl,
+  liveRemainingTtl,
   shortTypeLabel,
   typeBadgeTone,
   type RedisKeyTreeMeta,
@@ -24,6 +25,8 @@ import {
 
 export interface RedisKeyListPaneProps {
   keys: RedisKeyEntry[];
+  keysFetchedAtMs: number;
+  nowMs: number;
   viewMode: "tree" | "flat";
   keySeparator: string;
   selectedKey: string | null;
@@ -37,7 +40,7 @@ export interface RedisKeyListPaneProps {
   onRenameKey: (key: string) => void;
   onPersistKey: (key: string) => void;
   onDeleteKeys: (keys: string[]) => void;
-  onFilterPrefix: (prefixPattern: string) => void;
+  onFilterPrefix: (rawPrefix: string) => void;
   onNewKeyWithPrefix: (prefix: string) => void;
   onRefreshScan: () => void;
   onToggleViewMode: () => void;
@@ -58,10 +61,79 @@ function RedisFolderGlyph(props: { nodeId: string; getExpanded: () => string[] }
   );
 }
 
+/** Reactive type pill that stays up to date across `NavTree` row recycling. */
+function RedisLeafTypeBadge(props: {
+  fullKey: string;
+  getKeyMap: () => Map<string, RedisKeyEntry>;
+}) {
+  const keyType = () => props.getKeyMap().get(props.fullKey)?.keyType ?? "";
+  return <Badge label={shortTypeLabel(keyType())} tone={typeBadgeTone(keyType())} />;
+}
+
+/** Reactive trailing TTL countdown (for keys) or key count badge (for folders). */
+function RedisTreeTrailing(props: {
+  nodeId: string;
+  isFolder: boolean;
+  fullKey?: string;
+  getKeyMap: () => Map<string, RedisKeyEntry>;
+  getFolderCounts: () => Map<string, number>;
+  getFetchedAtMs: () => number;
+  getNowMs: () => number;
+}) {
+  if (props.isFolder) {
+    const count = () => props.getFolderCounts().get(props.nodeId) ?? 0;
+    return <Badge label={String(count())} tone="neutral" />;
+  }
+  const remTtl = () => {
+    const entry = props.fullKey ? props.getKeyMap().get(props.fullKey) : undefined;
+    return liveRemainingTtl(entry?.ttl ?? -1, props.getFetchedAtMs(), props.getNowMs());
+  };
+  const ttlClass = () => {
+    const ttl = remTtl();
+    if (ttl === 0) return "text-destructive font-medium";
+    if (ttl > 0 && ttl <= 60) return "text-warning";
+    return "text-muted-foreground";
+  };
+  return (
+    <Text
+      class={`shrink-0 font-mono text-[10px] ${ttlClass()}`}
+      style={{ fontVariant: ["tabular-nums"] }}
+    >
+      {formatTtl(remTtl())}
+    </Text>
+  );
+}
+
 /** Left pane of RedisBrowserView rendering a Zedis-style Prefix Tree or Flat List with context menus. */
 export function RedisKeyListPane(props: RedisKeyListPaneProps) {
   const treeMetaMap = new Map<string, RedisKeyTreeMeta>();
   const treeItems = () => buildKeyPrefixTree(props.keys, props.keySeparator, treeMetaMap);
+
+  // Reactive lookup maps so recycled `NavTree` rows immediately reflect refreshed TTLs, types, and counts.
+  const keyEntryMap = computed(() => {
+    const m = new Map<string, RedisKeyEntry>();
+    for (const k of props.keys) {
+      m.set(k.key, k);
+    }
+    return m;
+  });
+
+  const folderCountMap = computed(() => {
+    const counts = new Map<string, number>();
+    const sep = props.keySeparator || ":";
+    for (const entry of props.keys) {
+      const parts = entry.key.split(sep);
+      if (parts.length <= 1) continue;
+      let prefix = "";
+      for (let i = 0; i < parts.length - 1; i++) {
+        const seg = parts[i] || "(empty)";
+        prefix = prefix ? `${prefix}${sep}${seg}` : seg;
+        const id = `dir:${prefix}`;
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  });
 
   const toggleFolder = (folderId: string) => {
     const cur = props.treeExpanded;
@@ -108,23 +180,24 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
   };
 
   const openKeyContextMenu = (entry: RedisKeyEntry, pagePos: { x: number; y: number }) => {
-    const hasTtl = entry.ttl >= 0;
+    const latest = keyEntryMap().get(entry.key) ?? entry;
+    const hasTtl = latest.ttl >= 0;
     showContextMenu(
       [
-        { label: t("common.open"), onSelect: () => props.onSelectKey(entry.key) },
-        { label: t("common.refresh"), onSelect: () => props.onRefreshKey(entry.key) },
+        { label: t("common.open"), onSelect: () => props.onSelectKey(latest.key) },
+        { label: t("common.refresh"), onSelect: () => props.onRefreshKey(latest.key) },
         { type: "separator" },
         {
           label: t("redis.copy_key_name"),
-          onSelect: () => void Clipboard.writeText(entry.key),
+          onSelect: () => void Clipboard.writeText(latest.key),
         },
         !props.readOnly
-          ? { label: t("redis.rename_key"), onSelect: () => props.onRenameKey(entry.key) }
+          ? { label: t("redis.rename_key"), onSelect: () => props.onRenameKey(latest.key) }
           : null,
         !props.readOnly && hasTtl
           ? {
               label: t("redis.persist_ttl"),
-              onSelect: () => props.onPersistKey(entry.key),
+              onSelect: () => props.onPersistKey(latest.key),
             }
           : null,
         !props.readOnly ? { type: "separator" as const } : null,
@@ -132,7 +205,7 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
           ? {
               label: t("common.delete"),
               destructive: true,
-              onSelect: () => props.onDeleteKeys([entry.key]),
+              onSelect: () => props.onDeleteKeys([latest.key]),
             }
           : null,
       ],
@@ -173,7 +246,7 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
         prefix
           ? {
               label: t("redis.filter_by_prefix", { prefix: `${prefixWithSep}*` }),
-              onSelect: () => props.onFilterPrefix(`${prefixWithSep}*`),
+              onSelect: () => props.onFilterPrefix(prefixWithSep),
             }
           : null,
         !props.readOnly && prefix
@@ -248,6 +321,14 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
             <Scroll class="flex-1">
               {props.keys.map((entry) => {
                 const isSel = () => props.selectedKey === entry.key;
+                const remTtl = () =>
+                  liveRemainingTtl(entry.ttl, props.keysFetchedAtMs, props.nowMs);
+                const ttlCls = () => {
+                  const ttl = remTtl();
+                  if (ttl === 0) return "text-destructive font-medium";
+                  if (ttl > 0 && ttl <= 60) return "text-warning";
+                  return "text-muted-foreground";
+                };
                 return (
                   <View
                     class={`flex-row items-center gap-2 border-b border-hairline px-2.5 py-1.5 ${
@@ -279,10 +360,10 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
                           {entry.key}
                         </Text>
                         <Text
-                          class="shrink-0 font-mono text-[10px] text-muted-foreground"
+                          class={`shrink-0 font-mono text-[10px] ${ttlCls()}`}
                           style={{ fontVariant: ["tabular-nums"] }}
                         >
-                          {formatTtl(entry.ttl)}
+                          {formatTtl(remTtl())}
                         </Text>
                       </View>
                     </Button>
@@ -306,10 +387,12 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
             accessibilityLabel={t("redis.keys_tree")}
             renderItem={(entry: TreeEntry) => {
               const meta = treeMetaMap.get(entry.id);
+              const isFolder = Boolean(meta?.isFolder ?? entry.folder);
+              const fullKey = meta?.fullKey ?? (entry.id.startsWith("key:") ? entry.id.slice(4) : entry.label);
               const indent = entry.depth * 14;
-              const tooltipText = meta?.isFolder
-                ? `${meta.prefix ?? entry.label}${props.keySeparator || ":"}* (${meta.keyCount})`
-                : (meta?.fullKey ?? entry.label);
+              const tooltipText = isFolder
+                ? `${meta?.prefix ?? entry.label}${props.keySeparator || ":"}*`
+                : fullKey;
               return (
                 <View
                   testID={`redis-tree-${entry.id}`}
@@ -339,13 +422,13 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
                     <View class="w-3 shrink-0" />
                   </If>
 
-                  {/* Open/closed folder icon or compact type pill */}
+                  {/* Open/closed folder icon or reactive type pill */}
                   <If
-                    when={meta?.isFolder}
+                    when={isFolder}
                     else={
-                      <Badge
-                        label={shortTypeLabel(meta?.entry?.keyType ?? "")}
-                        tone={typeBadgeTone(meta?.entry?.keyType ?? "")}
+                      <RedisLeafTypeBadge
+                        fullKey={fullKey}
+                        getKeyMap={() => keyEntryMap()}
                       />
                     }
                   >
@@ -357,25 +440,21 @@ export function RedisKeyListPane(props: RedisKeyListPaneProps) {
 
                   <Text
                     class={`min-w-0 flex-1 truncate font-mono text-xs ${
-                      meta?.isFolder ? "font-medium text-foreground" : "text-foreground"
+                      isFolder ? "font-medium text-foreground" : "text-foreground"
                     }`}
                   >
                     {entry.label}
                   </Text>
 
-                  <If
-                    when={meta?.isFolder}
-                    else={
-                      <Text
-                        class="shrink-0 font-mono text-[10px] text-muted-foreground"
-                        style={{ fontVariant: ["tabular-nums"] }}
-                      >
-                        {formatTtl(meta?.entry?.ttl ?? -1)}
-                      </Text>
-                    }
-                  >
-                    <Badge label={String(meta?.keyCount ?? 0)} tone="neutral" />
-                  </If>
+                  <RedisTreeTrailing
+                    nodeId={entry.id}
+                    isFolder={isFolder}
+                    fullKey={fullKey}
+                    getKeyMap={() => keyEntryMap()}
+                    getFolderCounts={() => folderCountMap()}
+                    getFetchedAtMs={() => props.keysFetchedAtMs}
+                    getNowMs={() => props.nowMs}
+                  />
                 </View>
               );
             }}

@@ -65,6 +65,7 @@ import { ObjectListView } from "../objects/ObjectListView";
 import { QueryWorkbench } from "../query/QueryWorkbench";
 import { RedisBrowserView } from "../redis/RedisBrowserView";
 import { RedisConsoleView } from "../redis/RedisConsoleView";
+import { RedisDatabasesHomeView } from "../redis/RedisDatabasesHomeView";
 import { RedisMonitorView } from "../redis/RedisMonitorView";
 import { RedisPubSubView } from "../redis/RedisPubSubView";
 import { RedisServerInfoView } from "../redis/RedisServerInfoView";
@@ -213,7 +214,7 @@ function ConnectedTabGate(props: { tab: WorkspaceTab; children: JSX.Element }) {
   );
 }
 
-/** Reactive pinned Objects tab content — swaps seamlessly between WelcomeSurface, RedisBrowserView, and ObjectListView. */
+/** Reactive pinned home tab content — swaps between WelcomeSurface, RedisDatabasesHomeView, and ObjectListView. */
 function ObjectsHomePanel() {
   const isConnected = () => {
     const cid = activeConnectionId();
@@ -232,12 +233,7 @@ function ObjectsHomePanel() {
         when={activeRedisConnId()}
         else={<ObjectListView tab={HOME_OBJECTS_TAB} syncedCategory />}
       >
-        {(cid) => (
-          <RedisBrowserView
-            connectionId={cid()}
-            initialDb={parseRedisDbIndex(activeDatabase(), 0)}
-          />
-        )}
+        {(cid) => <RedisDatabasesHomeView connectionId={cid()} />}
       </If>
     </If>
   );
@@ -491,15 +487,24 @@ export function AppShell(props: AppShellSlots) {
             );
           }
           if (dockTab.panel === OBJECTS_HOME_TAB_ID) {
+            const isRedisHome = () => {
+              const cid = activeConnectionId();
+              if (!cid || !connectedStatus()[cid]) return false;
+              return connections().find((c) => c.id === cid)?.dialect === "redis";
+            };
             return (
               <View class={`h-[34px] flex-row items-center border-b border-hairline px-1 ${barBg}`}>
                 <View
                   class={pillCls}
                   onContextMenu={(e) => openTabContextMenu(OBJECTS_HOME_TAB_ID, e.pagePosition)}
                 >
-                  <Icon name="layers" size={12} tone={dockTab.active ? "primary" : "muted-foreground"} />
+                  <Icon
+                    name={isRedisHome() ? "redis" : "layers"}
+                    size={12}
+                    tone={dockTab.active ? "primary" : "muted-foreground"}
+                  />
                   <Text class="text-xs font-medium text-foreground">
-                    {t("app.objects_tab")}
+                    {isRedisHome() ? t("redis.databases_tab") : t("app.objects_tab")}
                   </Text>
                 </View>
               </View>
