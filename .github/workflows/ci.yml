@@ -70,7 +70,7 @@ jobs:
           nsh test
 
   integration-db:
-    name: real-db integration (MySQL / MariaDB / PostgreSQL)
+    name: real-db integration (MySQL / MariaDB / PostgreSQL / Redis)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -92,6 +92,7 @@ jobs:
           NAVIDOG_MYSQL_URL: "mysql://navidog:navidog_password@127.0.0.1:13306/navidog_test"
           NAVIDOG_MARIADB_URL: "mysql://navidog:navidog_password@127.0.0.1:13307/navidog_test"
           NAVIDOG_POSTGRES_URL: "postgres://navidog:navidog_password@127.0.0.1:15432/navidog_test"
+          NAVIDOG_REDIS_URL: "redis://127.0.0.1:16379/0"
         run: cargo test --workspace -- --ignored --nocapture
 
       - name: Tear down test services
