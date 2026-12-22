@@ -35,7 +35,13 @@ import { RedisCollectionEditor } from "./RedisCollectionEditor";
 import { RedisKeyListPane } from "./RedisKeyListPane";
 import { RedisNewKeyDialog } from "./RedisNewKeyDialog";
 import { RedisStringEditor } from "./RedisStringEditor";
-import { formatBytes, typeBadgeTone } from "./redisUtils";
+import {
+  buildKeyPrefixTree,
+  collectFolderIds,
+  formatBytes,
+  typeBadgeTone,
+  type RedisKeyTreeMeta,
+} from "./redisUtils";
 
 export interface RedisBrowserViewProps {
   connectionId: string;
@@ -65,8 +71,10 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
   const treeExpanded = signal<string[]>([]);
 
   const newKeyOpen = signal(false);
+  const newKeyPrefix = signal("");
   const ttlDraft = signal("");
   const renameOpen = signal(false);
+  const renameTargetKey = signal<string | null>(null);
   const renameDraft = signal("");
   const deleteConfirmKeys = signal<string[] | null>(null);
   const mutating = signal(false);
@@ -109,6 +117,14 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
       }
       if (reset) {
         checkedKeys.set({});
+        // Auto-expand matching folders when filtering with a specific pattern
+        // so search hits are never hidden inside collapsed namespaces.
+        const activePat = (pattern() || "*").trim();
+        if (activePat && activePat !== "*") {
+          const tmpMeta = new Map<string, RedisKeyTreeMeta>();
+          const items = buildKeyPrefixTree(page.keys, keySeparator(), tmpMeta);
+          treeExpanded.set(collectFolderIds(items));
+        }
       }
     } catch (err) {
       scanError.set(err instanceof Error ? err.message : String(err));
@@ -160,17 +176,35 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     }
   };
 
+  const handlePersistKey = async (key: string) => {
+    if (readOnly()) return;
+    mutating.set(true);
+    try {
+      await nativeApi.redisSetTtl(props.connectionId, activeDb(), key, -1);
+      await runScan(true);
+      if (selectedKey() === key) {
+        await loadDetail(key);
+      }
+    } catch (err) {
+      detailError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      mutating.set(false);
+    }
+  };
+
   const handleRename = async () => {
-    const oldKey = selectedKey();
+    const oldKey = renameTargetKey() ?? selectedKey();
     const nextKey = renameDraft().trim();
     if (!oldKey || !nextKey || oldKey === nextKey) {
       renameOpen.set(false);
+      renameTargetKey.set(null);
       return;
     }
     mutating.set(true);
     try {
       await nativeApi.redisRenameKey(props.connectionId, activeDb(), oldKey, nextKey);
       renameOpen.set(false);
+      renameTargetKey.set(null);
       await runScan(true);
       await loadDetail(nextKey);
     } catch (err) {
@@ -242,7 +276,10 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
               size="xs"
               icon="plus"
               label={t("redis.new_key")}
-              onPress={() => newKeyOpen.set(true)}
+              onPress={() => {
+                newKeyPrefix.set("");
+                newKeyOpen.set(true);
+              }}
             />
           </If>
           <If when={readOnly()}>
@@ -344,6 +381,27 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
             scanning={scanning()}
             finished={finished()}
             onSelectKey={(key) => void loadDetail(key)}
+            onRefreshKey={(key) => void loadDetail(key)}
+            onRenameKey={(key) => {
+              renameTargetKey.set(key);
+              renameDraft.set(key);
+              renameOpen.set(true);
+            }}
+            onPersistKey={(key) => void handlePersistKey(key)}
+            onDeleteKeys={(targets) => deleteConfirmKeys.set(targets)}
+            onFilterPrefix={(prefixPat) => {
+              pattern.set(prefixPat);
+              void runScan(true);
+            }}
+            onNewKeyWithPrefix={(prefix) => {
+              newKeyPrefix.set(prefix);
+              newKeyOpen.set(true);
+            }}
+            onRefreshScan={() => {
+              void runScan(true);
+              void refreshDatabases(props.connectionId);
+            }}
+            onToggleViewMode={() => viewMode.set(viewMode() === "tree" ? "flat" : "tree")}
             onToggleChecked={(key, checked) =>
               checkedKeys.update((m) => ({ ...m, [key]: checked }))
             }
@@ -419,6 +477,7 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
                             accessibilityLabel={t("common.rename")}
                             tooltip={t("common.rename")}
                             onPress={() => {
+                              renameTargetKey.set(detail().key);
                               renameDraft.set(detail().key);
                               renameOpen.set(true);
                             }}
@@ -508,6 +567,7 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
         open={newKeyOpen()}
         connectionId={props.connectionId}
         db={activeDb()}
+        initialPrefix={newKeyPrefix()}
         onClose={() => newKeyOpen.set(false)}
         onCreated={(k) => {
           void runScan(true).then(() => loadDetail(k));

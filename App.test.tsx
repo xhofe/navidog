@@ -13,6 +13,7 @@ import { nativeApi } from "./src/lib/native";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 import {
   buildKeyPrefixTree,
+  collectFolderIds,
   formatTtl,
   parseRedisDbIndex,
   type RedisKeyTreeMeta,
@@ -724,6 +725,16 @@ test("Redis prefix tree, URI parsing, and New Connection Redis wizard work end-t
   assert(tree.length === 2, `expected 1 folder + 1 root leaf, got ${tree.length}`);
   assert(tree[0]?.id === "dir:user", `expected folder dir:user, got ${tree[0]?.id}`);
   assert(meta.get("dir:user")?.keyCount === 2, "dir:user should aggregate 2 keys");
+  assert(meta.get("dir:user")?.prefix === "user", "dir:user should expose prefix");
+  assert(
+    meta.get("dir:user")?.descendantKeys?.length === 2,
+    "dir:user should collect all descendant keys for folder delete",
+  );
+  const allFolders = collectFolderIds(tree);
+  assert(
+    allFolders.length === 2 && allFolders.includes("dir:user") && allFolders.includes("dir:user:1001"),
+    `expected 2 nested folder IDs, got ${allFolders.join(",")}`,
+  );
 
   // Native URI parser handles rediss:// with sentinel mode & DB index.
   const parsed = nativeApi.parseUri(

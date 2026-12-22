@@ -742,6 +742,17 @@ redis:
   flat_view: Flat List
   tree_view: Prefix Tree
   keys_tree: Redis keys tree
+  expand_all: Expand All
+  collapse_all: Collapse All
+  expand_folder: Expand Folder
+  collapse_folder: Collapse Folder
+  expand_subtree: Expand Subtree
+  filter_by_prefix: "Filter by %{prefix}"
+  new_key_under_prefix: New Key under Prefix…
+  copy_prefix: Copy Prefix
+  copy_key_name: Copy Key Name
+  persist_ttl: Persist (Remove TTL)
+  delete_folder_keys: "Delete Loaded Keys in Folder (%{count})"
   no_keys_title: No keys matched
   no_keys_desc: Try broadening the pattern filter or create a new key.
   load_more_keys: Load more keys (SCAN)

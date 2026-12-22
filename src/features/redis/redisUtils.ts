@@ -68,6 +68,12 @@ export function shortTypeLabel(keyType: string): string {
 
 export interface RedisKeyTreeMeta {
   isFolder: boolean;
+  /** Full namespace prefix for folder nodes (e.g. `"user:1001"`). */
+  prefix?: string;
+  /** All currently loaded keys inside this folder subtree. */
+  descendantKeys?: string[];
+  /** All descendant folder IDs (including itself) for subtree expand/collapse. */
+  subtreeFolderIds?: string[];
   fullKey?: string;
   entry?: RedisKeyEntry;
   keyCount: number;
@@ -76,8 +82,24 @@ export interface RedisKeyTreeMeta {
 interface PrefixBuilderNode {
   id: string;
   label: string;
+  prefix: string;
   folders: Map<string, PrefixBuilderNode>;
   leaves: RedisKeyEntry[];
+}
+
+/** Collects every folder node ID from a tree (for Expand All / filtered auto-expand). */
+export function collectFolderIds(items: TreeItem[]): string[] {
+  const out: string[] = [];
+  const walk = (nodes: TreeItem[]) => {
+    for (const n of nodes) {
+      if (n.children && n.children.length > 0) {
+        out.push(n.id);
+        walk(n.children);
+      }
+    }
+  };
+  walk(items);
+  return out;
 }
 
 /**
@@ -94,6 +116,7 @@ export function buildKeyPrefixTree(
   const root: PrefixBuilderNode = {
     id: "root",
     label: "",
+    prefix: "",
     folders: new Map(),
     leaves: [],
   };
@@ -114,6 +137,7 @@ export function buildKeyPrefixTree(
         child = {
           id: `dir:${prefix}`,
           label: seg,
+          prefix,
           folders: new Map(),
           leaves: [],
         };
@@ -124,12 +148,15 @@ export function buildKeyPrefixTree(
     cur.leaves.push(entry);
   }
 
-  const countKeys = (node: PrefixBuilderNode): number => {
-    let total = node.leaves.length;
+  const collectSubtree = (node: PrefixBuilderNode): { keys: string[]; folderIds: string[] } => {
+    const collectedKeys = node.leaves.map((l) => l.key);
+    const folderIds = node.id === "root" ? [] : [node.id];
     for (const child of node.folders.values()) {
-      total += countKeys(child);
+      const sub = collectSubtree(child);
+      collectedKeys.push(...sub.keys);
+      folderIds.push(...sub.folderIds);
     }
-    return total;
+    return { keys: collectedKeys, folderIds };
   };
 
   const toTreeItems = (node: PrefixBuilderNode): TreeItem[] => {
@@ -138,8 +165,14 @@ export function buildKeyPrefixTree(
       a.label.localeCompare(b.label),
     );
     for (const folder of sortedFolders) {
-      const total = countKeys(folder);
-      metaOut.set(folder.id, { isFolder: true, keyCount: total });
+      const sub = collectSubtree(folder);
+      metaOut.set(folder.id, {
+        isFolder: true,
+        prefix: folder.prefix,
+        descendantKeys: sub.keys,
+        subtreeFolderIds: sub.folderIds,
+        keyCount: sub.keys.length,
+      });
       items.push({
         id: folder.id,
         label: folder.label,

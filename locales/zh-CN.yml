@@ -742,6 +742,17 @@ redis:
   flat_view: 扁平列表
   tree_view: 前缀树
   keys_tree: Redis 键树
+  expand_all: 全部展开
+  collapse_all: 全部收起
+  expand_folder: 展开目录
+  collapse_folder: 收起目录
+  expand_subtree: 展开子树
+  filter_by_prefix: "按前缀筛选 %{prefix}"
+  new_key_under_prefix: 在该前缀下新建键…
+  copy_prefix: 复制前缀
+  copy_key_name: 复制键名
+  persist_ttl: 移除过期时间（PERSIST）
+  delete_folder_keys: "删除目录下已加载的键（%{count}）"
   no_keys_title: 未匹配到键
   no_keys_desc: 尝试放宽匹配模式，或点击新建键。
   load_more_keys: 加载更多键（SCAN）
