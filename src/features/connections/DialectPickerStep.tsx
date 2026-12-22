@@ -51,6 +51,15 @@ export const DIALECTS: DialectMeta[] = [
     icon: "sqlite",
     tileBg: "#0A84FF",
   },
+  {
+    value: "redis",
+    label: "Redis",
+    subtitle: "Standalone · Sentinel · Cluster",
+    defaultPort: 6379,
+    defaultUser: "",
+    icon: "redis",
+    tileBg: "#DC382D",
+  },
 ];
 
 export interface DialectPickerStepProps {

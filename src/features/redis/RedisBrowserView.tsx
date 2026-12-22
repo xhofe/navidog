@@ -1,0 +1,553 @@
+import { Clipboard, computed, effect, signal, Text, View } from "nsh";
+import { t } from "nsh/i18n";
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  IconButton,
+  ModalDialog,
+  RefreshButton,
+  ResizablePanel,
+  ResizablePanelGroup,
+  SearchInput,
+  Select,
+  Spinner,
+  TextInput,
+} from "../../components";
+import {
+  nativeApi,
+  type RedisKeyDetail,
+  type RedisKeyEntry,
+} from "../../lib/native";
+import {
+  getConnectionById,
+  openRedisConsoleTab,
+  openRedisInfoTab,
+  openRedisMonitorTab,
+  openRedisPubSubTab,
+  redisDbsByConn,
+  refreshDatabases,
+} from "../../stores/connections";
+import { RedisCollectionEditor } from "./RedisCollectionEditor";
+import { RedisKeyListPane } from "./RedisKeyListPane";
+import { RedisNewKeyDialog } from "./RedisNewKeyDialog";
+import { RedisStringEditor } from "./RedisStringEditor";
+import { formatBytes, typeBadgeTone } from "./redisUtils";
+
+export interface RedisBrowserViewProps {
+  connectionId: string;
+  initialDb?: number;
+}
+
+const TYPE_FILTERS = ["all", "string", "hash", "list", "set", "zset", "stream"] as const;
+
+/** Split-pane Redis Key Browser with prefix tree / flat list, SCAN pagination, and 6-type editors. */
+export function RedisBrowserView(props: RedisBrowserViewProps) {
+  const activeDb = signal(props.initialDb ?? 0);
+  const pattern = signal("*");
+  const typeFilter = signal<string>("all");
+  const viewMode = signal<"tree" | "flat">("tree");
+  const keys = signal<RedisKeyEntry[]>([]);
+  const cursor = signal("0");
+  const finished = signal(true);
+  const dbSize = signal<number | null>(null);
+  const scanning = signal(false);
+  const scanError = signal<string | null>(null);
+
+  const selectedKey = signal<string | null>(null);
+  const keyDetail = signal<RedisKeyDetail | null>(null);
+  const detailLoading = signal(false);
+  const detailError = signal<string | null>(null);
+  const checkedKeys = signal<Record<string, boolean>>({});
+  const treeExpanded = signal<string[]>([]);
+
+  const newKeyOpen = signal(false);
+  const ttlDraft = signal("");
+  const renameOpen = signal(false);
+  const renameDraft = signal("");
+  const deleteConfirmKeys = signal<string[] | null>(null);
+  const mutating = signal(false);
+
+  const conn = computed(() => getConnectionById(props.connectionId));
+  const readOnly = computed(() => Boolean(conn()?.readOnly));
+  const keySeparator = computed(() => conn()?.redis?.keySeparator || ":");
+  const dbs = computed(() => redisDbsByConn()[props.connectionId] ?? []);
+  const checkedList = computed(() =>
+    Object.entries(checkedKeys())
+      .filter(([, v]) => v)
+      .map(([k]) => k),
+  );
+
+  // Sync db when parent prop changes (e.g. clicking db2 in NavigatorTree).
+  effect(() => {
+    const nextDb = props.initialDb ?? 0;
+    if (nextDb !== activeDb()) {
+      activeDb.set(nextDb);
+    }
+  });
+
+  const runScan = async (reset: boolean) => {
+    scanning.set(true);
+    scanError.set(null);
+    try {
+      const page = await nativeApi.redisScanKeys(
+        props.connectionId,
+        activeDb(),
+        reset ? "0" : cursor(),
+        pattern() || "*",
+        typeFilter() === "all" ? null : typeFilter(),
+        200,
+      );
+      keys.set(reset ? page.keys : [...keys(), ...page.keys]);
+      cursor.set(page.cursor);
+      finished.set(page.finished);
+      if (page.dbSize !== null && page.dbSize !== undefined) {
+        dbSize.set(page.dbSize);
+      }
+      if (reset) {
+        checkedKeys.set({});
+      }
+    } catch (err) {
+      scanError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      scanning.set(false);
+    }
+  };
+
+  const loadDetail = async (key: string) => {
+    selectedKey.set(key);
+    detailLoading.set(true);
+    detailError.set(null);
+    try {
+      const detail = await nativeApi.redisGetKeyDetail(props.connectionId, activeDb(), key);
+      keyDetail.set(detail);
+      ttlDraft.set(String(detail.ttl));
+    } catch (err) {
+      detailError.set(err instanceof Error ? err.message : String(err));
+      keyDetail.set(null);
+    } finally {
+      detailLoading.set(false);
+    }
+  };
+
+  // Trigger fresh scan when connectionId, activeDb, or typeFilter changes.
+  let lastScope = "";
+  effect(() => {
+    const scope = `${props.connectionId}:${activeDb()}:${typeFilter()}`;
+    if (scope === lastScope) return;
+    lastScope = scope;
+    selectedKey.set(null);
+    keyDetail.set(null);
+    void runScan(true);
+  });
+
+  const handleSaveTtl = async () => {
+    const k = selectedKey();
+    if (!k || readOnly()) return;
+    const secs = Number.parseInt(ttlDraft().trim(), 10);
+    if (!Number.isFinite(secs)) return;
+    mutating.set(true);
+    try {
+      await nativeApi.redisSetTtl(props.connectionId, activeDb(), k, secs);
+      await loadDetail(k);
+    } catch (err) {
+      detailError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      mutating.set(false);
+    }
+  };
+
+  const handleRename = async () => {
+    const oldKey = selectedKey();
+    const nextKey = renameDraft().trim();
+    if (!oldKey || !nextKey || oldKey === nextKey) {
+      renameOpen.set(false);
+      return;
+    }
+    mutating.set(true);
+    try {
+      await nativeApi.redisRenameKey(props.connectionId, activeDb(), oldKey, nextKey);
+      renameOpen.set(false);
+      await runScan(true);
+      await loadDetail(nextKey);
+    } catch (err) {
+      detailError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      mutating.set(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    const targets = deleteConfirmKeys();
+    if (!targets || targets.length === 0) return;
+    mutating.set(true);
+    try {
+      await nativeApi.redisDeleteKeys(props.connectionId, activeDb(), targets);
+      if (selectedKey() && targets.includes(selectedKey()!)) {
+        selectedKey.set(null);
+        keyDetail.set(null);
+      }
+      deleteConfirmKeys.set(null);
+      await runScan(true);
+      void refreshDatabases(props.connectionId);
+    } catch (err) {
+      scanError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      mutating.set(false);
+    }
+  };
+
+  return (
+    <View testID="redis-browser" class="flex-1 bg-background">
+      {/* Top toolbar */}
+      <View class="flex-row flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface-subtle px-3 py-2">
+        <View class="flex-row flex-wrap items-center gap-2">
+          <View class="w-36">
+            <Select
+              accessibilityLabel={t("redis.select_db")}
+              value={String(activeDb())}
+              onChange={(v) => activeDb.set(Number(v ?? 0))}
+              options={
+                dbs().length > 0
+                  ? dbs().map((d) => ({
+                      value: String(d.index),
+                      label: `${d.name} (${d.keyCount})`,
+                    }))
+                  : [{ value: String(activeDb()), label: `db${activeDb()}` }]
+              }
+            />
+          </View>
+          <SearchInput
+            value={pattern()}
+            onChange={(v) => pattern.set(v)}
+            onSubmit={() => void runScan(true)}
+            placeholder={t("redis.key_pattern_placeholder")}
+            class="w-52"
+          />
+          <Button variant="outline" size="xs" label={t("redis.scan")} onPress={() => void runScan(true)} />
+          <RefreshButton
+            loading={scanning()}
+            accessibilityLabel={t("common.refresh")}
+            onPress={() => {
+              void runScan(true);
+              void refreshDatabases(props.connectionId);
+            }}
+          />
+          <If when={!readOnly()}>
+            <Button
+              variant="primary"
+              size="xs"
+              icon="plus"
+              label={t("redis.new_key")}
+              onPress={() => newKeyOpen.set(true)}
+            />
+          </If>
+          <If when={readOnly()}>
+            <Badge label={t("redis.read_only_badge")} tone="warning" />
+          </If>
+        </View>
+
+        <View class="flex-row items-center gap-1">
+          <Button
+            variant="ghost"
+            size="xs"
+            icon="terminal"
+            label={t("redis.console")}
+            onPress={() => openRedisConsoleTab(props.connectionId, activeDb())}
+          />
+          <Button
+            variant="ghost"
+            size="xs"
+            icon="info"
+            label={t("redis.server_info")}
+            onPress={() => openRedisInfoTab(props.connectionId)}
+          />
+          <Button
+            variant="ghost"
+            size="xs"
+            icon="globe"
+            label={t("redis.pubsub")}
+            onPress={() => openRedisPubSubTab(props.connectionId)}
+          />
+          <Button
+            variant="ghost"
+            size="xs"
+            icon="eye"
+            label={t("redis.monitor")}
+            onPress={() => openRedisMonitorTab(props.connectionId)}
+          />
+        </View>
+      </View>
+
+      {/* Type filter bar + Tree/Flat toggle */}
+      <View class="flex-row items-center justify-between gap-2 border-b border-hairline px-3 py-1.5">
+        <View class="flex-row flex-wrap items-center gap-1">
+          {TYPE_FILTERS.map((tf) => (
+            <Button
+              variant={typeFilter() === tf ? "secondary" : "ghost"}
+              size="xs"
+              label={tf === "all" ? t("common.all") : tf.toUpperCase()}
+              onPress={() => typeFilter.set(tf)}
+            />
+          ))}
+        </View>
+        <View class="flex-row items-center gap-2">
+          <If when={checkedList().length > 0 && !readOnly()}>
+            <Button
+              variant="danger"
+              size="xs"
+              icon="trash"
+              label={t("redis.delete_selected", { count: checkedList().length })}
+              onPress={() => deleteConfirmKeys.set(checkedList())}
+            />
+          </If>
+          <Badge
+            label={
+              dbSize() !== null
+                ? `${keys().length} / ${dbSize()}`
+                : `${keys().length}`
+            }
+            tone="neutral"
+          />
+          <IconButton
+            icon={viewMode() === "tree" ? "list" : "layers"}
+            size="xs"
+            accessibilityLabel={t("redis.toggle_tree_flat")}
+            tooltip={viewMode() === "tree" ? t("redis.flat_view") : t("redis.tree_view")}
+            onPress={() => viewMode.set(viewMode() === "tree" ? "flat" : "tree")}
+          />
+        </View>
+      </View>
+
+      <If when={scanError()}>
+        {(msg) => (
+          <View class="px-3 pt-2">
+            <ErrorBanner message={msg()} variant="box" />
+          </View>
+        )}
+      </If>
+
+      {/* Split Key List + Value Editor */}
+      <ResizablePanelGroup axis="horizontal" class="min-h-0 flex-1">
+        <ResizablePanel size={300} minSize={200}>
+          <RedisKeyListPane
+            keys={keys()}
+            viewMode={viewMode()}
+            keySeparator={keySeparator()}
+            selectedKey={selectedKey()}
+            checkedKeys={checkedKeys()}
+            treeExpanded={treeExpanded()}
+            readOnly={readOnly()}
+            scanning={scanning()}
+            finished={finished()}
+            onSelectKey={(key) => void loadDetail(key)}
+            onToggleChecked={(key, checked) =>
+              checkedKeys.update((m) => ({ ...m, [key]: checked }))
+            }
+            onTreeExpandedChange={(next) => treeExpanded.set(next)}
+            onLoadMore={() => void runScan(false)}
+          />
+        </ResizablePanel>
+
+        <ResizablePanel minSize={300} class="flex-1">
+          <View class="flex-1 p-3">
+            <If when={detailLoading()}>
+              <View class="flex-1 items-center justify-center gap-2">
+                <Spinner size={18} />
+                <Text class="text-xs text-muted-foreground">{t("app.loading")}</Text>
+              </View>
+            </If>
+
+            <If when={!detailLoading() ? detailError() : null}>
+              {(msg) => <ErrorBanner message={msg()} variant="box" />}
+            </If>
+
+            <If when={!detailLoading() && !keyDetail() && !detailError()}>
+              <EmptyState
+                showMark
+                title={t("redis.select_key_title")}
+                description={t("redis.select_key_desc")}
+              />
+            </If>
+
+            <If when={!detailLoading() ? keyDetail() : null}>
+              {(detail) => (
+                <View class="flex-1 gap-3">
+                  {/* Key metadata header */}
+                  <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-[9px] border border-border bg-surface-subtle px-3 py-2">
+                    <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                      <Badge
+                        label={detail().keyType.toUpperCase()}
+                        tone={typeBadgeTone(detail().keyType)}
+                      />
+                      <Text class="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold text-foreground">
+                        {detail().key}
+                      </Text>
+                      <If when={detail().encoding}>
+                        {(enc) => <Badge label={enc()} tone="neutral" />}
+                      </If>
+                      <If when={detail().memoryBytes !== null && detail().memoryBytes !== undefined}>
+                        <Badge label={formatBytes(detail().memoryBytes)} tone="neutral" />
+                      </If>
+                    </View>
+
+                    <View class="flex-row items-center gap-1.5">
+                      <Text class="text-[11px] text-muted-foreground">TTL(s)</Text>
+                      <TextInput
+                        value={ttlDraft()}
+                        onChange={(v) => ttlDraft.set(v)}
+                        size="xs"
+                        monospace
+                        disabled={readOnly()}
+                        class="w-20"
+                      />
+                      <If when={!readOnly()}>
+                        <>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            busy={mutating()}
+                            label={t("redis.apply_ttl")}
+                            onPress={() => void handleSaveTtl()}
+                          />
+                          <IconButton
+                            icon="edit"
+                            size="xs"
+                            accessibilityLabel={t("common.rename")}
+                            tooltip={t("common.rename")}
+                            onPress={() => {
+                              renameDraft.set(detail().key);
+                              renameOpen.set(true);
+                            }}
+                          />
+                        </>
+                      </If>
+                      <IconButton
+                        icon="copy"
+                        size="xs"
+                        accessibilityLabel={t("ctx.copy_name")}
+                        tooltip={t("ctx.copy_name")}
+                        onPress={() => void Clipboard.writeText(detail().key)}
+                      />
+                      <IconButton
+                        icon="refresh"
+                        size="xs"
+                        accessibilityLabel={t("common.refresh")}
+                        tooltip={t("common.refresh")}
+                        onPress={() => void loadDetail(detail().key)}
+                      />
+                      <If when={!readOnly()}>
+                        <IconButton
+                          icon="trash"
+                          size="xs"
+                          accessibilityLabel={t("common.delete")}
+                          tooltip={t("common.delete")}
+                          onPress={() => deleteConfirmKeys.set([detail().key])}
+                        />
+                      </If>
+                    </View>
+                  </View>
+
+                  {/* Type-specific editor */}
+                  <If when={detail().stringValue}>
+                    {(payload) => (
+                      <RedisStringEditor
+                        connectionId={props.connectionId}
+                        db={activeDb()}
+                        keyName={detail().key}
+                        payload={payload()}
+                        readOnly={readOnly()}
+                        onSaved={() => void loadDetail(detail().key)}
+                      />
+                    )}
+                  </If>
+
+                  <If
+                    when={
+                      !detail().stringValue &&
+                      !detail().unsupportedNotice
+                    }
+                  >
+                    <RedisCollectionEditor
+                      connectionId={props.connectionId}
+                      db={activeDb()}
+                      detail={detail()}
+                      readOnly={readOnly()}
+                      onMutated={() => void loadDetail(detail().key)}
+                    />
+                  </If>
+
+                  <If when={detail().unsupportedNotice}>
+                    {(notice) => (
+                      <EmptyState
+                        title={detail().keyType}
+                        description={notice()}
+                        action={
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            icon="terminal"
+                            label={t("redis.open_console")}
+                            onPress={() => openRedisConsoleTab(props.connectionId, activeDb())}
+                          />
+                        }
+                      />
+                    )}
+                  </If>
+                </View>
+              )}
+            </If>
+          </View>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+
+      <RedisNewKeyDialog
+        open={newKeyOpen()}
+        connectionId={props.connectionId}
+        db={activeDb()}
+        onClose={() => newKeyOpen.set(false)}
+        onCreated={(k) => {
+          void runScan(true).then(() => loadDetail(k));
+          void refreshDatabases(props.connectionId);
+        }}
+      />
+
+      <ModalDialog
+        open={renameOpen()}
+        onClose={() => renameOpen.set(false)}
+        title={t("redis.rename_key")}
+        size="sm"
+        footer={
+          <View class="flex-1 flex-row justify-end gap-2">
+            <Button variant="outline" size="sm" label={t("common.cancel")} onPress={() => renameOpen.set(false)} />
+            <Button variant="primary" size="sm" busy={mutating()} label={t("common.save")} onPress={() => void handleRename()} />
+          </View>
+        }
+      >
+        <Field
+          label={t("redis.new_key_name")}
+          value={renameDraft()}
+          onChange={(v) => renameDraft.set(v)}
+          monospace
+        />
+      </ModalDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteConfirmKeys())}
+        onClose={() => deleteConfirmKeys.set(null)}
+        title={t("redis.confirm_delete_title")}
+        body={t("redis.confirm_delete_body", {
+          count: deleteConfirmKeys()?.length ?? 0,
+        })}
+        confirmLabel={t("common.delete")}
+        cancelLabel={t("common.cancel")}
+        destructive
+        busy={mutating()}
+        onConfirm={() => void handleConfirmDelete()}
+      />
+    </View>
+  );
+}

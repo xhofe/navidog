@@ -4,6 +4,17 @@ import { t } from "nsh/i18n";
 import { AppTooltip, Button, IconButton, Separator, type IconName } from "../../components";
 import { SHORTCUTS, shortcutLabel, triggerNewQuery } from "../../lib/shortcuts";
 import {
+  activeConnectionId,
+  activeDatabase,
+  getConnectionById,
+  openRedisBrowserTab,
+  openRedisConsoleTab,
+  openRedisInfoTab,
+  openRedisMonitorTab,
+  openRedisPubSubTab,
+} from "../../stores/connections";
+import { parseRedisDbIndex } from "../redis/redisUtils";
+import {
   activeObjectCategory,
   activeTabId,
   commandPaletteOpen,
@@ -40,6 +51,9 @@ const CLUSTER_INSET = 2;
  */
 export function TitleBar() {
   const isMac = platform.os === "macos";
+  const activeConn = () => getConnectionById(activeConnectionId());
+  const isRedisActive = () => activeConn()?.dialect === "redis";
+  const activeRedisDb = () => parseRedisDbIndex(activeDatabase(), activeConn()?.redis?.db ?? 0);
   const clusterStyle = {
     borderRadius: CLUSTER_RADIUS,
     borderCurve: "continuous" as const,
@@ -96,27 +110,93 @@ export function TitleBar() {
           />
         </View>
 
-        {/* Navicat-aligned object category segmented pill */}
-        <View
-          class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
-          style={clusterStyle}
+        {/* Context-aware segmented pill: SQL object categories vs Redis tools */}
+        <If
+          when={isRedisActive()}
+          else={
+            <View
+              class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
+              style={clusterStyle}
+            >
+              {TOOLBAR_CATEGORIES.map((cat) => {
+                const isSelected = () =>
+                  activeTabId() === OBJECTS_HOME_TAB_ID && activeObjectCategory() === cat.kind;
+                return (
+                  <Button
+                    variant={isSelected() ? "secondary" : "ghost"}
+                    size="sm"
+                    icon={cat.icon}
+                    label={cat.label()}
+                    onPress={() => focusObjectsTab(cat.kind)}
+                    class={isSelected() ? "border-border/70 bg-foreground/12 shadow-xs" : ""}
+                    style={innerStyle}
+                  />
+                );
+              })}
+            </View>
+          }
         >
-          {TOOLBAR_CATEGORIES.map((cat) => {
-            const isSelected = () =>
-              activeTabId() === OBJECTS_HOME_TAB_ID && activeObjectCategory() === cat.kind;
-            return (
-              <Button
-                variant={isSelected() ? "secondary" : "ghost"}
-                size="sm"
-                icon={cat.icon}
-                label={cat.label()}
-                onPress={() => focusObjectsTab(cat.kind)}
-                class={isSelected() ? "border-border/70 bg-foreground/12 shadow-xs" : ""}
-                style={innerStyle}
-              />
-            );
-          })}
-        </View>
+          <View
+            class="h-8 flex-row items-center gap-0.5 border border-border/60 bg-secondary/70 p-0.5"
+            style={clusterStyle}
+          >
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="key"
+              label={t("redis.keys")}
+              onPress={() => {
+                const cid = activeConnectionId();
+                if (cid) openRedisBrowserTab(cid, activeRedisDb());
+              }}
+              style={innerStyle}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="terminal"
+              label={t("redis.console")}
+              onPress={() => {
+                const cid = activeConnectionId();
+                if (cid) openRedisConsoleTab(cid, activeRedisDb());
+              }}
+              style={innerStyle}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="info"
+              label={t("redis.info_short")}
+              onPress={() => {
+                const cid = activeConnectionId();
+                if (cid) openRedisInfoTab(cid);
+              }}
+              style={innerStyle}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="globe"
+              label={t("redis.pubsub")}
+              onPress={() => {
+                const cid = activeConnectionId();
+                if (cid) openRedisPubSubTab(cid);
+              }}
+              style={innerStyle}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="eye"
+              label={t("redis.monitor")}
+              onPress={() => {
+                const cid = activeConnectionId();
+                if (cid) openRedisMonitorTab(cid);
+              }}
+              style={innerStyle}
+            />
+          </View>
+        </If>
       </View>
 
       {/* Center Spotlight-style quick jump capsule */}

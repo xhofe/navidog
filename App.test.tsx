@@ -9,7 +9,14 @@ import {
   toggleUnsignedModifier,
 } from "./src/features/designer/columnTypes";
 import { groupAssistantSegments } from "./src/lib/aiSegments";
+import { nativeApi } from "./src/lib/native";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
+import {
+  buildKeyPrefixTree,
+  formatTtl,
+  parseRedisDbIndex,
+  type RedisKeyTreeMeta,
+} from "./src/features/redis/redisUtils";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -696,5 +703,49 @@ test("opens Settings -> MCP & CLI, verifies single HTTP toggle, subtabs, and dra
   await app.press("id:mcp-cancel-btn");
   await app.waitUntil(() => !app.texts().includes("Unsaved Draft"));
 });
+
+test("Redis prefix tree, URI parsing, and New Connection Redis wizard work end-to-end", async () => {
+  // Pure helpers: DB index parsing, TTL formatting, and prefix tree grouping.
+  assert(parseRedisDbIndex("db12") === 12, "parseRedisDbIndex should parse db12");
+  assert(parseRedisDbIndex("0") === 0, "parseRedisDbIndex should parse 0");
+  assert(formatTtl(-1) === "∞", "negative TTL should render as infinity");
+  assert(formatTtl(125) === "2m 5s", "125s TTL should render as 2m 5s");
+
+  const meta = new Map<string, RedisKeyTreeMeta>();
+  const tree = buildKeyPrefixTree(
+    [
+      { key: "user:1001:name", keyType: "string", ttl: -1 },
+      { key: "user:1001:roles", keyType: "set", ttl: 60 },
+      { key: "standalone_flag", keyType: "string", ttl: 30 },
+    ],
+    ":",
+    meta,
+  );
+  assert(tree.length === 2, `expected 1 folder + 1 root leaf, got ${tree.length}`);
+  assert(tree[0]?.id === "dir:user", `expected folder dir:user, got ${tree[0]?.id}`);
+  assert(meta.get("dir:user")?.keyCount === 2, "dir:user should aggregate 2 keys");
+
+  // Native URI parser handles rediss:// with sentinel mode & DB index.
+  const parsed = nativeApi.parseUri(
+    "rediss://alice:s3cr3t@10.0.0.5:26379/4?mode=sentinel&master=mymaster",
+  );
+  assert(parsed.config.dialect === "redis", `expected redis dialect, got ${parsed.config.dialect}`);
+  assert(parsed.config.ssl.enabled === true, "rediss:// should enable TLS");
+  assert(parsed.config.redis?.mode === "sentinel", "mode query param should parse as sentinel");
+  assert(parsed.config.redis?.sentinelMasterName === "mymaster", "master query param should map");
+  assert(parsed.config.redis?.db === 4, "URI path /4 should set Redis db index 4");
+
+  // UI wizard: New Connection -> Redis engine card -> Redis-specific fields.
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+  await app.press("New Connection");
+  await app.waitUntil(() => app.windowIds().includes("connection-editor"));
+  await app.waitFor("Redis");
+  await app.press("label:Redis");
+  await app.press("Next");
+  await app.waitFor("Deployment Mode");
+  await app.waitFor("Default DB Index");
+});
+
 
 

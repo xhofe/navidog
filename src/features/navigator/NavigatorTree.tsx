@@ -34,6 +34,7 @@ import {
   objectsByScope,
   openDesignerTab,
   openObjectListTab,
+  openRedisBrowserTab,
   openSavedQueryTab,
   openTableTab,
   refreshDatabases,
@@ -42,6 +43,7 @@ import {
   scopeKey,
   selectConnectionInspector,
 } from "../../stores/connections";
+import { parseRedisDbIndex } from "../redis/redisUtils";
 import { showNavigatorContextMenu } from "./navigatorContextMenu";
 import { buildNavigatorTree } from "./navigatorTreeBuilder";
 import { iconForNode, type NodeMeta, type PendingConfirmAction } from "./navigatorTypes";
@@ -135,7 +137,7 @@ export function NavigatorTree() {
 
       const defaultDb = conn.database || (conn.dialect === "sqlite" ? "main" : dbs[0]?.name);
       toAdd.push(`conn:${conn.id}`);
-      if (defaultDb) {
+      if (defaultDb && conn.dialect !== "redis") {
         toAdd.push(`db:${conn.id}:${defaultDb}`);
         if (conn.dialect !== "postgres") {
           toAdd.push(`cat:${conn.id}:${defaultDb}:${defaultDb}:table`);
@@ -171,6 +173,9 @@ export function NavigatorTree() {
       activeConnectionId.set(meta.connectionId);
       activeDatabase.set(meta.database);
       const cfg = getConnectionById(meta.connectionId);
+      if (cfg?.dialect === "redis") {
+        return;
+      }
       if (cfg?.dialect === "postgres") {
         void ensureSchemasLoaded(meta.connectionId, meta.database);
       } else {
@@ -196,7 +201,12 @@ export function NavigatorTree() {
       const cfg = getConnectionById(meta.connectionId);
       if (cfg) selectConnectionInspector(cfg);
     } else if (meta.type === "database" || meta.type === "schema") {
-      openObjectListTab(meta.connectionId, meta.database, meta.schema ?? meta.database, "table");
+      const cfg = getConnectionById(meta.connectionId);
+      if (cfg?.dialect === "redis") {
+        openRedisBrowserTab(meta.connectionId, parseRedisDbIndex(meta.database));
+      } else {
+        openObjectListTab(meta.connectionId, meta.database, meta.schema ?? meta.database, "table");
+      }
     } else if (meta.type === "category" && meta.kind) {
       openObjectListTab(meta.connectionId, meta.database, meta.schema, meta.kind);
     } else if (meta.type === "object" && meta.kind) {
@@ -211,11 +221,16 @@ export function NavigatorTree() {
     const meta = metaMap.get(id);
     if (!meta || !meta.connectionId) return;
     if (meta.type === "connection") {
+      const cfg = getConnectionById(meta.connectionId);
       if (!connectedStatus()[meta.connectionId]) {
         void connectToConnection(meta.connectionId);
+      } else if (cfg?.dialect === "redis") {
+        openRedisBrowserTab(meta.connectionId, parseRedisDbIndex(activeDatabase(), cfg.redis?.db ?? 0));
       } else {
         openObjectListTab(meta.connectionId, activeDatabase(), activeSchema(), "table");
       }
+    } else if (meta.type === "database" && meta.dialect === "redis") {
+      openRedisBrowserTab(meta.connectionId, parseRedisDbIndex(meta.database));
     } else if (meta.type === "saved-query") {
       openSavedQueryTab(
         meta.connectionId,

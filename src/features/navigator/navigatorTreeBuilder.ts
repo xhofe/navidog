@@ -7,6 +7,7 @@ import {
   groups,
   objectsByScope,
   queryScopeKey,
+  redisDbsByConn,
   savedQueriesByScope,
   schemasByConnDb,
   scopeKey,
@@ -31,6 +32,7 @@ export function buildNavigatorTree(
   const allGroups = groups();
   const statusMap = connectedStatus();
   const dbsMap = databasesByConn();
+  const redisDbsMap = redisDbsByConn();
   const scMap = schemasByConnDb();
   const objsMap = objectsByScope();
   const queriesMap = savedQueriesByScope();
@@ -60,6 +62,32 @@ export function buildNavigatorTree(
 
     const dbs = dbsMap[cid] ?? [];
     const dbChildren: TreeItem[] = [];
+    if (isConn && conn.dialect === "redis") {
+      const rDbs = redisDbsMap[cid] ?? [];
+      const list =
+        rDbs.length > 0
+          ? rDbs.map((d) => ({ name: d.name, count: d.keyCount }))
+          : dbs.map((d) => ({ name: d.name, count: undefined as number | undefined }));
+      for (const db of list) {
+        if (q && !connMatches && !db.name.toLowerCase().includes(q)) continue;
+        const dbNodeId = `db:${cid}:${db.name}`;
+        metaMap.set(dbNodeId, {
+          type: "database",
+          connectionId: cid,
+          database: db.name,
+          dialect: "redis",
+          name: db.name,
+          count: db.count,
+        });
+        dbChildren.push({ id: dbNodeId, label: db.name });
+      }
+      if (q && !connMatches && dbChildren.length === 0) return null;
+      return {
+        id: connNodeId,
+        label: conn.name,
+        children: dbChildren,
+      };
+    }
     if (isConn) {
       for (const db of dbs) {
         const dbNodeId = `db:${cid}:${db.name}`;

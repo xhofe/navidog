@@ -50,7 +50,9 @@ export function iconForNode(meta: NodeMeta | undefined): IconName {
         ? "postgres"
         : meta.dialect === "sqlite"
           ? "sqlite"
-          : "mysql";
+          : meta.dialect === "redis"
+            ? "redis"
+            : "mysql";
     case "database":
       return "database";
     case "schema":

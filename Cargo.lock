@@ -2859,6 +2859,7 @@ dependencies = [
  "navidog-db",
  "navidog-mysql",
  "navidog-postgres",
+ "navidog-redis",
  "navidog-sql",
  "navidog-sqlite",
  "rand 0.10.4",
@@ -2900,6 +2901,7 @@ dependencies = [
  "navidog-mcp",
  "navidog-mysql",
  "navidog-postgres",
+ "navidog-redis",
  "navidog-schema",
  "navidog-sql",
  "navidog-sqlite",
@@ -2971,6 +2973,7 @@ version = "0.1.0"
 dependencies = [
  "navidog-core",
  "serde",
+ "shlex",
  "ts-rs",
 ]
 
