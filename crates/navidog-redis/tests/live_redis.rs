@@ -58,7 +58,7 @@ async fn live_redis_full_data_types_and_key_lifecycle() {
     let dbs = session.list_dbs().await.expect("list_dbs");
     assert!(dbs.len() >= 16, "expected >=16 default logical DBs, got {}", dbs.len());
 
-    // 2. String CRUD + JSON auto-detection + KEEPTTL preservation.
+    // 2. String CRUD + JSON auto-detection + KEEPTTL preservation + atomic collision rejection.
     session
         .create_key(&RedisCreateKeyRequest {
             db,
@@ -71,6 +71,28 @@ async fn live_redis_full_data_types_and_key_lifecycle() {
         })
         .await
         .expect("create string key");
+
+    // Creating an already-existing key must fail atomically without overwriting it.
+    let dup_err = session
+        .create_key(&RedisCreateKeyRequest {
+            db,
+            key: "navidog:user:1".into(),
+            key_type: "hash".into(),
+            value: Some("should-not-overwrite".into()),
+            field: Some("f".into()),
+            score: None,
+            ttl_secs: None,
+        })
+        .await
+        .expect_err("duplicate create_key must fail");
+    assert!(dup_err.to_string().contains("already exists"));
+
+    // Connection-state-mutating SELECT must be blocked on shared multiplexed connections.
+    let sel_err = session
+        .execute_commands(db, "SELECT 1")
+        .await
+        .expect_err("SELECT must be blocked on multiplexed connections");
+    assert!(sel_err.to_string().contains("SELECT"));
 
     let detail = session
         .get_key_detail(db, "navidog:user:1")

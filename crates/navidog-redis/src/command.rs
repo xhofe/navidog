@@ -56,7 +56,7 @@ pub fn classify_redis_command(argv: &[String]) -> RedisCommandRisk {
         | "XPENDING" | "XREAD" | "PFCOUNT" | "GEOHASH" | "GEOPOS" | "GEODIST" | "GEOSEARCH"
         | "GEORADIUS_RO" | "GEORADIUSBYMEMBER_RO" | "JSON.GET" | "JSON.MGET" | "JSON.TYPE"
         | "JSON.STRLEN" | "JSON.ARRLEN" | "JSON.OBJKEYS" | "JSON.OBJLEN" | "FT.INFO"
-        | "FT.SEARCH" | "FT.AGGREGATE" | "FT._LIST" | "SELECT" | "HELLO" | "COMMAND" => {
+        | "FT.SEARCH" | "FT.AGGREGATE" | "FT._LIST" | "COMMAND" => {
             RedisCommandRisk::ReadOnly
         }
         // Subcommand-gated read vs admin/write
@@ -108,11 +108,19 @@ pub fn classify_redis_command(argv: &[String]) -> RedisCommandRisk {
             _ => RedisCommandRisk::Admin,
         },
         "ACL" => match sub.as_deref() {
-            Some("LIST" | "USERS" | "GETUSER" | "WHOAMI" | "CAT" | "LOG" | "DRYRUN") => {
+            Some("LIST" | "USERS" | "GETUSER" | "WHOAMI" | "CAT" | "DRYRUN") => {
+                RedisCommandRisk::ReadOnly
+            }
+            Some("LOG")
+                if !argv
+                    .get(2)
+                    .is_some_and(|arg| arg.eq_ignore_ascii_case("RESET")) =>
+            {
                 RedisCommandRisk::ReadOnly
             }
             _ => RedisCommandRisk::Admin,
         },
+        "SELECT" | "HELLO" | "AUTH" | "RESET" | "QUIT" => RedisCommandRisk::Admin,
         "SCRIPT" => match sub.as_deref() {
             Some("EXISTS") => RedisCommandRisk::ReadOnly,
             Some("FLUSH" | "KILL") => RedisCommandRisk::Destructive,
@@ -144,6 +152,24 @@ pub fn classify_redis_command(argv: &[String]) -> RedisCommandRisk {
         }
         // Fail closed on unknown/custom commands
         _ => RedisCommandRisk::Destructive,
+    }
+}
+
+/// Rejects connection-scoped commands that would mutate shared multiplexed connection state
+/// (e.g. changing the logical DB cached under `db0` or altering auth/protocol state).
+pub fn validate_multiplexed_command(argv: &[String]) -> Result<()> {
+    let Some(first) = argv.first() else {
+        return Ok(());
+    };
+    let cmd = first.to_ascii_uppercase();
+    match cmd.as_str() {
+        "SELECT" => bail!(
+            "`SELECT` is not allowed in the shared multiplexed session because it would switch the database for subsequent operations; use the DB selector or `--database` option instead."
+        ),
+        "AUTH" | "HELLO" | "RESET" | "QUIT" => bail!(
+            "`{cmd}` mutates connection-level session state and is blocked on shared multiplexed Redis connections."
+        ),
+        _ => Ok(()),
     }
 }
 
@@ -402,11 +428,16 @@ mod tests {
         assert_eq!(classify("GET foo"), RedisCommandRisk::ReadOnly);
         assert_eq!(classify("HSCAN myhash 0 MATCH a*"), RedisCommandRisk::ReadOnly);
         assert_eq!(classify("CONFIG GET databases"), RedisCommandRisk::ReadOnly);
+        assert_eq!(classify("ACL LOG 10"), RedisCommandRisk::ReadOnly);
+        assert_eq!(classify("ACL LOG RESET"), RedisCommandRisk::Admin);
+        assert_eq!(classify("SELECT 1"), RedisCommandRisk::Admin);
         assert_eq!(classify("CONFIG SET maxmemory 1gb"), RedisCommandRisk::Admin);
         assert_eq!(classify("SET foo bar"), RedisCommandRisk::Write);
         assert_eq!(classify("DEL foo"), RedisCommandRisk::Destructive);
         assert_eq!(classify("FLUSHDB"), RedisCommandRisk::Destructive);
         assert_eq!(classify("UNKNOWN_CUSTOM_CMD 1"), RedisCommandRisk::Destructive);
+        assert!(validate_multiplexed_command(&["SELECT".into(), "1".into()]).is_err());
+        assert!(validate_multiplexed_command(&["GET".into(), "foo".into()]).is_ok());
     }
 
     #[test]

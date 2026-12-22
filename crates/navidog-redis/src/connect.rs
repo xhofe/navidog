@@ -12,7 +12,7 @@ use navidog_db::{ConnectSecrets, SshTunnel};
 use redis::aio::{ConnectionLike, MultiplexedConnection};
 use redis::cluster::ClusterClientBuilder;
 use redis::cluster_async::ClusterConnection;
-use redis::sentinel::{SentinelClient, SentinelNodeConnectionInfo, SentinelServerType};
+use redis::sentinel::{SentinelClient, SentinelClientBuilder, SentinelServerType};
 use redis::{
     AsyncConnectionConfig, Client, ClientTlsConfig, ConnectionAddr, ConnectionInfo,
     IntoConnectionInfo, RedisConnectionInfo, TlsCertificates, TlsMode,
@@ -55,6 +55,11 @@ impl RedisTransport {
             .filter(|s| !s.is_empty());
 
         let (tunnel, effective_host, effective_port) = if config.ssh.enabled {
+            if config.redis.mode != RedisConnectionMode::Standalone {
+                bail!(
+                    "SSH tunneling is only supported for Standalone Redis connections; Sentinel and Cluster discover private node endpoints that cannot be routed through a single forwarded seed port."
+                );
+            }
             let t = SshTunnel::start(
                 &config.ssh,
                 secrets.ssh_secret.as_deref(),
@@ -97,27 +102,91 @@ impl RedisTransport {
                     .filter(|s| !s.is_empty())
                     .unwrap_or("mymaster")
                     .to_owned();
-                let nodes = collect_node_infos(config, &effective_host, effective_port, password.as_deref(), 0)?;
-                let mut node_info = SentinelNodeConnectionInfo::default();
-                if let Some(tls_mode) = redis_tls_mode(config) {
-                    node_info = node_info.set_tls_mode(tls_mode);
-                }
-                node_info = node_info.set_redis_connection_info(build_redis_conn_info(
-                    config,
-                    password.as_deref(),
-                    default_db,
-                ));
-                let mut sentinel = SentinelClient::build(
-                    nodes,
-                    master_name.clone(),
-                    Some(node_info),
-                    SentinelServerType::Master,
-                )
-                .with_context(|| format!("failed to build Redis Sentinel client for '{master_name}'"))?;
-                let conn = sentinel
-                    .get_async_connection_with_config(&async_conn_config(config))
-                    .await
-                    .with_context(|| format!("failed to connect to Redis Sentinel master '{master_name}'"))?;
+                let endpoints = collect_endpoints(config, &effective_host, effective_port)?;
+                let tls_mode = redis_tls_mode(config);
+                let certs = load_tls_certificates(config)?;
+                let explicit_sentinel_pw = config
+                    .extra_params
+                    .get("sentinelPassword")
+                    .or_else(|| config.extra_params.get("sentinel_password"))
+                    .map(String::as_str)
+                    .filter(|s| !s.is_empty());
+                let explicit_sentinel_user = config
+                    .extra_params
+                    .get("sentinelUsername")
+                    .or_else(|| config.extra_params.get("sentinel_username"))
+                    .map(String::as_str)
+                    .filter(|s| !s.is_empty());
+
+                let build_sentinel = |s_user: Option<&str>, s_pw: Option<&str>| -> Result<SentinelClient> {
+                    let addrs: Vec<ConnectionAddr> = endpoints
+                        .iter()
+                        .map(|(h, p)| connection_addr_for_tls(h, *p, tls_mode))
+                        .collect();
+                    let mut b = SentinelClientBuilder::new(
+                        addrs,
+                        master_name.clone(),
+                        SentinelServerType::Master,
+                    )
+                    .with_context(|| {
+                        format!("failed to initialize Redis Sentinel builder for '{master_name}'")
+                    })?
+                    .set_client_to_redis_db(i64::from(default_db));
+                    let user = config.username.trim();
+                    if !user.is_empty() {
+                        b = b.set_client_to_redis_username(user);
+                    }
+                    if let Some(pw) = password.as_deref() {
+                        b = b.set_client_to_redis_password(pw);
+                    }
+                    if let Some(su) = s_user {
+                        b = b.set_client_to_sentinel_username(su);
+                    }
+                    if let Some(spw) = s_pw {
+                        b = b.set_client_to_sentinel_password(spw);
+                    }
+                    if let Some(mode) = tls_mode {
+                        b = b
+                            .set_client_to_redis_tls_mode(mode)
+                            .set_client_to_sentinel_tls_mode(mode);
+                    }
+                    if let Some(ref c) = certs {
+                        b = b
+                            .set_client_to_redis_certificates(c.clone())
+                            .set_client_to_sentinel_certificates(c.clone());
+                    }
+                    b.build().with_context(|| {
+                        format!("failed to build Redis Sentinel client for '{master_name}'")
+                    })
+                };
+
+                // Connect to Sentinel using explicit Sentinel credentials if provided,
+                // otherwise try unauthenticated Sentinel first and fall back to master password on NOAUTH.
+                let mut sentinel = build_sentinel(explicit_sentinel_user, explicit_sentinel_pw)?;
+                let conn_cfg = async_conn_config(config);
+                let conn = match sentinel.get_async_connection_with_config(&conn_cfg).await {
+                    Ok(c) => c,
+                    Err(first_err)
+                        if explicit_sentinel_pw.is_none()
+                            && password.is_some()
+                            && first_err.to_string().to_ascii_uppercase().contains("NOAUTH") =>
+                    {
+                        let fallback_user = (!config.username.trim().is_empty())
+                            .then_some(config.username.trim());
+                        sentinel = build_sentinel(fallback_user, password.as_deref())?;
+                        sentinel
+                            .get_async_connection_with_config(&conn_cfg)
+                            .await
+                            .with_context(|| {
+                                format!("failed to connect to Redis Sentinel master '{master_name}'")
+                            })?
+                    }
+                    Err(err) => {
+                        return Err(err).with_context(|| {
+                            format!("failed to connect to Redis Sentinel master '{master_name}'")
+                        });
+                    }
+                };
                 let mut map = HashMap::new();
                 map.insert(default_db, conn);
                 RedisBackend::Sentinel {
@@ -172,7 +241,7 @@ impl RedisTransport {
         matches!(self.backend, RedisBackend::Cluster { .. })
     }
 
-    /// Executes a `redis::Cmd` against logical database `db` (cluster always uses db 0).
+    /// Executes a `redis::Cmd` against logical database `db` (Cluster only supports db0).
     pub(crate) async fn query_cmd(&self, db: u32, cmd: &redis::Cmd) -> Result<redis::Value> {
         match &self.backend {
             RedisBackend::Standalone { host, port, conns } => {
@@ -193,9 +262,15 @@ impl RedisTransport {
                     conn = Some(fresh);
                 }
                 let mut c = conn.expect("connection inserted");
-                c.req_packed_command(cmd)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("{e}"))
+                match c.req_packed_command(cmd).await {
+                    Ok(v) => Ok(v),
+                    Err(e) => {
+                        if should_invalidate_connection(&e) {
+                            conns.lock().await.remove(&db);
+                        }
+                        Err(anyhow::anyhow!("{e}"))
+                    }
+                }
             }
             RedisBackend::Sentinel { sentinel, conns } => {
                 let mut conn = {
@@ -219,11 +294,20 @@ impl RedisTransport {
                     conn = Some(fresh);
                 }
                 let mut c = conn.expect("connection inserted");
-                c.req_packed_command(cmd)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("{e}"))
+                match c.req_packed_command(cmd).await {
+                    Ok(v) => Ok(v),
+                    Err(e) => {
+                        if should_invalidate_connection(&e) {
+                            conns.lock().await.remove(&db);
+                        }
+                        Err(anyhow::anyhow!("{e}"))
+                    }
+                }
             }
             RedisBackend::Cluster { conn, .. } => {
+                if db != 0 {
+                    bail!("Redis Cluster only supports logical database db0 (requested db{db}).");
+                }
                 let mut c = conn.clone();
                 c.req_packed_command(cmd)
                     .await
@@ -257,9 +341,15 @@ impl RedisTransport {
                     conn = Some(fresh);
                 }
                 let mut c = conn.expect("connection inserted");
-                pipe.query_async(&mut c)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("{e}"))
+                match pipe.query_async(&mut c).await {
+                    Ok(v) => Ok(v),
+                    Err(e) => {
+                        if should_invalidate_connection(&e) {
+                            conns.lock().await.remove(&db);
+                        }
+                        Err(anyhow::anyhow!("{e}"))
+                    }
+                }
             }
             RedisBackend::Sentinel { sentinel, conns } => {
                 let mut conn = {
@@ -282,11 +372,20 @@ impl RedisTransport {
                     conn = Some(fresh);
                 }
                 let mut c = conn.expect("connection inserted");
-                pipe.query_async(&mut c)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("{e}"))
+                match pipe.query_async(&mut c).await {
+                    Ok(v) => Ok(v),
+                    Err(e) => {
+                        if should_invalidate_connection(&e) {
+                            conns.lock().await.remove(&db);
+                        }
+                        Err(anyhow::anyhow!("{e}"))
+                    }
+                }
             }
             RedisBackend::Cluster { conn, .. } => {
+                if db != 0 {
+                    bail!("Redis Cluster only supports logical database db0 (requested db{db}).");
+                }
                 // Cluster pipeline works when keys live in the same slot; for heterogeneous keys
                 // callers fall back to per-key execution or direct master node connections.
                 let mut c = conn.clone();
@@ -332,18 +431,23 @@ impl RedisTransport {
 
     /// Builds a dedicated `redis::Client` for streaming features (Pub/Sub or `MONITOR`).
     pub(crate) async fn dedicated_client(&self, db: u32) -> Result<Client> {
+        let timeout_dur = Duration::from_secs(self.config.connect_timeout_secs.max(1) as u64);
         match &self.backend {
             RedisBackend::Standalone { host, port, .. } => {
                 build_client(&self.config, host, *port, self.password.as_deref(), db)
             }
             RedisBackend::Sentinel { sentinel, .. } => {
                 let mut guard = sentinel.lock().await;
-                let client = guard
-                    .get_client()
+                let client = tokio::time::timeout(timeout_dur, guard.async_get_client())
+                    .await
+                    .context("timed out resolving Redis Sentinel master")?
                     .context("failed to resolve Sentinel master client")?;
                 Ok(client)
             }
             RedisBackend::Cluster { seed_endpoints, .. } => {
+                if db != 0 {
+                    bail!("Redis Cluster only supports logical database db0 (requested db{db}).");
+                }
                 let masters = self.cluster_master_endpoints().await?;
                 let (host, port) = masters
                     .first()
@@ -353,6 +457,31 @@ impl RedisTransport {
                 build_client(&self.config, &host, port, self.password.as_deref(), 0)
             }
         }
+    }
+
+    pub(crate) fn connect_timeout(&self) -> Duration {
+        Duration::from_secs(self.config.connect_timeout_secs.max(1) as u64)
+    }
+}
+
+fn should_invalidate_connection(err: &redis::RedisError) -> bool {
+    err.is_io_error()
+        || err.is_connection_dropped()
+        || err.is_connection_refusal()
+        || err.is_unrecoverable_error()
+        || err.is_timeout()
+}
+
+fn connection_addr_for_tls(host: &str, port: u16, tls_mode: Option<TlsMode>) -> ConnectionAddr {
+    if let Some(mode) = tls_mode {
+        ConnectionAddr::TcpTls {
+            host: host.to_owned(),
+            port,
+            insecure: matches!(mode, TlsMode::Insecure),
+            tls_params: None,
+        }
+    } else {
+        ConnectionAddr::Tcp(host.to_owned(), port)
     }
 }
 
@@ -538,20 +667,6 @@ fn collect_endpoints(
         bail!("at least one Redis host:port endpoint is required");
     }
     Ok(out)
-}
-
-fn collect_node_infos(
-    config: &ConnectionConfig,
-    primary_host: &str,
-    primary_port: u16,
-    password: Option<&str>,
-    db: u32,
-) -> Result<Vec<ConnectionInfo>> {
-    let eps = collect_endpoints(config, primary_host, primary_port)?;
-    Ok(eps
-        .into_iter()
-        .map(|(h, p)| build_connection_info(config, &h, p, password, db))
-        .collect())
 }
 
 fn parse_endpoint(raw: &str, default_port: u16) -> Result<(String, u16)> {

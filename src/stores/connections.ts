@@ -223,6 +223,18 @@ export function dropConnectionCaches(connectionId: string): void {
 }
 export const databasesByConn = signal<Record<string, DatabaseInfo[]>>({});
 export const redisDbsByConn = signal<Record<string, RedisDbInfo[]>>({});
+export const redisDbInvalidation = signal<{
+  connectionId: string;
+  db: number;
+  seq: number;
+} | null>(null);
+let redisDbInvalidationSeq = 0;
+
+/** Notifies open Redis key browsers to clear stale details and re-scan after an external DB flush. */
+export function invalidateRedisDb(connectionId: string, db: number): void {
+  redisDbInvalidationSeq += 1;
+  redisDbInvalidation.set({ connectionId, db, seq: redisDbInvalidationSeq });
+}
 export const schemasByConnDb = signal<Record<string, SchemaInfo[]>>({});
 export const objectsByScope = signal<Record<string, ObjectSummary[]>>({});
 /** Saved `.sql` query files keyed by `queryScopeKey(connId, db, schema)`. */

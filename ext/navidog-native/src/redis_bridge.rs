@@ -1,6 +1,7 @@
 //! Native NSH module exposing typed Redis operations and real-time Pub/Sub / Monitor streams.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use navidog_redis::{
@@ -18,7 +19,28 @@ use crate::{get_redis_session, run_bg};
 
 struct ActiveStream {
     connection_id: String,
+    generation: u64,
     cancel: CancellationToken,
+}
+
+static STREAM_GEN_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_stream_generation() -> u64 {
+    STREAM_GEN_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+fn remove_stream_if_owned(
+    registry: &Mutex<HashMap<String, ActiveStream>>,
+    stream_id: &str,
+    generation: u64,
+) {
+    if let Ok(mut map) = registry.lock()
+        && map
+            .get(stream_id)
+            .is_some_and(|entry| entry.generation == generation)
+    {
+        map.remove(stream_id);
+    }
 }
 
 fn active_pubsub_streams() -> &'static Mutex<HashMap<String, ActiveStream>> {
@@ -583,11 +605,13 @@ impl NavidogRedis {
     ) -> Result<(), String> {
         let session = get_redis_session(&connection_id)?;
         let cancel = CancellationToken::new();
+        let generation = next_stream_generation();
         if let Ok(mut map) = active_pubsub_streams().lock() {
             if let Some(prev) = map.insert(
                 stream_id.clone(),
                 ActiveStream {
                     connection_id: connection_id.clone(),
+                    generation,
                     cancel: cancel.clone(),
                 },
             ) {
@@ -602,17 +626,21 @@ impl NavidogRedis {
             let emit_tx = tx.clone();
             let res = session
                 .run_pubsub(channels, patterns, bg_cancel, move |ev| {
-                    let _ = emit_tx.try_send(ev);
+                    // Defer terminal Closed to the reliable async send below so backpressure never drops it.
+                    if !matches!(ev, RedisPubSubEvent::Closed) {
+                        let _ = emit_tx.try_send(ev);
+                    }
                 })
                 .await;
             if let Err(err) = res {
-                let _ = tx.try_send(RedisPubSubEvent::Error {
-                    message: format!("{err:#}"),
-                });
+                let _ = tx
+                    .send(RedisPubSubEvent::Error {
+                        message: format!("{err:#}"),
+                    })
+                    .await;
             }
-            if let Ok(mut map) = active_pubsub_streams().lock() {
-                map.remove(&bg_id);
-            }
+            let _ = tx.send(RedisPubSubEvent::Closed).await;
+            remove_stream_if_owned(active_pubsub_streams(), &bg_id, generation);
             Ok::<(), String>(())
         });
 
@@ -621,9 +649,7 @@ impl NavidogRedis {
         }
 
         let _ = bg_handle.await;
-        if let Ok(mut map) = active_pubsub_streams().lock() {
-            map.remove(&stream_id);
-        }
+        remove_stream_if_owned(active_pubsub_streams(), &stream_id, generation);
         Ok(())
     }
 
@@ -645,11 +671,13 @@ impl NavidogRedis {
     ) -> Result<(), String> {
         let session = get_redis_session(&connection_id)?;
         let cancel = CancellationToken::new();
+        let generation = next_stream_generation();
         if let Ok(mut map) = active_monitor_streams().lock() {
             if let Some(prev) = map.insert(
                 stream_id.clone(),
                 ActiveStream {
                     connection_id: connection_id.clone(),
+                    generation,
                     cancel: cancel.clone(),
                 },
             ) {
@@ -664,17 +692,20 @@ impl NavidogRedis {
             let emit_tx = tx.clone();
             let res = session
                 .run_monitor(bg_cancel, move |ev| {
-                    let _ = emit_tx.try_send(ev);
+                    if !matches!(ev, RedisMonitorEvent::Closed) {
+                        let _ = emit_tx.try_send(ev);
+                    }
                 })
                 .await;
             if let Err(err) = res {
-                let _ = tx.try_send(RedisMonitorEvent::Error {
-                    message: format!("{err:#}"),
-                });
+                let _ = tx
+                    .send(RedisMonitorEvent::Error {
+                        message: format!("{err:#}"),
+                    })
+                    .await;
             }
-            if let Ok(mut map) = active_monitor_streams().lock() {
-                map.remove(&bg_id);
-            }
+            let _ = tx.send(RedisMonitorEvent::Closed).await;
+            remove_stream_if_owned(active_monitor_streams(), &bg_id, generation);
             Ok::<(), String>(())
         });
 
@@ -683,9 +714,7 @@ impl NavidogRedis {
         }
 
         let _ = bg_handle.await;
-        if let Ok(mut map) = active_monitor_streams().lock() {
-            map.remove(&stream_id);
-        }
+        remove_stream_if_owned(active_monitor_streams(), &stream_id, generation);
         Ok(())
     }
 

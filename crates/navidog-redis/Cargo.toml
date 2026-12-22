@@ -14,7 +14,7 @@ futures-util = "0.3"
 navidog-core = { path = "../navidog-core" }
 navidog-db = { path = "../navidog-db" }
 redis = { version = "1", features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure", "cluster-async", "sentinel", "streams", "aio"] }
-ruzstd = "0.8"
+ruzstd = "0.9.1"
 serde.workspace = true
 serde_json.workspace = true
 shlex = "2"

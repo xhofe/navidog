@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   Badge,
@@ -29,6 +29,7 @@ import {
   openRedisInfoTab,
   openRedisMonitorTab,
   openRedisPubSubTab,
+  redisDbInvalidation,
   redisDbsByConn,
   refreshDatabases,
 } from "../../stores/connections";
@@ -127,10 +128,13 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     }
   });
 
-  // Sync db when parent prop changes (e.g. clicking db2 in NavigatorTree).
+  // Sync db only when parent prop changes (untracked read of activeDb prevents reverting local DB selection).
+  let lastInitialDb = props.initialDb ?? 0;
   effect(() => {
     const nextDb = props.initialDb ?? 0;
-    if (nextDb !== activeDb()) {
+    if (nextDb === lastInitialDb) return;
+    lastInitialDb = nextDb;
+    if (nextDb !== untracked(() => activeDb())) {
       activeDb.set(nextDb);
     }
   });
@@ -210,19 +214,31 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     }
   };
 
+  let detailReqSeq = 0;
   const loadDetail = async (key: string) => {
+    const reqSeq = ++detailReqSeq;
+    const reqConn = props.connectionId;
+    const reqDb = activeDb();
     selectedKey.set(key);
     detailLoading.set(true);
     detailError.set(null);
+    const isCurrent = () =>
+      reqSeq === detailReqSeq &&
+      props.connectionId === reqConn &&
+      activeDb() === reqDb;
     try {
-      const detail = await nativeApi.redisGetKeyDetail(props.connectionId, activeDb(), key);
+      const detail = await nativeApi.redisGetKeyDetail(reqConn, reqDb, key);
+      if (!isCurrent()) return;
       keyDetail.set(detail);
       ttlDraft.set(String(detail.ttl));
     } catch (err) {
+      if (!isCurrent()) return;
       detailError.set(err instanceof Error ? err.message : String(err));
       keyDetail.set(null);
     } finally {
-      detailLoading.set(false);
+      if (isCurrent()) {
+        detailLoading.set(false);
+      }
     }
   };
 
@@ -232,9 +248,26 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     const scope = `${props.connectionId}:${activeDb()}:${typeFilter()}`;
     if (scope === lastScope) return;
     lastScope = scope;
+    detailReqSeq += 1;
     selectedKey.set(null);
     keyDetail.set(null);
+    detailLoading.set(false);
     void runScan(true);
+  });
+
+  // Reload open browser when its DB is flushed externally (e.g. from Navigator context menu).
+  let lastInvalidationSeq = 0;
+  effect(() => {
+    const inv = redisDbInvalidation();
+    if (!inv || inv.seq === lastInvalidationSeq) return;
+    if (inv.connectionId === props.connectionId && inv.db === untracked(() => activeDb())) {
+      lastInvalidationSeq = inv.seq;
+      detailReqSeq += 1;
+      selectedKey.set(null);
+      keyDetail.set(null);
+      detailLoading.set(false);
+      void runScan(true);
+    }
   });
 
   // Auto-expand matching folders when narrowing keys locally by keyword or TTL.

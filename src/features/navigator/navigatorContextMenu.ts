@@ -14,6 +14,7 @@ import {
   getConnectionById,
   groupPathLabel,
   groups,
+  invalidateRedisDb,
   isGroupDescendant,
   moveConnectionToGroup,
   moveGroupToGroup,
@@ -267,6 +268,7 @@ export function showNavigatorContextMenu(
                     confirmLabel: t("redis.flush_db"),
                     run: async () => {
                       await nativeApi.redisFlushDb(cid, dbIdx);
+                      invalidateRedisDb(cid, dbIdx);
                       await refreshDatabases(cid);
                     },
                   }),

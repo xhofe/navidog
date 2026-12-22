@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::command::{
     classify_redis_command, parse_redis_commands, redis_value_to_result_set,
+    validate_multiplexed_command,
 };
 use crate::connect::{RedisTransport, SharedTransport};
 use crate::ops;
@@ -392,6 +393,7 @@ impl Session for RedisSession {
         let mut results = Vec::with_capacity(parsed.len());
 
         for (line, argv) in parsed {
+            validate_multiplexed_command(&argv)?;
             let risk = classify_redis_command(&argv);
             if self.read_only && risk != RedisCommandRisk::ReadOnly {
                 bail!(
