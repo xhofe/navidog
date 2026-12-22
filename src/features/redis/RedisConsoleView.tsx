@@ -37,7 +37,8 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
   const input = signal(props.initialCommand ?? "");
   const running = signal(false);
   const error = signal<string | null>(null);
-  const transcript = signal<RedisCommandResult[]>([]);
+  const transcript = signal<Array<RedisCommandResult & { id: number }>>([]);
+  let nextTranscriptId = 0;
   const history = signal<string[]>([]);
   const historyIdx = signal<number>(-1);
   const pendingDestructive = signal<string | null>(null);
@@ -69,7 +70,8 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
         activeDb(),
         trimmed,
       );
-      transcript.update((prev) => [...prev, ...results].slice(-200));
+      const stamped = results.map((r) => ({ ...r, id: ++nextTranscriptId }));
+      transcript.update((prev) => [...prev, ...stamped].slice(-200));
       history.update((prev) => [trimmed, ...prev.filter((h) => h !== trimmed)].slice(0, 100));
       historyIdx.set(-1);
       input.set("");
@@ -188,35 +190,37 @@ export function RedisConsoleView(props: RedisConsoleViewProps) {
           }
         >
           <View class="gap-3">
-            {transcript().map((item) => (
-              <View class="gap-1 rounded-[8px] border border-border bg-card p-3">
-                <View class="flex-row items-center justify-between gap-2">
-                  <Text class="min-w-0 flex-1 font-mono text-xs font-semibold text-primary">
-                    {`db${activeDb()}> ${item.command}`}
-                  </Text>
-                  <View class="flex-row items-center gap-1.5">
-                    <Badge
-                      label={item.risk}
-                      tone={
-                        item.risk === "destructive"
-                          ? "danger"
-                          : item.risk === "write" || item.risk === "admin"
-                            ? "warning"
-                            : "neutral"
-                      }
-                    />
-                    <Badge label={`${item.elapsedMs} ms`} tone="neutral" />
+            <Each of={transcript()} key={(item) => String(item.id)}>
+              {(item) => (
+                <View class="gap-1 rounded-[8px] border border-border bg-card p-3">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="min-w-0 flex-1 font-mono text-xs font-semibold text-primary">
+                      {`db${activeDb()}> ${item().command}`}
+                    </Text>
+                    <View class="flex-row items-center gap-1.5">
+                      <Badge
+                        label={item().risk}
+                        tone={
+                          item().risk === "destructive"
+                            ? "danger"
+                            : item().risk === "write" || item().risk === "admin"
+                              ? "warning"
+                              : "neutral"
+                        }
+                      />
+                      <Badge label={`${item().elapsedMs} ms`} tone="neutral" />
+                    </View>
                   </View>
+                  <Text
+                    class={`font-mono text-xs ${
+                      item().isError ? "text-destructive" : "text-foreground"
+                    }`}
+                  >
+                    {item().output}
+                  </Text>
                 </View>
-                <Text
-                  class={`font-mono text-xs ${
-                    item.isError ? "text-destructive" : "text-foreground"
-                  }`}
-                >
-                  {item.output}
-                </Text>
-              </View>
-            ))}
+              )}
+            </Each>
           </View>
         </If>
       </AutoScrollView>

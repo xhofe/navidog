@@ -198,18 +198,20 @@ export function RedisPubSubView(props: RedisPubSubViewProps) {
           else={<EmptyState title={t("redis.pubsub_empty_title")} description={t("redis.pubsub_empty_desc")} />}
         >
           <View class="gap-1.5">
-            {messages().map((msg) => (
-              <View class="flex-row items-start gap-2 rounded-[7px] border border-border bg-card px-3 py-1.5">
-                <Text class="shrink-0 font-mono text-[10px] text-muted-foreground">
-                  {new Date(msg.timestampMs).toLocaleTimeString()}
-                </Text>
-                <Badge label={msg.channel} tone="primary" />
-                <If when={msg.pattern}>
-                  {(p) => <Badge label={`pat:${p()}`} tone="neutral" />}
-                </If>
-                <Text class="min-w-0 flex-1 font-mono text-xs text-foreground">{msg.payload}</Text>
-              </View>
-            ))}
+            <Each of={messages()} key={(msg) => String(msg.id)}>
+              {(msg) => (
+                <View class="flex-row items-start gap-2 rounded-[7px] border border-border bg-card px-3 py-1.5">
+                  <Text class="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    {new Date(msg().timestampMs).toLocaleTimeString()}
+                  </Text>
+                  <Badge label={msg().channel} tone="primary" />
+                  <If when={msg().pattern}>
+                    {(p) => <Badge label={`pat:${p()}`} tone="neutral" />}
+                  </If>
+                  <Text class="min-w-0 flex-1 font-mono text-xs text-foreground">{msg().payload}</Text>
+                </View>
+              )}
+            </Each>
           </View>
         </If>
       </AutoScrollView>

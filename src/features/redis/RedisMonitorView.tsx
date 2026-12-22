@@ -175,9 +175,9 @@ export function RedisMonitorView(props: RedisMonitorViewProps) {
           else={<EmptyState title={t("redis.monitor_empty_title")} description={t("redis.monitor_empty_desc")} />}
         >
           <View class="gap-1">
-            {visibleLines().map((row) => (
-              <Text class="font-mono text-[11px] text-foreground">{row.line}</Text>
-            ))}
+            <Each of={visibleLines()} key={(row) => String(row.id)}>
+              {(row) => <Text class="font-mono text-[11px] text-foreground">{row().line}</Text>}
+            </Each>
           </View>
         </If>
       </AutoScrollView>
