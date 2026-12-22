@@ -133,7 +133,8 @@ export type IconName =
   | "file-text"
   | "mysql"
   | "postgres"
-  | "sqlite";
+  | "sqlite"
+  | "redis";
 
 const LUCIDE_MAP: Record<IconName, string> = {
   database: Database,
@@ -203,6 +204,7 @@ const LUCIDE_MAP: Record<IconName, string> = {
   mysql: Database,
   postgres: Server,
   sqlite: HardDrive,
+  redis: Zap,
 };
 
 export type IconTone =

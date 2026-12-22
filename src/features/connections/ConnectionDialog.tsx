@@ -65,6 +65,9 @@ export function ConnectionDialog() {
           ...existing,
           ssl: { ...existing.ssl },
           ssh: { ...existing.ssh },
+          redis: existing.redis
+            ? { ...existing.redis, nodes: [...(existing.redis.nodes ?? [])] }
+            : { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
           extraParams: { ...(existing.extraParams ?? {}) },
         });
         step.set("form");
@@ -86,16 +89,29 @@ export function ConnectionDialog() {
       dialect: d,
       port: meta.defaultPort,
       host: d === "sqlite" ? "" : cur.host || "127.0.0.1",
-      username: d === "sqlite" ? "" : cur.username || meta.defaultUser,
+      username:
+        d === "sqlite" || d === "redis"
+          ? ""
+          : cur.username || meta.defaultUser,
       database:
         d === "postgres"
           ? cur.database ?? "postgres"
-          : d === "sqlite"
-            ? null
-            : cur.database === "postgres"
+          : d === "redis"
+            ? String(cur.redis?.db ?? 0)
+            : d === "sqlite"
               ? null
-              : cur.database,
+              : cur.database === "postgres"
+                ? null
+                : cur.database,
       sqlitePath: d === "sqlite" ? cur.sqlitePath || ":memory:" : cur.sqlitePath,
+      redis:
+        cur.redis ?? {
+          mode: "standalone",
+          db: 0,
+          sentinelMasterName: null,
+          nodes: [],
+          keySeparator: ":",
+        },
     }));
     if (d === "sqlite" && (tab() === "ssl" || tab() === "ssh")) {
       tab.set("general");

@@ -5,6 +5,7 @@ import type {
   AiConnectionPolicy,
   ConnectionConfig,
   ConnectionGroup,
+  RedisConnectionMode,
   SshAuthMethod,
   SslMode,
 } from "../../lib/native";
@@ -85,6 +86,55 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
 
             <If when={!props.isSqlite}>
               <View class="gap-3">
+                <If when={props.draft.dialect === "redis"}>
+                  <View class="flex-row gap-3">
+                    <View class="flex-1 gap-1">
+                      <Text class="text-xs font-medium text-foreground">
+                        {t("connection.redis_mode")}
+                      </Text>
+                      <Select
+                        accessibilityLabel={t("connection.redis_mode")}
+                        value={props.draft.redis?.mode ?? "standalone"}
+                        onChange={(v: string | null) => {
+                          const mode = (v ?? "standalone") as RedisConnectionMode;
+                          props.patch({
+                            redis: {
+                              mode,
+                              db: props.draft.redis?.db ?? 0,
+                              sentinelMasterName: props.draft.redis?.sentinelMasterName ?? null,
+                              nodes: props.draft.redis?.nodes ?? [],
+                              keySeparator: props.draft.redis?.keySeparator || ":",
+                            },
+                          });
+                        }}
+                        options={[
+                          { value: "standalone", label: t("connection.redis_mode_standalone") },
+                          { value: "sentinel", label: t("connection.redis_mode_sentinel") },
+                          { value: "cluster", label: t("connection.redis_mode_cluster") },
+                        ]}
+                      />
+                    </View>
+                    <Field
+                      label={t("connection.redis_key_separator")}
+                      value={props.draft.redis?.keySeparator ?? ":"}
+                      onChange={(v: string) =>
+                        props.patch({
+                          redis: {
+                            mode: props.draft.redis?.mode ?? "standalone",
+                            db: props.draft.redis?.db ?? 0,
+                            sentinelMasterName: props.draft.redis?.sentinelMasterName ?? null,
+                            nodes: props.draft.redis?.nodes ?? [],
+                            keySeparator: v || ":",
+                          },
+                        })
+                      }
+                      placeholder=":"
+                      monospace
+                      class="w-32"
+                    />
+                  </View>
+                </If>
+
                 <View class="flex-row gap-3">
                   <Field
                     label={t("connection.host")}
@@ -103,11 +153,60 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                   />
                 </View>
 
+                <If when={props.draft.dialect === "redis" && props.draft.redis?.mode === "sentinel"}>
+                  <Field
+                    label={t("connection.redis_sentinel_master")}
+                    value={props.draft.redis?.sentinelMasterName ?? ""}
+                    onChange={(v: string) =>
+                      props.patch({
+                        redis: {
+                          mode: "sentinel",
+                          db: props.draft.redis?.db ?? 0,
+                          sentinelMasterName: v || null,
+                          nodes: props.draft.redis?.nodes ?? [],
+                          keySeparator: props.draft.redis?.keySeparator || ":",
+                        },
+                      })
+                    }
+                    placeholder="mymaster"
+                    monospace
+                  />
+                </If>
+
+                <If
+                  when={
+                    props.draft.dialect === "redis" &&
+                    (props.draft.redis?.mode === "sentinel" || props.draft.redis?.mode === "cluster")
+                  }
+                >
+                  <Field
+                    label={t("connection.redis_nodes")}
+                    value={(props.draft.redis?.nodes ?? []).join(", ")}
+                    onChange={(v: string) =>
+                      props.patch({
+                        redis: {
+                          mode: props.draft.redis?.mode ?? "cluster",
+                          db: props.draft.redis?.db ?? 0,
+                          sentinelMasterName: props.draft.redis?.sentinelMasterName ?? null,
+                          nodes: v
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                          keySeparator: props.draft.redis?.keySeparator || ":",
+                        },
+                      })
+                    }
+                    placeholder="127.0.0.1:7000, 127.0.0.1:7001"
+                    monospace
+                  />
+                </If>
+
                 <View class="flex-row gap-3">
                   <Field
                     label={t("connection.username")}
                     value={props.draft.username}
                     onChange={(v: string) => props.patch({ username: v })}
+                    placeholder={props.draft.dialect === "redis" ? t("connection.redis_acl_optional") : ""}
                     monospace
                     class="flex-1"
                   />
@@ -122,14 +221,40 @@ export function ConnectionFormTabs(props: ConnectionFormTabsProps) {
                 </View>
 
                 <View class="flex-row items-end gap-3">
-                  <Field
-                    label={t("connection.database")}
-                    value={props.draft.database ?? ""}
-                    onChange={(v: string) => props.patch({ database: v || null })}
-                    placeholder="Optional default database"
-                    monospace
-                    class="flex-1"
-                  />
+                  <If
+                    when={props.draft.dialect === "redis"}
+                    else={
+                      <Field
+                        label={t("connection.database")}
+                        value={props.draft.database ?? ""}
+                        onChange={(v: string) => props.patch({ database: v || null })}
+                        placeholder="Optional default database"
+                        monospace
+                        class="flex-1"
+                      />
+                    }
+                  >
+                    <Field
+                      label={t("connection.redis_db_index")}
+                      value={String(props.draft.redis?.db ?? 0)}
+                      onChange={(v: string) => {
+                        const dbIdx = Math.max(0, Number.parseInt(v, 10) || 0);
+                        props.patch({
+                          database: String(dbIdx),
+                          redis: {
+                            mode: props.draft.redis?.mode ?? "standalone",
+                            db: dbIdx,
+                            sentinelMasterName: props.draft.redis?.sentinelMasterName ?? null,
+                            nodes: props.draft.redis?.nodes ?? [],
+                            keySeparator: props.draft.redis?.keySeparator || ":",
+                          },
+                        });
+                      }}
+                      placeholder="0"
+                      monospace
+                      class="flex-1"
+                    />
+                  </If>
                   <View class="pb-1.5">
                     <Switch
                       checked={props.draft.savePassword}

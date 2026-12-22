@@ -56,7 +56,7 @@ export function CommandPalettes() {
       label: t("command.cmd_new_connection"),
       group: t("command.group_actions"),
       shortcut: SHORTCUTS.newConnection,
-      keywords: ["connect", "mysql", "postgres", "sqlite", "database"],
+      keywords: ["connect", "mysql", "postgres", "sqlite", "redis", "database"],
     },
     {
       id: "new-query",

@@ -9,6 +9,7 @@ import {
   type Dialect,
   type ObjectKind,
   type ObjectSummary,
+  type RedisDbInfo,
   type ResultColumn,
   type SavedQueryFile,
   type SchemaInfo,
@@ -205,6 +206,12 @@ export function dropConnectionCaches(connectionId: string): void {
     delete copy[connectionId];
     return copy;
   });
+  redisDbsByConn.update((m) => {
+    if (!(connectionId in m)) return m;
+    const copy = { ...m };
+    delete copy[connectionId];
+    return copy;
+  });
   schemasByConnDb.update((m) => omitKeysWithPrefix(m, prefix));
   objectsByScope.update((m) => omitKeysWithPrefix(m, prefix));
   savedQueriesByScope.update((m) => omitKeysWithPrefix(m, prefix));
@@ -215,6 +222,7 @@ export function dropConnectionCaches(connectionId: string): void {
   syncQuickOpenEntries();
 }
 export const databasesByConn = signal<Record<string, DatabaseInfo[]>>({});
+export const redisDbsByConn = signal<Record<string, RedisDbInfo[]>>({});
 export const schemasByConnDb = signal<Record<string, SchemaInfo[]>>({});
 export const objectsByScope = signal<Record<string, ObjectSummary[]>>({});
 /** Saved `.sql` query files keyed by `queryScopeKey(connId, db, schema)`. */
@@ -337,7 +345,14 @@ export function getConnectionById(id: string | null | undefined): ConnectionConf
 }
 
 export function createDefaultConnection(dialect: Dialect = "postgres"): ConnectionConfig {
-  const port = dialect === "mysql" || dialect === "mariadb" ? 3306 : dialect === "postgres" ? 5432 : 0;
+  const port =
+    dialect === "mysql" || dialect === "mariadb"
+      ? 3306
+      : dialect === "postgres"
+        ? 5432
+        : dialect === "redis"
+          ? 6379
+          : 0;
   return {
     id: "",
     name: "",
@@ -346,8 +361,13 @@ export function createDefaultConnection(dialect: Dialect = "postgres"): Connecti
     color: null,
     host: dialect === "sqlite" ? "" : "127.0.0.1",
     port,
-    username: dialect === "postgres" ? "postgres" : dialect === "sqlite" ? "" : "root",
-    database: dialect === "postgres" ? "postgres" : null,
+    username:
+      dialect === "postgres"
+        ? "postgres"
+        : dialect === "sqlite" || dialect === "redis"
+          ? ""
+          : "root",
+    database: dialect === "postgres" ? "postgres" : dialect === "redis" ? "0" : null,
     sqlitePath: dialect === "sqlite" ? ":memory:" : null,
     savePassword: true,
     connectTimeoutSecs: 10,
@@ -363,6 +383,13 @@ export function createDefaultConnection(dialect: Dialect = "postgres"): Connecti
       authMethod: "password",
       privateKeyPath: null,
       saveSecret: false,
+    },
+    redis: {
+      mode: "standalone",
+      db: 0,
+      sentinelMasterName: null,
+      nodes: [],
+      keySeparator: ":",
     },
     notes: null,
     aiPolicy: "full",
@@ -607,6 +634,25 @@ export async function refreshDatabases(connectionId: string): Promise<void> {
   const loadKey = `dbs:${connectionId}`;
   loadingScopes.update((m) => ({ ...m, [loadKey]: true }));
   try {
+    if (cfg.dialect === "redis") {
+      const redisDbs = await nativeApi.redisListDbs(connectionId);
+      redisDbsByConn.update((m) => ({ ...m, [connectionId]: redisDbs }));
+      databasesByConn.update((m) => ({
+        ...m,
+        [connectionId]: redisDbs.map((d) => ({
+          name: d.name,
+          charset: `${d.keyCount} keys`,
+          collation: null,
+          sizeBytes: null,
+        })),
+      }));
+      const preferredIdx = cfg.redis?.db ?? 0;
+      const defaultDb =
+        redisDbs.find((d) => d.index === preferredIdx)?.name ?? redisDbs[0]?.name ?? "db0";
+      activeDatabase.set(defaultDb);
+      activeSchema.set(null);
+      return;
+    }
     const dbs = await nativeApi.listDatabases(connectionId);
     databasesByConn.update((m) => ({ ...m, [connectionId]: dbs }));
     const defaultDb =
@@ -1032,6 +1078,67 @@ export function formatNewQueryTabTitle(
   return base;
 }
 
+export function openRedisBrowserTab(connectionId: string, dbIndex = 0): void {
+  const conn = getConnectionById(connectionId);
+  const dbName = `db${dbIndex}`;
+  activeConnectionId.set(connectionId);
+  activeDatabase.set(dbName);
+  openWorkspaceTab({
+    id: `redis-browser:${connectionId}:${dbIndex}`,
+    kind: "redis-browser",
+    title: `${conn?.name ?? "Redis"} · ${dbName}`,
+    connectionId,
+    database: dbName,
+  });
+}
+
+export function openRedisConsoleTab(
+  connectionId: string,
+  dbIndex = 0,
+  initialCommand?: string,
+): void {
+  const conn = getConnectionById(connectionId);
+  const dbName = `db${dbIndex}`;
+  openWorkspaceTab({
+    id: `redis-console:${connectionId}:${Date.now()}`,
+    kind: "redis-console",
+    title: `${t("redis.console")}@${dbName}${conn ? ` (${conn.name})` : ""}`,
+    connectionId,
+    database: dbName,
+    initialSql: initialCommand,
+  });
+}
+
+export function openRedisInfoTab(connectionId: string): void {
+  const conn = getConnectionById(connectionId);
+  openWorkspaceTab({
+    id: `redis-info:${connectionId}`,
+    kind: "redis-info",
+    title: `${t("redis.server_info")}${conn ? ` · ${conn.name}` : ""}`,
+    connectionId,
+  });
+}
+
+export function openRedisPubSubTab(connectionId: string): void {
+  const conn = getConnectionById(connectionId);
+  openWorkspaceTab({
+    id: `redis-pubsub:${connectionId}`,
+    kind: "redis-pubsub",
+    title: `${t("redis.pubsub")}${conn ? ` · ${conn.name}` : ""}`,
+    connectionId,
+  });
+}
+
+export function openRedisMonitorTab(connectionId: string): void {
+  const conn = getConnectionById(connectionId);
+  openWorkspaceTab({
+    id: `redis-monitor:${connectionId}`,
+    kind: "redis-monitor",
+    title: `${t("redis.monitor")}${conn ? ` · ${conn.name}` : ""}`,
+    connectionId,
+  });
+}
+
 export function openQueryTabForConnection(
   connectionId?: string | null,
   database?: string | null,
@@ -1041,6 +1148,13 @@ export function openQueryTabForConnection(
   const cid = connectionId || activeConnectionId() || connections()[0]?.id || "";
   const conn = getConnectionById(cid);
   const sameActiveConn = cid !== "" && cid === activeConnectionId();
+  if (conn?.dialect === "redis") {
+    const rawDb =
+      database ?? (sameActiveConn ? activeDatabase() : null) ?? String(conn.redis?.db ?? 0);
+    const parsedDb = Number.parseInt(String(rawDb).replace(/^db/i, ""), 10);
+    openRedisConsoleTab(cid, Number.isFinite(parsedDb) && parsedDb >= 0 ? parsedDb : 0, initialSql);
+    return;
+  }
   const db =
     database ??
     (sameActiveConn ? activeDatabase() : null) ??
@@ -1155,6 +1269,7 @@ export { closeConnectionDialog, connectionDialogState };
 function connectionIcon(dialect: Dialect): IconName {
   if (dialect === "postgres") return "postgres";
   if (dialect === "sqlite") return "sqlite";
+  if (dialect === "redis") return "redis";
   return "mysql";
 }
 

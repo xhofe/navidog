@@ -63,6 +63,12 @@ import { CreateDbSchemaDialog, MaintenanceView } from "../maintenance/Maintenanc
 import { NavigatorTree } from "../navigator/NavigatorTree";
 import { ObjectListView } from "../objects/ObjectListView";
 import { QueryWorkbench } from "../query/QueryWorkbench";
+import { RedisBrowserView } from "../redis/RedisBrowserView";
+import { RedisConsoleView } from "../redis/RedisConsoleView";
+import { RedisMonitorView } from "../redis/RedisMonitorView";
+import { RedisPubSubView } from "../redis/RedisPubSubView";
+import { RedisServerInfoView } from "../redis/RedisServerInfoView";
+import { parseRedisDbIndex } from "../redis/redisUtils";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { TableViewer } from "../table-viewer/TableViewer";
 import { TitleBar } from "./TitleBar";
@@ -97,6 +103,16 @@ function tabIcon(tab: WorkspaceTab): IconName {
       return "file-code";
     case "maintenance":
       return "sparkles";
+    case "redis-browser":
+      return "key";
+    case "redis-console":
+      return "terminal";
+    case "redis-info":
+      return "info";
+    case "redis-pubsub":
+      return "globe";
+    case "redis-monitor":
+      return "eye";
   }
 }
 
@@ -197,16 +213,32 @@ function ConnectedTabGate(props: { tab: WorkspaceTab; children: JSX.Element }) {
   );
 }
 
-/** Reactive pinned Objects tab content — swaps seamlessly between WelcomeSurface and ObjectListView. */
+/** Reactive pinned Objects tab content — swaps seamlessly between WelcomeSurface, RedisBrowserView, and ObjectListView. */
 function ObjectsHomePanel() {
   const isConnected = () => {
     const cid = activeConnectionId();
     return Boolean(cid && connectedStatus()[cid]);
   };
+  const activeRedisConnId = () => {
+    const cid = activeConnectionId();
+    if (!cid || !connectedStatus()[cid]) return null;
+    const cfg = connections().find((c) => c.id === cid);
+    return cfg?.dialect === "redis" ? cid : null;
+  };
 
   return (
     <If when={isConnected()} else={<WelcomeSurface />}>
-      <ObjectListView tab={HOME_OBJECTS_TAB} syncedCategory />
+      <If
+        when={activeRedisConnId()}
+        else={<ObjectListView tab={HOME_OBJECTS_TAB} syncedCategory />}
+      >
+        {(cid) => (
+          <RedisBrowserView
+            connectionId={cid()}
+            initialDb={parseRedisDbIndex(activeDatabase(), 0)}
+          />
+        )}
+      </If>
     </If>
   );
 }
@@ -594,6 +626,43 @@ export function AppShell(props: AppShellSlots) {
                 return (
                   <ConnectedTabGate tab={tab}>
                     <MaintenanceView tab={tab} />
+                  </ConnectedTabGate>
+                );
+              case "redis-browser":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <RedisBrowserView
+                      connectionId={tab.connectionId}
+                      initialDb={parseRedisDbIndex(tab.database, 0)}
+                    />
+                  </ConnectedTabGate>
+                );
+              case "redis-console":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <RedisConsoleView
+                      connectionId={tab.connectionId}
+                      initialDb={parseRedisDbIndex(tab.database, 0)}
+                      initialCommand={tab.initialSql}
+                    />
+                  </ConnectedTabGate>
+                );
+              case "redis-info":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <RedisServerInfoView connectionId={tab.connectionId} />
+                  </ConnectedTabGate>
+                );
+              case "redis-pubsub":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <RedisPubSubView connectionId={tab.connectionId} />
+                  </ConnectedTabGate>
+                );
+              case "redis-monitor":
+                return (
+                  <ConnectedTabGate tab={tab}>
+                    <RedisMonitorView connectionId={tab.connectionId} />
                   </ConnectedTabGate>
                 );
             }

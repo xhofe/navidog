@@ -1,6 +1,6 @@
 app:
   name: Navidog
-  tagline: Native database workbench for MySQL, PostgreSQL, and SQLite
+  tagline: Native database workbench for MySQL, PostgreSQL, SQLite, and Redis
   ready: Ready
   loading: Loading…
   connecting: Connecting…
@@ -9,7 +9,7 @@ app:
   objects_tab: Objects
   no_connection: No connection selected
   welcome_title: Welcome to Navidog
-  welcome_subtitle: Connect to MySQL, PostgreSQL, or SQLite to browse schemas, edit tables, and run SQL queries.
+  welcome_subtitle: Connect to MySQL, PostgreSQL, SQLite, or Redis to browse data, edit records, and run queries or commands.
   new_connection_cta: New Connection
   open_sqlite_cta: Open SQLite File
   quick_shortcuts_title: Keyboard Shortcuts
@@ -63,6 +63,8 @@ common:
   copied: Copied
   paste: Paste
   add: Add
+  create: Create
+  all: All
   remove: Remove
   back: Back
   next: Next
@@ -215,8 +217,17 @@ connection:
   title_edit: Edit Connection
   select_dialect: Choose Database Engine
   import_uri: Import from URI
-  uri_placeholder: "mysql://user:pass@host:3306/db or postgres://..."
+  uri_placeholder: "mysql://..., postgres://..., or redis://..."
   parse_uri: Parse URI
+  redis_mode: Deployment Mode
+  redis_mode_standalone: Standalone
+  redis_mode_sentinel: Sentinel
+  redis_mode_cluster: Cluster
+  redis_key_separator: Key Separator
+  redis_sentinel_master: Sentinel Master Name
+  redis_nodes: Additional / Seed Nodes (comma-separated)
+  redis_acl_optional: Optional (Redis 6+ ACL)
+  redis_db_index: Default DB Index
   tab_general: General
   tab_advanced: Advanced
   tab_ssl: SSL / TLS
@@ -710,6 +721,106 @@ mcp:
   db_access_none: Block All Databases
   add_database_placeholder: Exact database name…
   add_database: Add DB
+
+redis:
+  keys: Keys
+  key_browser: Key Browser
+  console: Console
+  open_console: Open Console
+  server_info: Server Info
+  info_short: Info
+  slowlog: Slowlog
+  pubsub: Pub/Sub
+  monitor: Monitor
+  select_db: Select Redis database
+  key_pattern_placeholder: "Key pattern (e.g. user:*)"
+  scan: Scan
+  new_key: New Key
+  read_only_badge: Read-only
+  delete_selected: "Delete (%{count})"
+  toggle_tree_flat: Switch between Prefix Tree and Flat List
+  flat_view: Flat List
+  tree_view: Prefix Tree
+  keys_tree: Redis keys tree
+  no_keys_title: No keys matched
+  no_keys_desc: Try broadening the pattern filter or create a new key.
+  load_more_keys: Load more keys (SCAN)
+  load_more: Load more
+  select_key_title: Select a key to inspect
+  select_key_desc: Browse keys on the left, edit values, adjust TTLs, or open the Console.
+  apply_ttl: Set TTL
+  rename_key: Rename Key
+  new_key_name: New Key Name
+  confirm_delete_title: Delete Redis Keys
+  confirm_delete_body: "Delete %{count} selected key(s)? This cannot be undone."
+  flush_db: Flush DB
+  flush_db_confirm: "Remove ALL keys in %{db}? This cannot be undone."
+  key_required: Key name is required.
+  key_name: Key Name
+  key_type: Data Type
+  ttl_seconds: TTL (seconds)
+  field: Field
+  value: Value
+  member: Member
+  score: Score
+  filter_pattern: "Filter pattern (e.g. *)"
+  set_field: Set Field
+  sort_score_asc: Score Ascending
+  sort_score_desc: Score Descending
+  stream_entries: Entries
+  stream_groups: Consumer Groups
+  newest_first: Newest First
+  oldest_first: Oldest First
+  no_stream_groups: No consumer groups on this stream.
+  view_auto: Auto
+  view_plain: Plain
+  json_valid: Valid JSON
+  format_json: Format JSON
+  minify_json: Minify
+  string_truncated: Preview truncated to 2 MiB for safety; editing is disabled for oversized strings.
+  compressed_readonly: Showing auto-decompressed preview; direct editing is disabled for compressed payloads.
+  prev_cmd: Prev
+  next_cmd: Next
+  clear: Clear
+  console_empty_hint: Type one or more Redis commands below (one per line), e.g. PING, GET user:1, SCAN 0 COUNT 20.
+  console_placeholder: "Enter Redis command(s), e.g. GET mykey"
+  confirm_destructive_title: Confirm Potentially Destructive Command
+  confirm_destructive_body: "Execute '%{cmd}' on this Redis instance?"
+  filter_info: Filter INFO sections or keys…
+  reset_slowlog: Reset Slowlog
+  reset_slowlog_confirm: Clear all recorded SLOWLOG entries on the Redis server?
+  metric_version: Redis Version
+  metric_memory: Memory Used
+  metric_clients: Connected Clients
+  metric_ops: Throughput
+  metric_keys: Total Keys
+  all_databases: Across all DBs
+  no_slowlog: No slowlog entries recorded.
+  pubsub_need_channel: Enter at least one channel or pattern to subscribe.
+  pubsub_subscribing: Subscribing…
+  pubsub_connected: Subscribed
+  stream_stopped: Stopped
+  published_receivers: "Delivered to %{count} subscriber(s)"
+  channels_placeholder: "Channels (comma-separated, e.g. events, chat)"
+  patterns_placeholder: "Patterns (comma-separated, e.g. user.*)"
+  subscribe: Subscribe
+  unsubscribe: Stop
+  pubsub_empty_title: No messages received yet
+  pubsub_empty_desc: Subscribe to a channel or pattern above, or publish a test message below.
+  publish_channel: Channel
+  publish_payload: Message payload…
+  publish: Publish
+  start_monitor: Start Monitor
+  stop_monitor: Stop
+  resume: Resume
+  pause: Pause
+  paused: Paused
+  live: Live
+  idle: Idle
+  monitor_filter: Filter commands or keys…
+  monitor_warning: "Warning: MONITOR streams every command processed by Redis and can significantly reduce server throughput in production."
+  monitor_empty_title: Monitor is idle
+  monitor_empty_desc: Click Start Monitor to observe live Redis commands in real time.
 
 
 

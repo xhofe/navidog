@@ -22,6 +22,11 @@ import {
   openMaintenanceTab,
   openObjectListTab,
   openQueryTabForConnection,
+  openRedisBrowserTab,
+  openRedisConsoleTab,
+  openRedisInfoTab,
+  openRedisMonitorTab,
+  openRedisPubSubTab,
   openSavedQueryTab,
   openTableTab,
   refreshAllObjects,
@@ -32,6 +37,7 @@ import {
 } from "../../stores/connections";
 import { openNewConnectionDialog } from "../../stores/workspace";
 import { openCreateDatabaseDialog, openCreateSchemaDialog } from "../maintenance/MaintenanceView";
+import { parseRedisDbIndex } from "../redis/redisUtils";
 import type { NodeMeta, PendingConfirmAction } from "./navigatorTypes";
 
 export interface NavigatorMenuCallbacks {
@@ -132,6 +138,7 @@ export function showNavigatorContextMenu(
     const cid = meta.connectionId;
     const isConn = Boolean(connectedStatus()[cid]);
     const cfg = getConnectionById(cid);
+    const isRedis = cfg?.dialect === "redis";
     showContextMenu(
       [
         isConn
@@ -141,13 +148,43 @@ export function showNavigatorContextMenu(
               onSelect: () => void connectToConnection(cid),
             },
         { type: "separator" },
-        isConn
+        isConn && isRedis
+          ? {
+              label: t("redis.key_browser"),
+              onSelect: () => openRedisBrowserTab(cid, cfg?.redis?.db ?? 0),
+            }
+          : null,
+        isConn && isRedis
+          ? {
+              label: t("redis.console"),
+              onSelect: () => openRedisConsoleTab(cid, cfg?.redis?.db ?? 0),
+            }
+          : null,
+        isConn && isRedis
+          ? {
+              label: t("redis.server_info"),
+              onSelect: () => openRedisInfoTab(cid),
+            }
+          : null,
+        isConn && isRedis
+          ? {
+              label: t("redis.pubsub"),
+              onSelect: () => openRedisPubSubTab(cid),
+            }
+          : null,
+        isConn && isRedis
+          ? {
+              label: t("redis.monitor"),
+              onSelect: () => openRedisMonitorTab(cid),
+            }
+          : null,
+        isConn && !isRedis
           ? {
               label: t("menu.new_query"),
               onSelect: () => openQueryTabForConnection(cid, activeDatabase()),
             }
           : null,
-        isConn && cfg?.dialect !== "sqlite"
+        isConn && !isRedis && cfg?.dialect !== "sqlite"
           ? {
               label: t("navigator.action_new_database"),
               onSelect: () => openCreateDatabaseDialog(cid),
@@ -211,6 +248,35 @@ export function showNavigatorContextMenu(
     const db = meta.database ?? null;
     const sc = meta.schema ?? meta.database ?? null;
     const cfg = getConnectionById(cid);
+    if (cfg?.dialect === "redis") {
+      const dbIdx = parseRedisDbIndex(db, 0);
+      showContextMenu(
+        [
+          { label: t("redis.key_browser"), onSelect: () => openRedisBrowserTab(cid, dbIdx) },
+          { label: t("redis.console"), onSelect: () => openRedisConsoleTab(cid, dbIdx) },
+          { type: "separator" },
+          { label: t("common.refresh"), onSelect: () => void refreshDatabases(cid) },
+          !cfg.readOnly
+            ? {
+                label: t("redis.flush_db"),
+                destructive: true,
+                onSelect: () =>
+                  cb.onRequestConfirm({
+                    title: t("redis.flush_db"),
+                    body: t("redis.flush_db_confirm", { db: db ?? `db${dbIdx}` }),
+                    confirmLabel: t("redis.flush_db"),
+                    run: async () => {
+                      await nativeApi.redisFlushDb(cid, dbIdx);
+                      await refreshDatabases(cid);
+                    },
+                  }),
+              }
+            : null,
+        ],
+        pagePos,
+      );
+      return;
+    }
     showContextMenu(
       [
         { label: t("app.objects_tab"), onSelect: () => openObjectListTab(cid, db, sc, "table") },

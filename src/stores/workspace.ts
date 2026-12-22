@@ -18,7 +18,12 @@ export type WorkspaceTabKind =
   | "query"
   | "table-designer"
   | "object-designer"
-  | "maintenance";
+  | "maintenance"
+  | "redis-browser"
+  | "redis-console"
+  | "redis-info"
+  | "redis-pubsub"
+  | "redis-monitor";
 
 export type ObjectCategoryKind =
   | "table"

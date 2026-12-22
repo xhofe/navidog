@@ -1,6 +1,6 @@
 app:
   name: Navidog
-  tagline: 原生多引擎数据库工作台，支持 MySQL、PostgreSQL 与 SQLite
+  tagline: 原生多引擎数据库工作台，支持 MySQL、PostgreSQL、SQLite 与 Redis
   ready: 就绪
   loading: 加载中…
   connecting: 正在连接…
@@ -9,7 +9,7 @@ app:
   objects_tab: 对象
   no_connection: 未选择连接
   welcome_title: 欢迎使用 Navidog
-  welcome_subtitle: 连接到 MySQL、PostgreSQL 或 SQLite，高效浏览对象、编辑数据与执行 SQL 查询。
+  welcome_subtitle: 连接到 MySQL、PostgreSQL、SQLite 或 Redis，高效浏览数据、编辑记录与执行查询命令。
   new_connection_cta: 新建连接
   open_sqlite_cta: 打开 SQLite 文件
   quick_shortcuts_title: 常用快捷键
@@ -63,6 +63,8 @@ common:
   copied: 已复制
   paste: 粘贴
   add: 添加
+  create: 创建
+  all: 全部
   remove: 移除
   back: 返回
   next: 下一步
@@ -215,8 +217,17 @@ connection:
   title_edit: 编辑连接
   select_dialect: 选择数据库引擎
   import_uri: 从 URI 导入
-  uri_placeholder: "mysql://user:pass@host:3306/db 或 postgres://..."
+  uri_placeholder: "mysql://...、postgres://... 或 redis://..."
   parse_uri: 解析 URI
+  redis_mode: 部署模式
+  redis_mode_standalone: 单机（Standalone）
+  redis_mode_sentinel: 哨兵（Sentinel）
+  redis_mode_cluster: 集群（Cluster）
+  redis_key_separator: 键前缀分隔符
+  redis_sentinel_master: 哨兵 Master 名称
+  redis_nodes: 附加 / 种子节点（逗号分隔）
+  redis_acl_optional: 可选（Redis 6+ ACL）
+  redis_db_index: 默认库索引
   tab_general: 常规
   tab_advanced: 高级
   tab_ssl: SSL / TLS
@@ -710,5 +721,105 @@ mcp:
   db_access_none: 不开放任何库
   add_database_placeholder: 输入精确数据库名…
   add_database: 添加库
+
+redis:
+  keys: 键
+  key_browser: 键浏览器
+  console: 命令终端
+  open_console: 打开命令终端
+  server_info: 服务器信息
+  info_short: 信息
+  slowlog: 慢日志
+  pubsub: 发布/订阅
+  monitor: 实时监控
+  select_db: 选择 Redis 数据库
+  key_pattern_placeholder: "键匹配模式（例如 user:*）"
+  scan: 扫描
+  new_key: 新建键
+  read_only_badge: 只读模式
+  delete_selected: "删除所选（%{count}）"
+  toggle_tree_flat: 切换前缀树 / 扁平列表视图
+  flat_view: 扁平列表
+  tree_view: 前缀树
+  keys_tree: Redis 键树
+  no_keys_title: 未匹配到键
+  no_keys_desc: 尝试放宽匹配模式，或点击新建键。
+  load_more_keys: 加载更多键（SCAN）
+  load_more: 加载更多
+  select_key_title: 选择一个键进行查看
+  select_key_desc: 在左侧浏览键空间，支持编辑值、修改 TTL 或打开命令终端。
+  apply_ttl: 设置 TTL
+  rename_key: 重命名键
+  new_key_name: 新键名
+  confirm_delete_title: 删除 Redis 键
+  confirm_delete_body: "确定删除已选中的 %{count} 个键？此操作不可撤销。"
+  flush_db: 清空当前库
+  flush_db_confirm: "确定清空 %{db} 中的全部键？此操作不可撤销。"
+  key_required: 请输入键名。
+  key_name: 键名
+  key_type: 数据类型
+  ttl_seconds: 过期时间（秒）
+  field: 字段
+  value: 值
+  member: 成员
+  score: 分值
+  filter_pattern: "匹配模式（例如 *）"
+  set_field: 设置字段
+  sort_score_asc: 分值升序
+  sort_score_desc: 分值降序
+  stream_entries: 消息条目
+  stream_groups: 消费组
+  newest_first: 最新优先
+  oldest_first: 最早优先
+  no_stream_groups: 该 Stream 暂无消费组。
+  view_auto: 自动
+  view_plain: 纯文本
+  json_valid: 有效 JSON
+  format_json: 格式化 JSON
+  minify_json: 压缩
+  string_truncated: 为保障性能已将预览截断至 2 MiB，超大字符串暂不支持直接编辑。
+  compressed_readonly: 当前显示自动解压预览，压缩载荷暂不支持直接覆写保存。
+  prev_cmd: 上一条
+  next_cmd: 下一条
+  clear: 清空
+  console_empty_hint: 在下方输入一行或多行 Redis 命令（每行一条），例如 PING、GET user:1、SCAN 0 COUNT 20。
+  console_placeholder: "输入 Redis 命令，例如 GET mykey"
+  confirm_destructive_title: 确认执行高风险命令
+  confirm_destructive_body: "确定在当前 Redis 实例上执行 '%{cmd}'？"
+  filter_info: 筛选 INFO 分区或指标键…
+  reset_slowlog: 清空慢日志
+  reset_slowlog_confirm: 确定清空 Redis 服务器上的全部 SLOWLOG 记录？
+  metric_version: Redis 版本
+  metric_memory: 已用内存
+  metric_clients: 客户端连接数
+  metric_ops: 吞吐量
+  metric_keys: 总键数
+  all_databases: 全部逻辑库合计
+  no_slowlog: 暂无慢查询日志记录。
+  pubsub_need_channel: 请至少输入一个频道（Channel）或模式（Pattern）。
+  pubsub_subscribing: 正在订阅…
+  pubsub_connected: 已订阅
+  stream_stopped: 已停止
+  published_receivers: "已投递给 %{count} 个订阅者"
+  channels_placeholder: "频道（逗号分隔，例如 events, chat）"
+  patterns_placeholder: "模式（逗号分隔，例如 user.*）"
+  subscribe: 订阅
+  unsubscribe: 停止
+  pubsub_empty_title: 暂未收到消息
+  pubsub_empty_desc: 在上方订阅频道或模式，或在下方发布一条测试消息。
+  publish_channel: 目标频道
+  publish_payload: 消息内容…
+  publish: 发布
+  start_monitor: 开始监控
+  stop_monitor: 停止
+  resume: 继续
+  pause: 暂停
+  paused: 已暂停
+  live: 实时中
+  idle: 空闲
+  monitor_filter: 按命令或键名过滤…
+  monitor_warning: "警告：MONITOR 会实时流式输出 Redis 处理的每一条命令，在生产高负载实例上会明显降低吞吐性能。"
+  monitor_empty_title: 实时监控未启动
+  monitor_empty_desc: 点击「开始监控」实时观察 Redis 服务器接收到的命令流。
 
 
