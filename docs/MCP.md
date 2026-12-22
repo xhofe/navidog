@@ -73,10 +73,14 @@ Client configuration:
 - `navidog_get_schema_context` (compact AI-friendly schema summary)
 
 ### Query & Batch Execution
-- `navidog_query`: Strict read-only single statement (`SELECT`, `SHOW`, `DESC`, `EXPLAIN`, `WITH`); blocks writes, DDL, multi-statement input, `EXPLAIN ANALYZE`, and locking reads (`FOR UPDATE` / `LOCK IN SHARE MODE`).
-- `navidog_execute_query`: Policy-governed SQL execution supporting `max_rows` (`1..=1000`, default `100`), `timeout_secs` (`1..=3600`), and optional `session_id`.
+- `navidog_query`: Strict read-only single statement (`SELECT`, `SHOW`, `DESC`, `EXPLAIN`, `WITH`, or read-only Redis commands); blocks writes, DDL, multi-statement input, `EXPLAIN ANALYZE`, and locking reads (`FOR UPDATE` / `LOCK IN SHARE MODE`).
+- `navidog_execute_query`: Policy-governed SQL or Redis command execution supporting `max_rows` (`1..=1000`, default `100`), `timeout_secs` (`1..=3600`), and optional `session_id`.
 - `navidog_explain_query`: Safe dialect execution plan without executing the query (`EXPLAIN ANALYZE` blocked; timeout `1..=60s`).
 - `navidog_execute_batch`: Multi-statement script execution with `continue_on_error` or atomic `use_transaction` (rejects MySQL/MariaDB DDL inside `use_transaction`, and cannot mix `use_transaction` with `session_id` or `continue_on_error`).
+
+### Redis Inspection
+- `navidog_redis_scan_keys` (`read-only`): Non-blocking cursor-paginated `SCAN` over a Redis logical database with optional glob `pattern`, `key_type` filter, and bounded `count`.
+- `navidog_redis_get_key` (`read-only`): Bounded inspection of a single Redis key (metadata, TTL, encoding, memory usage, and decoded String/Hash/List/Set/ZSet/Stream preview).
 
 ### Stateful Sessions & Explicit Transactions
 - `navidog_open_session`: Pin a stateful SQL session (preserves `USE`, temporary tables, session variables, and explicit transactions across calls; up to 32 concurrent sessions, idle TTL from `NAVIDOG_SESSION_IDLE_TTL_SECS`, default `1800s`).

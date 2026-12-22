@@ -4,7 +4,7 @@
 
 # Navidog
 
-**A fast, native, open-source database workbench for MySQL, MariaDB, PostgreSQL, and SQLite.**
+**A fast, native, open-source database workbench for MySQL, MariaDB, PostgreSQL, SQLite, and Redis.**
 
 Built with pure-Rust database drivers and [Native Shell (`nsh`)](https://nsh.dev) — with a built-in AI assistant, standalone CLI, and MCP server.
 
@@ -48,6 +48,7 @@ All three surfaces share the same connection store, encrypted Secret Vault, and 
 | **MariaDB** | Full MySQL-compatible driver with MariaDB-aware types & metadata | SSL/TLS (`rustls`), SSH tunneling (`russh`), URI import |
 | **PostgreSQL** | Multi-schema navigation, enums/identity/checks/indexes, overloaded functions, DDL diff | SSL/TLS (`rustls`), SSH tunneling (`russh`), URI import |
 | **SQLite** | Local file databases, safe transactional table rebuilds, `VACUUM` & `integrity_check` | Direct local access, zero external runtime dependencies |
+| **Redis** | Multi-DB Prefix Tree / Flat Key Browser (`SCAN`), String/Hash/List/Set/ZSet/Stream editors, Console, Server Info & Slowlog, live Pub/Sub & Monitor | Standalone / Sentinel / Cluster, TLS (`rustls`), SSH tunneling (`russh`), `redis://` / `rediss://` URI import |
 
 Connections can be organized into groups with color tags, notes, and explicit **`readOnly`** / **`isProduction`** protection flags enforced across Desktop, CLI, and MCP.
 
@@ -70,6 +71,12 @@ Connections can be organized into groups with color tags, notes, and explicit **
 - **Master-detail Table Designer**: edit columns, primary keys, indexes, foreign keys, check constraints, triggers, and table options with live DDL diff preview — including safe transactional table rebuilds for SQLite.
 - **Object DDL Designers**: create and edit Views, Functions/Procedures, Triggers, Events, and Databases/Schemas.
 - **Dialect-aware Maintenance**: run `ANALYZE`, `OPTIMIZE`, `CHECK`, `REPAIR`, `VACUUM`, `REINDEX`, and SQLite `integrity_check` directly from the workbench.
+
+### Redis Workbench
+- **Standalone, Sentinel, and Cluster support**: connect over TLS (`rustls`) or SSH tunnels (`russh`), or import `redis://` / `rediss://` URIs.
+- **Non-blocking Key Browser**: switch between Namespace Prefix Tree and Flat List views, filter by glob pattern and data type, paginate via `SCAN`, edit TTLs, rename keys, and batch-delete safely.
+- **6 Core Data Type Editors**: String (Plain / Pretty JSON / Hex / bounded auto-decompression for gzip, zlib, and zstd), Hash, List, Set, Sorted Set, and Stream (entries + consumer groups).
+- **Diagnostics & Real-time Tools**: interactive Command Console with 4-tier safety classification, Server `INFO` & `SLOWLOG` viewer, live **Pub/Sub** (`SUBSCRIBE` / `PSUBSCRIBE` / `PUBLISH`), and live **MONITOR** stream.
 
 ### Built-in AI Assistant
 - **Ask & Agent modes** right inside the workbench sidebar with `@` schema mentions and Query Workbench **Explain / Optimize / Fix** actions.
@@ -201,13 +208,14 @@ nsh test App.test.tsx
 nsh build
 ```
 
-To run live integration tests against MySQL 8.4, MariaDB 11.4, and PostgreSQL 16 via Docker:
+To run live integration tests against MySQL 8.4, MariaDB 11.4, PostgreSQL 16, and Redis 7 via Docker:
 
 ```bash
 docker compose up -d --wait
 NAVIDOG_MYSQL_URL="mysql://navidog:navidog_password@127.0.0.1:13306/navidog_test" \
 NAVIDOG_MARIADB_URL="mysql://navidog:navidog_password@127.0.0.1:13307/navidog_test" \
 NAVIDOG_POSTGRES_URL="postgres://navidog:navidog_password@127.0.0.1:15432/navidog_test" \
+NAVIDOG_REDIS_URL="redis://127.0.0.1:16379/0" \
 cargo test --workspace -- --ignored --nocapture
 docker compose down -v
 ```
@@ -226,6 +234,7 @@ navidog/
 │   ├── navidog-mysql       # MySQL & MariaDB driver
 │   ├── navidog-postgres    # PostgreSQL driver
 │   ├── navidog-sqlite      # SQLite driver
+│   ├── navidog-redis       # Redis driver (Standalone / Sentinel / Cluster, Pub/Sub, Monitor)
 │   ├── navidog-sql         # Dialect-aware SQL lexer, splitter, formatter, completion engine
 │   ├── navidog-schema      # Table draft model, DDL diff generator, safe SQLite rebuilds
 │   ├── navidog-ai          # Multi-provider AI engine (genai), context builder, 4-tier approval gate
@@ -251,7 +260,7 @@ Core workbench capabilities (Phases 1–4) plus the AI Assistant, CLI, and MCP S
 
 - **Security & Administration**: User, role, and privilege management for MySQL and PostgreSQL.
 - **Data Transfer & Sync**: Streaming Import/Export wizards (CSV, JSON, SQL, Excel), Schema Sync, Data Sync, and SQL Dump/Restore.
-- **Visual Modeling & More Engines**: Interactive ER diagram viewer/editor and non-relational engines (Redis, MongoDB).
+- **Visual Modeling & More Engines**: Interactive ER diagram viewer/editor and additional non-relational engines (MongoDB).
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/CHANGELOG.md`](docs/CHANGELOG.md), and [`docs/DESIGN.md`](docs/DESIGN.md) for details.
 

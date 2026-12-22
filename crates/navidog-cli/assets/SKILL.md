@@ -1,6 +1,6 @@
 ---
 name: navidog
-description: Safely inspect database schemas and execute policy-governed SQL queries via the Navidog CLI (`navidog`) across MySQL, MariaDB, PostgreSQL, and SQLite connections.
+description: Safely inspect database schemas/keys and execute policy-governed SQL or Redis commands via the Navidog CLI (`navidog`) across MySQL, MariaDB, PostgreSQL, SQLite, and Redis connections.
 ---
 
 # Navidog CLI Agent Skill

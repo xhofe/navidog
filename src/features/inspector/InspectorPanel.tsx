@@ -25,7 +25,8 @@ import {
   type InspectorTabId,
 } from "../../stores/connections";
 
-function iconForTarget(kind: string): IconName {
+function iconForTarget(kind: string, dialect?: string): IconName {
+  if (kind === "connection" && dialect === "redis") return "redis";
   switch (kind) {
     case "connection":
       return "database";
@@ -54,6 +55,7 @@ export function InspectorPanel() {
     const cur = inspectorActiveTab();
     if (cur === "row" && rowDetail()) return "row";
     if (!target() && rowDetail()) return "row";
+    if (target()?.dialect === "redis" && (cur === "fields" || cur === "ddl")) return "general";
     return cur === "row" ? "general" : cur;
   };
 
@@ -69,12 +71,15 @@ export function InspectorPanel() {
 
   const tabItems = () => {
     const items: Array<{ id: InspectorTabId; label: string }> = [];
-    if (target()) {
-      items.push(
-        { id: "general", label: t("inspector.tab_general") },
-        { id: "fields", label: t("inspector.tab_fields") },
-        { id: "ddl", label: t("inspector.tab_ddl") },
-      );
+    const curTarget = target();
+    if (curTarget) {
+      items.push({ id: "general", label: t("inspector.tab_general") });
+      if (curTarget.dialect !== "redis") {
+        items.push(
+          { id: "fields", label: t("inspector.tab_fields") },
+          { id: "ddl", label: t("inspector.tab_ddl") },
+        );
+      }
     }
     if (rowDetail()) {
       items.push({ id: "row", label: t("grid.row_details") });
@@ -187,7 +192,7 @@ export function InspectorPanel() {
                     class="size-10 shrink-0 items-center justify-center bg-primary/15"
                     style={{ borderRadius: 9, borderCurve: "continuous" }}
                   >
-                    <Icon name={iconForTarget(item().kind)} size={18} tone="primary" />
+                    <Icon name={iconForTarget(item().kind, item().dialect)} size={18} tone="primary" />
                   </View>
                   <View class="min-w-0 flex-1 gap-0.5">
                     <Text
@@ -226,6 +231,19 @@ export function InspectorPanel() {
                     <Scroll class="flex-1 px-3.5 py-3">
                       <View class="gap-2.5">
                         <MetaRow label={t("inspector.prop_dialect")} value={item().dialect.toUpperCase()} />
+                        <If when={item().dialect === "redis" && conn()?.redis}>
+                          <>
+                            <MetaRow
+                              label={t("connection.redis_mode")}
+                              value={(conn()?.redis?.mode ?? "standalone").toUpperCase()}
+                            />
+                            <MetaRow
+                              label={t("connection.redis_key_separator")}
+                              value={conn()?.redis?.keySeparator || ":"}
+                              mono
+                            />
+                          </>
+                        </If>
                         <If when={status()?.version}>
                           {(ver) => <MetaRow label={t("inspector.prop_version")} value={ver()} mono />}
                         </If>

@@ -1,6 +1,6 @@
 # Navidog Agent Guide
 
-Navidog is a Navicat-style cross-platform database workbench built with **NSH** (TSX UI + Rust native extensions) and a Rust workspace for MySQL, MariaDB, PostgreSQL, and SQLite.
+Navidog is a Navicat-style cross-platform database workbench built with **NSH** (TSX UI + Rust native extensions) and a Rust workspace for MySQL, MariaDB, PostgreSQL, SQLite, and Redis.
 
 ## Context Pointers
 
@@ -13,7 +13,7 @@ Navidog is a Navicat-style cross-platform database workbench built with **NSH** 
 ## Architecture & Module Boundaries
 
 - `crates/navidog-core`: config, connection groups, URI parser, single-key XChaCha20-Poly1305 credential vault (`MachineKey` / Argon2id `MasterPassword`), and GPUI-compatible local `.sql` query store (`<app_data_dir>/profiles/<conn>/<db>[/<schema>]/<name>.sql` with percent-encoded path segments and atomic writes).
-- `crates/navidog-db`, `navidog-mysql`, `navidog-postgres`, `navidog-sqlite`, `navidog-schema`, `navidog-sql`: database drivers, schema diffing/rebuilds, dialect-aware SQL lexer/splitter/formatter/completion. Pure Rust, zero UI coupling.
+- `crates/navidog-db`, `navidog-mysql`, `navidog-postgres`, `navidog-sqlite`, `navidog-redis`, `navidog-schema`, `navidog-sql`: database drivers, schema diffing/rebuilds, dialect-aware SQL lexer/splitter/formatter/completion. Pure Rust, zero UI coupling.
 - `ext/navidog-native`: NSH native bridge exposing Rust commands to JS. Typed domain payloads cross the bridge via `Bridge<T>` / `BridgeOut<T>` (`nsh_core::JsValue` + `ts-rs` in `ext/navidog-native/src/bridge.rs`), so `nsh` automatically generates complete `.nsh/types/navidog-native.d.ts` declarations (re-exported by `src/lib/native.ts`, verified by `cargo test -p navidog-native`). Mirror exported command wrappers in `src/lib/native.ts`.
 - `ext/navidog-data-table`: custom Rust virtualized data grid (multi-cell/row selection, multi-column sort badges, TSV/CSV/SQL/JSON clipboard, inline cell editing). Active inline editors live in `cell_editor_overlay` **above** `hit_layer` so clicking inside an active editor moves the caret instead of firing `onBlur`.
 - `src/components/`: single styled wrapper layer over `nsh/base` (`Button`, `DataGrid`, `CodeEditor`, `Spinner`, `RefreshButton`, `ModalDialog`, etc.). Features under `src/features/` import UI primitives from `src/components/`. Keep feature files cohesive and modular (<450 lines).

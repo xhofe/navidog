@@ -11,7 +11,7 @@ This document tracks the concise 6-phase roadmap for the Native Shell (`nsh`) re
 - `nsh/updater` integration with Stable + Nightly channels (Ed25519 manifest signing) and GitHub Actions CI, Release (with zstd delta patches), and Nightly pipelines.
 
 ## Phase 2: Pure Rust Backend, Connections, and Object Navigation (Current Scope)
-- UI-free Rust crates: `navidog-core` (JSON config, OS keyring credentials, URI parser, SQL history log), `navidog-db` (async traits, pooling, SSL/TLS, `russh` SSH tunnels), `navidog-sqlite`, `navidog-mysql`, `navidog-postgres`.
+- UI-free Rust crates: `navidog-core` (JSON config, OS keyring credentials, URI parser, SQL history log), `navidog-db` (async traits, pooling, SSL/TLS, `russh` SSH tunnels), `navidog-sqlite`, `navidog-mysql`, `navidog-postgres`, `navidog-redis`.
 - Typed NSH bridge in `ext/navidog-native`.
 - Connection Manager (dialect picker, General/Advanced/SSL/SSH/Notes form, URI import, test connection, groups, color tags, ask-password prompt).
 - Virtualized Navigator Tree with search/filter, Object List/Detail view with object actions, and collapsible Inspector (General, DDL, Fields).
@@ -32,7 +32,6 @@ This document tracks the concise 6-phase roadmap for the Native Shell (`nsh`) re
 - Data Import / Export wizards (CSV, JSON, SQL, Excel) with streaming progress.
 - Schema Sync, Data Sync, and SQL Dump / Restore utilities.
 
-## Phase 6: Visual Modeling, New Engines, and AI (Planned)
+## Phase 6: Visual Modeling and Additional Engines (Planned)
 - Interactive ER diagram viewer and editor.
-- Non-relational engines (Redis, MongoDB).
-- Optional AI SQL assistant and query explainer.
+- Additional non-relational engines (MongoDB).
