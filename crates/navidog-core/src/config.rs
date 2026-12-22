@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::history::{SqlHistoryEntry, SqlSnippet};
 
-/// Supported relational database dialects.
+/// Supported database dialects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {
@@ -17,6 +17,7 @@ pub enum Dialect {
     MariaDb,
     Postgres,
     Sqlite,
+    Redis,
 }
 
 impl Dialect {
@@ -25,6 +26,7 @@ impl Dialect {
             Dialect::MySql | Dialect::MariaDb => 3306,
             Dialect::Postgres => 5432,
             Dialect::Sqlite => 0,
+            Dialect::Redis => 6379,
         }
     }
 
@@ -34,11 +36,63 @@ impl Dialect {
             Dialect::MariaDb => "MariaDB",
             Dialect::Postgres => "PostgreSQL",
             Dialect::Sqlite => "SQLite",
+            Dialect::Redis => "Redis",
         }
     }
 
     pub fn is_file_based(self) -> bool {
         matches!(self, Dialect::Sqlite)
+    }
+
+    pub fn is_redis(self) -> bool {
+        matches!(self, Dialect::Redis)
+    }
+
+    pub fn is_relational(self) -> bool {
+        !self.is_redis()
+    }
+}
+
+/// Redis deployment topology mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum RedisConnectionMode {
+    #[default]
+    Standalone,
+    Sentinel,
+    Cluster,
+}
+
+fn default_redis_key_separator() -> String {
+    ":".to_owned()
+}
+
+/// Redis-specific connection options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct RedisConfig {
+    #[serde(default)]
+    pub mode: RedisConnectionMode,
+    #[serde(default)]
+    pub db: u32,
+    #[serde(default)]
+    pub sentinel_master_name: Option<String>,
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    #[serde(default = "default_redis_key_separator")]
+    pub key_separator: String,
+}
+
+impl Default for RedisConfig {
+    fn default() -> Self {
+        Self {
+            mode: RedisConnectionMode::Standalone,
+            db: 0,
+            sentinel_master_name: None,
+            nodes: Vec::new(),
+            key_separator: default_redis_key_separator(),
+        }
     }
 }
 
@@ -142,6 +196,10 @@ pub struct ConnectionConfig {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub is_production: bool,
+    /// Redis-specific topology, database index, and key-tree options.
+    #[serde(default)]
+    #[ts(as = "Option<RedisConfig>", optional)]
+    pub redis: RedisConfig,
 }
 
 impl ConnectionConfig {
@@ -161,10 +219,11 @@ impl ConnectionConfig {
             username: match dialect {
                 Dialect::MySql | Dialect::MariaDb => "root".to_owned(),
                 Dialect::Postgres => "postgres".to_owned(),
-                Dialect::Sqlite => String::new(),
+                Dialect::Sqlite | Dialect::Redis => String::new(),
             },
             database: match dialect {
                 Dialect::Postgres => Some("postgres".to_owned()),
+                Dialect::Redis => Some("0".to_owned()),
                 _ => None,
             },
             sqlite_path: None,
@@ -187,6 +246,7 @@ impl ConnectionConfig {
             ai_rules: None,
             read_only: false,
             is_production: false,
+            redis: RedisConfig::default(),
         }
     }
 }
@@ -460,5 +520,18 @@ mod tests {
         let conn: ConnectionConfig = serde_json::from_value(legacy_json).unwrap();
         assert!(!conn.read_only);
         assert!(!conn.is_production);
+        assert_eq!(conn.redis.mode, RedisConnectionMode::Standalone);
+        assert_eq!(conn.redis.db, 0);
+        assert_eq!(conn.redis.key_separator, ":");
+    }
+
+    #[test]
+    fn redis_connection_defaults() {
+        let conn = ConnectionConfig::new("Cache", Dialect::Redis);
+        assert_eq!(conn.port, 6379);
+        assert!(conn.username.is_empty());
+        assert_eq!(conn.database.as_deref(), Some("0"));
+        assert!(conn.dialect.is_redis());
+        assert!(!conn.dialect.is_relational());
     }
 }

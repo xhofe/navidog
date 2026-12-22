@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail};
 use url::Url;
 
-use crate::config::{ConnectionConfig, Dialect, SslMode};
+use crate::config::{ConnectionConfig, Dialect, RedisConnectionMode, SslMode};
 
-/// Result of parsing a standard database connection URI (`mysql://`, `postgres://`, `sqlite://`).
+/// Result of parsing a standard database connection URI (`mysql://`, `postgres://`, `sqlite://`, `redis://`, `rediss://`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedUri {
     pub config: ConnectionConfig,
@@ -19,11 +19,13 @@ pub fn parse_connection_uri(raw: &str) -> Result<ParsedUri> {
     }
 
     let url = Url::parse(trimmed).with_context(|| format!("invalid connection URI: {trimmed}"))?;
-    let dialect = match url.scheme().to_ascii_lowercase().as_str() {
+    let scheme = url.scheme().to_ascii_lowercase();
+    let dialect = match scheme.as_str() {
         "mysql" => Dialect::MySql,
         "mariadb" => Dialect::MariaDb,
         "postgres" | "postgresql" => Dialect::Postgres,
         "sqlite" | "sqlite3" | "file" => Dialect::Sqlite,
+        "redis" | "rediss" => Dialect::Redis,
         other => bail!("unsupported URI scheme: {other}"),
     };
 
@@ -74,7 +76,23 @@ pub fn parse_connection_uri(raw: &str) -> Result<ParsedUri> {
     if !username.is_empty() {
         config.username = username;
     }
-    config.database = database;
+    if dialect == Dialect::Redis {
+        if scheme == "rediss" {
+            config.ssl.enabled = true;
+            config.ssl.mode = SslMode::Require;
+        }
+        if let Some(ref db_str) = database {
+            let trimmed_db = db_str.trim().trim_start_matches("db").trim_start_matches("DB");
+            if let Ok(idx) = trimmed_db.parse::<u32>() {
+                config.redis.db = idx;
+                config.database = Some(idx.to_string());
+            } else {
+                bail!("invalid Redis database index in URI path: {db_str}");
+            }
+        }
+    } else {
+        config.database = database;
+    }
 
     for (k, v) in url.query_pairs() {
         match k.to_ascii_lowercase().as_str() {
@@ -91,6 +109,38 @@ pub fn parse_connection_uri(raw: &str) -> Result<ParsedUri> {
                 config.ssl.mode = mode;
             }
             "charset" => config.charset = Some(v.into_owned()),
+            "mode" if dialect == Dialect::Redis => {
+                config.redis.mode = match v.to_ascii_lowercase().as_str() {
+                    "sentinel" => RedisConnectionMode::Sentinel,
+                    "cluster" => RedisConnectionMode::Cluster,
+                    _ => RedisConnectionMode::Standalone,
+                };
+            }
+            "master" | "sentinel_master" | "service_name" if dialect == Dialect::Redis => {
+                let master = v.trim();
+                if !master.is_empty() {
+                    config.redis.sentinel_master_name = Some(master.to_owned());
+                }
+            }
+            "nodes" if dialect == Dialect::Redis => {
+                config.redis.nodes = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+            }
+            "separator" | "key_separator" if dialect == Dialect::Redis => {
+                if !v.is_empty() {
+                    config.redis.key_separator = v.into_owned();
+                }
+            }
+            "insecure" if dialect == Dialect::Redis => {
+                if matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes") {
+                    config.ssl.enabled = true;
+                    config.ssl.mode = SslMode::Require;
+                }
+            }
             _ => {
                 config.extra_params.insert(k.into_owned(), v.into_owned());
             }
@@ -147,5 +197,43 @@ mod tests {
         let lite = parse_connection_uri("sqlite:///tmp/demo.db").unwrap();
         assert_eq!(lite.config.dialect, Dialect::Sqlite);
         assert_eq!(lite.config.sqlite_path.as_deref(), Some("/tmp/demo.db"));
+    }
+
+    #[test]
+    fn parses_redis_and_rediss_uris() {
+        let plain = parse_connection_uri("redis://default:s%40cret@cache.local:6380/3").unwrap();
+        assert_eq!(plain.config.dialect, Dialect::Redis);
+        assert_eq!(plain.config.host, "cache.local");
+        assert_eq!(plain.config.port, 6380);
+        assert_eq!(plain.config.username, "default");
+        assert_eq!(plain.password.as_deref(), Some("s@cret"));
+        assert_eq!(plain.config.redis.db, 3);
+        assert_eq!(plain.config.database.as_deref(), Some("3"));
+        assert!(!plain.config.ssl.enabled);
+
+        let tls = parse_connection_uri(
+            "rediss://:pw@sentinel.local:26379/0?mode=sentinel&master=mymaster&nodes=s1:26379,s2:26379&sslmode=verify-full",
+        )
+        .unwrap();
+        assert_eq!(tls.config.dialect, Dialect::Redis);
+        assert!(tls.config.ssl.enabled);
+        assert_eq!(tls.config.ssl.mode, SslMode::VerifyFull);
+        assert_eq!(tls.config.redis.mode, RedisConnectionMode::Sentinel);
+        assert_eq!(
+            tls.config.redis.sentinel_master_name.as_deref(),
+            Some("mymaster")
+        );
+        assert_eq!(tls.config.redis.nodes, vec!["s1:26379", "s2:26379"]);
+        assert_eq!(tls.password.as_deref(), Some("pw"));
+
+        let cluster = parse_connection_uri(
+            "redis://c1:7000?mode=cluster&nodes=c2:7001,c3:7002&separator=/",
+        )
+        .unwrap();
+        assert_eq!(cluster.config.redis.mode, RedisConnectionMode::Cluster);
+        assert_eq!(cluster.config.redis.nodes, vec!["c2:7001", "c3:7002"]);
+        assert_eq!(cluster.config.redis.key_separator, "/");
+
+        assert!(parse_connection_uri("redis://127.0.0.1/notadb").is_err());
     }
 }
