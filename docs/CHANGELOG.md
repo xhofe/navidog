@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### ✨ New Features
+
+- Add full Redis workbench support across Standalone, Sentinel, and Cluster deployments (TLS, SSH tunneling, `redis://` / `rediss://` URIs, multi-DB navigation, Prefix Tree / Flat Key Browser with `SCAN`, editors for String [Plain/JSON/Hex/gzip/zlib/zstd preview], Hash, List, Set, Sorted Set, and Stream, interactive Command Console, Server Info & Slowlog, real-time Pub/Sub and Monitor streams, plus CLI, MCP, and AI integration).
+
 ### ⚡ Improvements
 
 - Build against Native Shell 0.10.1.
