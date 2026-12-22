@@ -12,11 +12,18 @@ import { groupAssistantSegments } from "./src/lib/aiSegments";
 import { nativeApi } from "./src/lib/native";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 import {
+  completeRedisCommand,
+  syntaxHintForInput,
+} from "./src/features/redis/redisCommands";
+import {
   buildKeyPrefixTree,
   buildScanMatchPattern,
   collectFolderIds,
+  escapeRedisGlob,
   filterAndSortKeys,
   formatTtl,
+  liveRemainingTtl,
+  matchRedisGlob,
   parseRedisDbIndex,
   type RedisKeyTreeMeta,
 } from "./src/features/redis/redisUtils";
@@ -776,6 +783,41 @@ test("Redis prefix tree, URI parsing, and New Connection Redis wizard work end-t
   assert(
     expiringSorted.items.length === 2 && expiringSorted.items[0]?.key === "cache:session:9",
     "TTL filter + ttl-asc sort should order shortest expiring key first",
+  );
+
+  // Redis glob bracket classes, escapes, literal prefix escaping, and non-backtracking safety.
+  assert(matchRedisGlob("user:[12]", "user:1") && !matchRedisGlob("user:[12]", "user:3"), "bracket class");
+  assert(matchRedisGlob("user:[^0-9]", "user:a") && !matchRedisGlob("user:[^0-9]", "user:5"), "negated class");
+  assert(matchRedisGlob("user:\\*", "user:*") && !matchRedisGlob("user:\\*", "user:abc"), "escaped star");
+  assert(
+    matchRedisGlob(`${escapeRedisGlob("tenant*:")}*`, "tenant*:k1") &&
+      !matchRedisGlob(`${escapeRedisGlob("tenant*:")}*`, "tenant123:k1"),
+    "escaped literal folder prefix matches only literal wildcard prefix",
+  );
+  // Pathological multi-star pattern must finish in <10ms (no catastrophic backtracking).
+  const t0 = Date.now();
+  assert(!matchRedisGlob(`${"*a".repeat(15)}b`, "a".repeat(64)), "pathological glob returns false");
+  assert(Date.now() - t0 < 100, "iterative glob matcher must not backtrack exponentially");
+
+  // Live TTL countdown without RPC polling.
+  assert(liveRemainingTtl(-1, 1000, 9000) === -1, "persistent TTL stays -1");
+  assert(liveRemainingTtl(60, 1000, 11500) === 50, "60s TTL after 10.5s is 50s");
+  assert(liveRemainingTtl(5, 1000, 20000) === 0, "elapsed TTL clamps at 0");
+
+  // Redis console command & subcommand completion + syntax hint.
+  const hHits = completeRedisCommand("HS", 2);
+  assert(
+    hHits.some((m) => m.label === "HSET") && hHits.some((m) => m.label === "HSCAN"),
+    "HS should complete HSET and HSCAN",
+  );
+  const subHits = completeRedisCommand("CONFIG G", 8);
+  assert(
+    subHits.length === 1 && subHits[0]?.label === "CONFIG GET" && subHits[0]?.insertText === "GET ",
+    "CONFIG G should complete subcommand GET",
+  );
+  assert(
+    syntaxHintForInput("SET user:1 hello")?.syntax.includes("KEEPTTL"),
+    "syntaxHintForInput should return SET syntax signature",
   );
 
   // Native URI parser handles rediss:// with sentinel mode & DB index.

@@ -723,6 +723,14 @@ mcp:
   add_database: 添加库
 
 redis:
+  databases_tab: 数据库
+  databases_summary: "共 %{dbs} 个逻辑库 · 合计 %{keys} 个键"
+  no_databases_title: 未获取到逻辑库列表
+  no_databases_desc: 点击刷新按钮重新读取 Redis 键空间。
+  col_expires: 带过期键
+  col_avg_ttl: 平均 TTL
+  col_actions: 操作
+  open_keys: 浏览键
   keys: 键
   key_browser: 键浏览器
   console: 命令终端

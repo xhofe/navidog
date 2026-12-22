@@ -14,9 +14,17 @@ export function parseRedisDbIndex(dbName?: string | null, fallback = 0): number 
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+/** Computes remaining TTL seconds from a fetched snapshot without polling Redis. */
+export function liveRemainingTtl(ttlAtFetch: number, fetchedAtMs: number, nowMs: number): number {
+  if (ttlAtFetch < 0) return ttlAtFetch;
+  const elapsedSecs = Math.max(0, Math.floor((nowMs - fetchedAtMs) / 1000));
+  return Math.max(0, ttlAtFetch - elapsedSecs);
+}
+
 /** Formats Redis TTL seconds into a compact human-readable chip label. */
 export function formatTtl(ttl: number): string {
   if (ttl < 0) return "∞";
+  if (ttl === 0) return "0s";
   if (ttl < 60) return `${ttl}s`;
   if (ttl < 3600) return `${Math.floor(ttl / 60)}m ${ttl % 60}s`;
   if (ttl < 86400) return `${Math.floor(ttl / 3600)}h ${Math.floor((ttl % 3600) / 60)}m`;
@@ -71,14 +79,158 @@ export function shortTypeLabel(keyType: string): string {
 }
 
 function hasGlobWildcard(s: string): boolean {
-  return s.includes("*") || s.includes("?") || s.includes("[");
+  return s.includes("*") || s.includes("?") || s.includes("[") || s.includes("\\");
 }
 
-/** Converts a simple Redis glob pattern (`*` / `?`) into a case-insensitive RegExp for local matching. */
-function globToRegExp(glob: string): RegExp {
-  const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  const source = `^${escaped.replace(/\*/g, ".*").replace(/\?/g, ".")}$`;
-  return new RegExp(source, "i");
+function kwEndsWithUnescapedStar(s: string): boolean {
+  if (!s.endsWith("*")) return false;
+  let backslashes = 0;
+  for (let i = s.length - 2; i >= 0 && s[i] === "\\"; i--) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 0;
+}
+
+/** Escapes Redis glob metacharacters so a literal folder prefix can be safely interpolated into `SCAN MATCH`. */
+export function escapeRedisGlob(literal: string): string {
+  return literal.replace(/[\\*?[\]]/g, "\\$&");
+}
+
+interface GlobToken {
+  kind: "star" | "any" | "literal" | "class";
+  ch?: string;
+  negated?: boolean;
+  match?: (c: string) => boolean;
+}
+
+function parseRedisGlob(pattern: string): GlobToken[] {
+  const tokens: GlobToken[] = [];
+  let i = 0;
+  while (i < pattern.length) {
+    const ch = pattern[i]!;
+    if (ch === "*") {
+      // Collapse consecutive stars so matching stays O(n * m) without redundant states.
+      if (tokens[tokens.length - 1]?.kind !== "star") {
+        tokens.push({ kind: "star" });
+      }
+      i += 1;
+    } else if (ch === "?") {
+      tokens.push({ kind: "any" });
+      i += 1;
+    } else if (ch === "\\" && i + 1 < pattern.length) {
+      tokens.push({ kind: "literal", ch: pattern[i + 1]!.toLowerCase() });
+      i += 2;
+    } else if (ch === "[") {
+      let j = i + 1;
+      let negated = false;
+      if (j < pattern.length && pattern[j] === "^") {
+        negated = true;
+        j += 1;
+      }
+      const singles = new Set<string>();
+      const ranges: Array<[number, number]> = [];
+      let closed = false;
+      while (j < pattern.length) {
+        if (pattern[j] === "]") {
+          closed = true;
+          j += 1;
+          break;
+        }
+        let startChar = pattern[j]!;
+        if (startChar === "\\" && j + 1 < pattern.length) {
+          startChar = pattern[j + 1]!;
+          j += 2;
+        } else {
+          j += 1;
+        }
+        if (j + 1 < pattern.length && pattern[j] === "-" && pattern[j + 1] !== "]") {
+          j += 1; // skip '-'
+          let endChar = pattern[j]!;
+          if (endChar === "\\" && j + 1 < pattern.length) {
+            endChar = pattern[j + 1]!;
+            j += 2;
+          } else {
+            j += 1;
+          }
+          const lo = startChar.toLowerCase().charCodeAt(0);
+          const hi = endChar.toLowerCase().charCodeAt(0);
+          ranges.push(lo <= hi ? [lo, hi] : [hi, lo]);
+        } else {
+          singles.add(startChar.toLowerCase());
+        }
+      }
+      if (closed) {
+        tokens.push({
+          kind: "class",
+          negated,
+          match: (c: string) => {
+            const lower = c.toLowerCase();
+            let hit = singles.has(lower);
+            if (!hit && ranges.length > 0) {
+              const code = lower.charCodeAt(0);
+              for (const [lo, hi] of ranges) {
+                if (code >= lo && code <= hi) {
+                  hit = true;
+                  break;
+                }
+              }
+            }
+            return negated ? !hit : hit;
+          },
+        });
+        i = j;
+      } else {
+        tokens.push({ kind: "literal", ch: "[" });
+        i += 1;
+      }
+    } else {
+      tokens.push({ kind: "literal", ch: ch.toLowerCase() });
+      i += 1;
+    }
+  }
+  return tokens;
+}
+
+/**
+ * Non-backtracking iterative Redis glob matcher supporting `*`, `?`, `[...]` / `[^...]` / `[a-z]`,
+ * and `\` escapes. Guaranteed O(pattern * text) worst-case time with zero ReDoS risk.
+ */
+export function matchRedisGlob(pattern: string, text: string): boolean {
+  const tokens = parseRedisGlob(pattern);
+  const tLen = tokens.length;
+  const sLen = text.length;
+  let ti = 0;
+  let si = 0;
+  let starTi = -1;
+  let starSi = -1;
+
+  while (si < sLen) {
+    const tok = ti < tLen ? tokens[ti] : undefined;
+    if (tok && tok.kind === "star") {
+      starTi = ti;
+      starSi = si;
+      ti += 1;
+    } else if (
+      tok &&
+      (tok.kind === "any" ||
+        (tok.kind === "literal" && text[si]!.toLowerCase() === tok.ch) ||
+        (tok.kind === "class" && tok.match!(text[si]!)))
+    ) {
+      ti += 1;
+      si += 1;
+    } else if (starTi !== -1) {
+      ti = starTi + 1;
+      starSi += 1;
+      si = starSi;
+    } else {
+      return false;
+    }
+  }
+
+  while (ti < tLen && tokens[ti]!.kind === "star") {
+    ti += 1;
+  }
+  return ti === tLen;
 }
 
 /**
@@ -97,7 +249,7 @@ export function buildScanMatchPattern(keyword: string, mode: RedisQueryMode): st
     case "exact":
       return trimmed;
     case "prefix":
-      return hasGlobWildcard(trimmed) ? trimmed : `${trimmed}*`;
+      return kwEndsWithUnescapedStar(trimmed) ? trimmed : `${trimmed}*`;
     case "contains":
       return hasGlobWildcard(trimmed) ? trimmed : `*${trimmed}*`;
   }
@@ -120,7 +272,7 @@ export function filterAndSortKeys(
 ): { items: RedisKeyEntry[]; regexError: string | null } {
   const kw = opts.keyword.trim();
   let regex: RegExp | null = null;
-  let globRe: RegExp | null = null;
+  let globPattern: string | null = null;
 
   if (kw && kw !== "*") {
     if (opts.mode === "regex") {
@@ -133,7 +285,8 @@ export function filterAndSortKeys(
         };
       }
     } else if (opts.mode !== "exact" && hasGlobWildcard(kw)) {
-      globRe = globToRegExp(kw);
+      globPattern =
+        opts.mode === "prefix" && !kw.endsWith("*") ? `${kw}*` : kw;
     }
   }
 
@@ -160,7 +313,7 @@ export function filterAndSortKeys(
     // Keyword filter
     if (!kw || kw === "*") return true;
     if (regex) return regex.test(entry.key);
-    if (globRe) return globRe.test(entry.key);
+    if (globPattern) return matchRedisGlob(globPattern, entry.key);
     if (opts.mode === "exact") return entry.key === kw;
     if (opts.mode === "prefix") return entry.key.toLowerCase().startsWith(kwLower);
     return entry.key.toLowerCase().includes(kwLower);

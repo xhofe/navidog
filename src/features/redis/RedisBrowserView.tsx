@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   Badge,
@@ -41,8 +41,11 @@ import {
   buildKeyPrefixTree,
   buildScanMatchPattern,
   collectFolderIds,
+  escapeRedisGlob,
   filterAndSortKeys,
   formatBytes,
+  formatTtl,
+  liveRemainingTtl,
   typeBadgeTone,
   type RedisKeySort,
   type RedisKeyTreeMeta,
@@ -71,12 +74,26 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
   const keySort = signal<RedisKeySort>("name-asc");
   const viewMode = signal<"tree" | "flat">("tree");
   const keys = signal<RedisKeyEntry[]>([]);
+  const keysFetchedAtMs = signal(Date.now());
+  const detailFetchedAtMs = signal(Date.now());
+  const nowMs = signal(Date.now());
   const cursor = signal("0");
   const finished = signal(true);
   const dbSize = signal<number | null>(null);
   const scanning = signal(false);
   const scanError = signal<string | null>(null);
   let lastScannedKeyword = "";
+
+  // Zedis-style zero-RPC live TTL countdown: ticks once per second only while any visible key has TTL > 0.
+  const ttlTickHandle = setInterval(() => {
+    const hasExpiringKey =
+      untracked(() => keys()).some((k) => k.ttl > 0) ||
+      (untracked(() => keyDetail())?.ttl ?? -1) > 0;
+    if (hasExpiringKey) {
+      nowMs.set(Date.now());
+    }
+  }, 1000);
+  cleanup(() => clearInterval(ttlTickHandle));
 
   const selectedKey = signal<string | null>(null);
   const keyDetail = signal<RedisKeyDetail | null>(null);
@@ -150,11 +167,22 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
         lastScannedKeyword = kw;
         try {
           const detail = await nativeApi.redisGetKeyDetail(props.connectionId, activeDb(), kw);
-          keys.set([{ key: detail.key, keyType: detail.keyType, ttl: detail.ttl }]);
-          selectedKey.set(detail.key);
-          keyDetail.set(detail);
-          ttlDraft.set(String(detail.ttl));
-          detailError.set(null);
+          const tf = typeFilter();
+          if (tf !== "all" && detail.keyType.toLowerCase() !== tf) {
+            keys.set([]);
+            selectedKey.set(null);
+            keyDetail.set(null);
+          } else {
+            const now = Date.now();
+            keysFetchedAtMs.set(now);
+            detailFetchedAtMs.set(now);
+            nowMs.set(now);
+            keys.set([{ key: detail.key, keyType: detail.keyType, ttl: detail.ttl }]);
+            selectedKey.set(detail.key);
+            keyDetail.set(detail);
+            ttlDraft.set(String(detail.ttl));
+            detailError.set(null);
+          }
           cursor.set("0");
           finished.set(true);
           checkedKeys.set({});
@@ -183,6 +211,11 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
         typeFilter() === "all" ? null : typeFilter(),
         200,
       );
+      const now = Date.now();
+      if (reset) {
+        keysFetchedAtMs.set(now);
+      }
+      nowMs.set(now);
       keys.set(reset ? page.keys : [...keys(), ...page.keys]);
       cursor.set(page.cursor);
       finished.set(page.finished);
@@ -229,8 +262,18 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     try {
       const detail = await nativeApi.redisGetKeyDetail(reqConn, reqDb, key);
       if (!isCurrent()) return;
+      const now = Date.now();
+      detailFetchedAtMs.set(now);
+      nowMs.set(now);
       keyDetail.set(detail);
       ttlDraft.set(String(detail.ttl));
+      // Keep the left key list's TTL/type in sync with the freshly fetched key detail.
+      keys.update((list) =>
+        list.map((e) =>
+          e.key === detail.key ? { ...e, ttl: detail.ttl, keyType: detail.keyType } : e,
+        ),
+      );
+      keysFetchedAtMs.set(now);
     } catch (err) {
       if (!isCurrent()) return;
       detailError.set(err instanceof Error ? err.message : String(err));
@@ -295,6 +338,12 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     mutating.set(true);
     try {
       await nativeApi.redisSetTtl(props.connectionId, activeDb(), k, secs);
+      const now = Date.now();
+      keysFetchedAtMs.set(now);
+      nowMs.set(now);
+      keys.update((list) =>
+        list.map((e) => (e.key === k ? { ...e, ttl: secs >= 0 ? secs : -1 } : e)),
+      );
       await loadDetail(k);
     } catch (err) {
       detailError.set(err instanceof Error ? err.message : String(err));
@@ -308,7 +357,10 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
     mutating.set(true);
     try {
       await nativeApi.redisSetTtl(props.connectionId, activeDb(), key, -1);
-      await runScan(true);
+      const now = Date.now();
+      keysFetchedAtMs.set(now);
+      nowMs.set(now);
+      keys.update((list) => list.map((e) => (e.key === key ? { ...e, ttl: -1 } : e)));
       if (selectedKey() === key) {
         await loadDetail(key);
       }
@@ -545,6 +597,8 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
         <ResizablePanel size={300} minSize={200}>
           <RedisKeyListPane
             keys={visibleKeys()}
+            keysFetchedAtMs={keysFetchedAtMs()}
+            nowMs={nowMs()}
             viewMode={viewMode()}
             keySeparator={keySeparator()}
             selectedKey={selectedKey()}
@@ -562,10 +616,9 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
             }}
             onPersistKey={(key) => void handlePersistKey(key)}
             onDeleteKeys={(targets) => deleteConfirmKeys.set(targets)}
-            onFilterPrefix={(prefixPat) => {
-              const cleaned = prefixPat.replace(/\*+$/, "");
+            onFilterPrefix={(rawPrefix) => {
               queryMode.set("prefix");
-              setKeywordDebounced(cleaned);
+              setKeywordDebounced(escapeRedisGlob(rawPrefix));
               void runScan(true);
             }}
             onNewKeyWithPrefix={(prefix) => {
@@ -628,7 +681,18 @@ export function RedisBrowserView(props: RedisBrowserViewProps) {
                     </View>
 
                     <View class="flex-row items-center gap-1.5">
-                      <Text class="text-[11px] text-muted-foreground">TTL(s)</Text>
+                      <Badge
+                        label={`TTL ${formatTtl(liveRemainingTtl(detail().ttl, detailFetchedAtMs(), nowMs()))}`}
+                        tone={
+                          detail().ttl < 0
+                            ? "neutral"
+                            : liveRemainingTtl(detail().ttl, detailFetchedAtMs(), nowMs()) === 0
+                              ? "danger"
+                              : liveRemainingTtl(detail().ttl, detailFetchedAtMs(), nowMs()) <= 60
+                                ? "warning"
+                                : "primary"
+                        }
+                      />
                       <TextInput
                         value={ttlDraft()}
                         onChange={(v) => ttlDraft.set(v)}
