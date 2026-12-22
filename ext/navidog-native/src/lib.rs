@@ -28,6 +28,7 @@ use navidog_db::{
 };
 use navidog_mysql::MySqlDriver;
 use navidog_postgres::PostgresDriver;
+use navidog_redis::RedisSession;
 use navidog_schema::{SchemaDiffPlan, TableDraft, diff_table_draft};
 use navidog_sql::{
     CompletionCatalog, CompletionItem, SqlRiskClassification, SqlStatement, classify_sql_risk,
@@ -35,6 +36,7 @@ use navidog_sql::{
 };
 use navidog_sqlite::SqliteDriver;
 mod bridge;
+mod redis_bridge;
 
 use bridge::{Bridge, BridgeOut};
 use nsh_core::prelude::*;
@@ -53,7 +55,8 @@ fn native(registry: &mut Registry) {
         .module::<NavidogSql>()
         .module::<NavidogSchema>()
         .module::<NavidogAi>()
-        .module::<NavidogMcp>();
+        .module::<NavidogMcp>()
+        .module::<redis_bridge::NavidogRedis>();
 }
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
@@ -63,6 +66,7 @@ struct ActiveSession {
     name: String,
     dialect: Dialect,
     session: Arc<dyn Session>,
+    redis: Option<Arc<RedisSession>>,
 }
 
 fn session_registry() -> &'static RwLock<HashMap<String, ActiveSession>> {
@@ -334,19 +338,39 @@ fn get_session(connection_id: &str) -> Result<Arc<dyn Session>, String> {
     get_active(connection_id).map(|(_, _, _, s)| s)
 }
 
+pub(crate) fn get_redis_session(connection_id: &str) -> Result<Arc<RedisSession>, String> {
+    let reg = session_registry()
+        .read()
+        .map_err(|_| "session registry lock poisoned".to_owned())?;
+    let active = reg
+        .get(connection_id)
+        .ok_or_else(|| format!("connection '{connection_id}' is not connected"))?;
+    active
+        .redis
+        .as_ref()
+        .map(Arc::clone)
+        .ok_or_else(|| format!("connection '{connection_id}' is not a Redis connection"))
+}
+
 async fn open_driver_session(
     config: &ConnectionConfig,
     secrets: &ConnectSecrets,
-) -> anyhow::Result<Arc<dyn Session>> {
+) -> anyhow::Result<(Arc<dyn Session>, Option<Arc<RedisSession>>)> {
+    if config.dialect == Dialect::Redis {
+        let redis_sess = Arc::new(RedisSession::connect(config, secrets).await?);
+        let dyn_sess: Arc<dyn Session> = redis_sess.clone();
+        return Ok((dyn_sess, Some(redis_sess)));
+    }
     let boxed: Box<dyn Session> = match config.dialect {
         Dialect::Sqlite => SqliteDriver.connect(config, secrets).await?,
         Dialect::MySql | Dialect::MariaDb => MySqlDriver.connect(config, secrets).await?,
         Dialect::Postgres => PostgresDriver.connect(config, secrets).await?,
+        Dialect::Redis => unreachable!(),
     };
-    Ok(Arc::from(boxed))
+    Ok((Arc::from(boxed), None))
 }
 
-async fn run_bg<T, F>(fut: F) -> Result<T, String>
+pub(crate) async fn run_bg<T, F>(fut: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: std::future::Future<Output = Result<T, String>> + Send + 'static,
@@ -790,7 +814,7 @@ impl NavidogDb {
                     .flatten(),
                 None => None,
             };
-            let session = open_driver_session(
+            let (session, _) = open_driver_session(
                 &cfg,
                 &ConnectSecrets {
                     db_password: resolved_pwd,
@@ -847,7 +871,7 @@ impl NavidogDb {
                 None => None,
             };
 
-            let session = open_driver_session(
+            let (session, redis) = open_driver_session(
                 &cfg,
                 &ConnectSecrets {
                     db_password: resolved_pwd,
@@ -875,6 +899,7 @@ impl NavidogDb {
                         name: cfg.name.clone(),
                         dialect: cfg.dialect,
                         session,
+                        redis,
                     },
                 );
             }
@@ -891,6 +916,7 @@ impl NavidogDb {
 
     /// Closes an active session.
     pub fn disconnect(connection_id: String) -> Result<bool, String> {
+        redis_bridge::cancel_streams_for_connection(&connection_id);
         let mut reg = session_registry()
             .write()
             .map_err(|_| "session registry lock poisoned".to_owned())?;
@@ -1687,6 +1713,7 @@ impl NavidogDataset {
             Dialect::MariaDb => "mariadb",
             Dialect::Postgres => "postgres",
             Dialect::Sqlite => "sqlite",
+            Dialect::Redis => "redis",
         };
         let guard = ds
             .read()

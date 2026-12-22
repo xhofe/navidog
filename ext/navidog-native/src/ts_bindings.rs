@@ -32,6 +32,8 @@ fn nsh_declarations_export_typed_bridge_surface() {
     let required_types = [
         // Core
         "Dialect",
+        "RedisConnectionMode",
+        "RedisConfig",
         "AiConnectionPolicy",
         "SslMode",
         "SshAuthMethod",
@@ -112,6 +114,31 @@ fn nsh_declarations_export_typed_bridge_surface() {
         "McpHttpStatus",
         "McpToolRisk",
         "McpToolDescriptor",
+        // Redis
+        "RedisDbInfo",
+        "RedisKeyEntry",
+        "RedisScanPage",
+        "RedisValueEncoding",
+        "RedisStringPayload",
+        "RedisHashEntry",
+        "RedisHashPage",
+        "RedisListItem",
+        "RedisListPage",
+        "RedisSetPage",
+        "RedisZSetEntry",
+        "RedisZSetPage",
+        "RedisStreamField",
+        "RedisStreamEntry",
+        "RedisStreamGroupInfo",
+        "RedisStreamPage",
+        "RedisKeyDetail",
+        "RedisCreateKeyRequest",
+        "RedisCommandRisk",
+        "RedisCommandResult",
+        "RedisServerInfo",
+        "RedisSlowlogEntry",
+        "RedisPubSubEvent",
+        "RedisMonitorEvent",
     ];
 
     for ty in required_types {

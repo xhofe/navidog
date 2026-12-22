@@ -13,6 +13,7 @@ navidog-db = { path = "../../crates/navidog-db" }
 navidog-mcp = { path = "../../crates/navidog-mcp" }
 navidog-mysql = { path = "../../crates/navidog-mysql" }
 navidog-postgres = { path = "../../crates/navidog-postgres" }
+navidog-redis = { path = "../../crates/navidog-redis" }
 navidog-schema = { path = "../../crates/navidog-schema" }
 navidog-sql = { path = "../../crates/navidog-sql" }
 navidog-sqlite = { path = "../../crates/navidog-sqlite" }
