@@ -55,7 +55,10 @@ impl nsh_core::element::JsValue for SqlHistoryEntry {
         host.set_field(
             obj,
             "executedAt",
-            self.executed_at.to_rfc3339().to_js(host)?.into_raw(),
+            self.executed_at
+                .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+                .to_js(host)?
+                .into_raw(),
         )?;
         host.set_field(obj, "elapsedMs", self.elapsed_ms.to_js(host)?.into_raw())?;
         if let Some(rows) = self.rows_affected {
