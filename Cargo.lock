@@ -2944,6 +2944,7 @@ dependencies = [
  "futures-util",
  "navidog-core",
  "navidog-db",
+ "nsh-core",
  "redis",
  "ruzstd",
  "serde",
@@ -2951,7 +2952,6 @@ dependencies = [
  "shlex",
  "tokio",
  "tokio-util",
- "ts-rs",
 ]
 
 [[package]]
@@ -2973,11 +2973,7 @@ dependencies = [
  "navidog-core",
  "nsh-core",
  "serde",
-<<<<<<< HEAD
  "shlex",
- "ts-rs",
-=======
->>>>>>> bb0ed32 (refactor(native): replace ts-rs and Bridge with NSH 0.11.0 JsObject/PropEnum)
 ]
 
 [[package]]
