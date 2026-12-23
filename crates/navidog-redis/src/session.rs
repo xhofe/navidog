@@ -534,3 +534,150 @@ impl Driver for RedisDriver {
         Ok(Box::new(session))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use navidog_core::Dialect;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    async fn read_resp_command<R: tokio::io::AsyncRead + Unpin>(
+        reader: &mut BufReader<R>,
+    ) -> Option<Vec<String>> {
+        let mut header = String::new();
+        if reader.read_line(&mut header).await.ok()? == 0 {
+            return None;
+        }
+        let count: usize = header.trim().strip_prefix('*')?.parse().ok()?;
+        let mut args = Vec::with_capacity(count);
+        for _ in 0..count {
+            let mut len_line = String::new();
+            if reader.read_line(&mut len_line).await.ok()? == 0 {
+                return None;
+            }
+            let len: usize = len_line.trim().strip_prefix('$')?.parse().ok()?;
+            let mut buf = vec![0u8; len + 2];
+            reader.read_exact(&mut buf).await.ok()?;
+            buf.truncate(len);
+            args.push(String::from_utf8_lossy(&buf).into_owned());
+        }
+        Some(args)
+    }
+
+    async fn spawn_auth_mock_redis(required_password: &'static str) -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock redis");
+        let port = listener.local_addr().expect("local addr").port();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let (read_half, mut write_half) = socket.into_split();
+                    let mut reader = BufReader::new(read_half);
+                    let mut authed = false;
+                    while let Some(args) = read_resp_command(&mut reader).await {
+                        let cmd = args.first().map(|s| s.to_ascii_uppercase()).unwrap_or_default();
+                        let reply: &[u8] = if cmd == "AUTH" {
+                            let provided = args.last().map(String::as_str).unwrap_or("");
+                            if provided == required_password {
+                                authed = true;
+                                b"+OK\r\n"
+                            } else {
+                                b"-WRONGPASS invalid username-password pair or user is disabled.\r\n"
+                            }
+                        } else if !authed {
+                            b"-NOAUTH Authentication required.\r\n"
+                        } else {
+                            match cmd.as_str() {
+                                "PING" => b"+PONG\r\n",
+                                "CLIENT" => b"+OK\r\n",
+                                "GET" if args.get(1).map(String::as_str) == Some("wrongtype") => {
+                                    b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+                                }
+                                _ => b"+OK\r\n",
+                            }
+                        };
+                        if write_half.write_all(reply).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn connect_rejects_missing_and_wrong_password_and_surfaces_server_errors() {
+        let (port, server) = spawn_auth_mock_redis("top-secret").await;
+        let mut cfg = ConnectionConfig::new("Mock Redis", Dialect::Redis);
+        cfg.host = "127.0.0.1".to_owned();
+        cfg.port = port;
+        cfg.redis.db = 0;
+
+        // 1. Missing password on db0 must fail instead of silently succeeding.
+        let missing_err = RedisSession::connect(&cfg, &ConnectSecrets::default())
+            .await
+            .err()
+            .expect("missing password must fail");
+        let missing_msg = format!("{missing_err:#}");
+        assert!(
+            missing_msg.contains("Authentication") || missing_msg.contains("NOAUTH"),
+            "unexpected error for missing password: {missing_msg}"
+        );
+
+        // 2. Wrong password must fail.
+        let wrong_err = RedisSession::connect(
+            &cfg,
+            &ConnectSecrets {
+                db_password: Some("wrong-pw".to_owned()),
+                ssh_secret: None,
+            },
+        )
+        .await
+        .err()
+        .expect("wrong password must fail");
+        let wrong_msg = format!("{wrong_err:#}");
+        assert!(
+            wrong_msg.contains("WRONGPASS") || wrong_msg.contains("invalid"),
+            "unexpected error for wrong password: {wrong_msg}"
+        );
+
+        // 3. Valid password succeeds, ping succeeds, and subsequent RESP server errors are surfaced.
+        let session = RedisSession::connect(
+            &cfg,
+            &ConnectSecrets {
+                db_password: Some("top-secret".to_owned()),
+                ssh_secret: None,
+            },
+        )
+        .await
+        .expect("valid password should connect");
+        session.ping().await.expect("authenticated ping should succeed");
+
+        let console_res = session
+            .execute_commands(0, "GET wrongtype")
+            .await
+            .expect("console returns structured results");
+        assert_eq!(console_res.len(), 1);
+        assert!(console_res[0].is_error, "RESP ServerError must set is_error=true");
+        assert!(
+            console_res[0].output.contains("WRONGTYPE") || console_res[0].output.contains("wrong kind"),
+            "unexpected console error output: {}",
+            console_res[0].output
+        );
+
+        let sql_err = session
+            .execute_sql(None, "GET wrongtype")
+            .await
+            .expect_err("Session::execute_sql must fail on RESP ServerError");
+        assert!(
+            sql_err.to_string().contains("WRONGTYPE") || sql_err.to_string().contains("wrong kind"),
+            "unexpected execute_sql error: {sql_err}"
+        );
+
+        server.abort();
+    }
+}

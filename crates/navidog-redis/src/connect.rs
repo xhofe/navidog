@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use navidog_core::{ConnectionConfig, RedisConnectionMode, SslMode};
 use navidog_db::{ConnectSecrets, SshTunnel};
-use redis::aio::{ConnectionLike, MultiplexedConnection};
+use redis::aio::MultiplexedConnection;
 use redis::cluster::ClusterClientBuilder;
 use redis::cluster_async::ClusterConnection;
 use redis::sentinel::{SentinelClient, SentinelClientBuilder, SentinelServerType};
@@ -223,12 +223,21 @@ impl RedisTransport {
             }
         };
 
-        Ok(Self {
+        let transport = Self {
             config: config.clone(),
             password,
             backend,
             _tunnel: tunnel,
-        })
+        };
+        // Verify authentication and server readiness eagerly; on RESP2 with db=0 and no
+        // password, redis-rs only runs CLIENT SETINFO (whose errors are ignored).
+        let ping_db = if transport.is_cluster() { 0 } else { default_db };
+        transport
+            .query_cmd(ping_db, &redis::cmd("PING"))
+            .await
+            .context("failed to verify Redis connection")?;
+
+        Ok(transport)
     }
 
     pub(crate) fn is_cluster(&self) -> bool {
@@ -256,7 +265,7 @@ impl RedisTransport {
                     conn = Some(fresh);
                 }
                 let mut c = conn.expect("connection inserted");
-                match c.req_packed_command(cmd).await {
+                match cmd.query_async(&mut c).await {
                     Ok(v) => Ok(v),
                     Err(e) => {
                         if should_invalidate_connection(&e) {
@@ -288,7 +297,7 @@ impl RedisTransport {
                     conn = Some(fresh);
                 }
                 let mut c = conn.expect("connection inserted");
-                match c.req_packed_command(cmd).await {
+                match cmd.query_async(&mut c).await {
                     Ok(v) => Ok(v),
                     Err(e) => {
                         if should_invalidate_connection(&e) {
@@ -303,7 +312,7 @@ impl RedisTransport {
                     bail!("Redis Cluster only supports logical database db0 (requested db{db}).");
                 }
                 let mut c = conn.clone();
-                c.req_packed_command(cmd)
+                cmd.query_async(&mut c)
                     .await
                     .map_err(|e| anyhow::anyhow!("{e}"))
             }

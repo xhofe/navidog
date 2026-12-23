@@ -13,6 +13,10 @@
 - Replace `ts-rs` and the JSON `Bridge<T>` wrapper with native NSH 0.11.0 `JsObject`/`PropEnum` derives (behind an opt-in `nsh` Cargo feature on domain crates) and represent binary cells as `Uint8Array`.
 - Unify the PostgreSQL TLS stack on `rustls` and align `argon2`, `base64`, and `chacha20poly1305` to reduce duplicate dependencies.
 
+### 🐛 Bug Fixes
+
+- Reject unauthenticated Redis connections during connection testing and surface RESP server errors instead of treating them as successful replies.
+
 ## 0.1.0-alpha.2 - 2026-12-19
 
 ### ✨ New Features
