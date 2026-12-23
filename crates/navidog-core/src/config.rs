@@ -4,18 +4,22 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::history::{SqlHistoryEntry, SqlSnippet};
 
 /// Supported database dialects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {
+    #[cfg_attr(feature = "nsh", prop(rename = "mysql"))]
     MySql,
+    #[cfg_attr(feature = "nsh", prop(rename = "mariadb"))]
     MariaDb,
+    #[cfg_attr(feature = "nsh", prop(rename = "postgres"))]
     Postgres,
+    #[cfg_attr(feature = "nsh", prop(rename = "sqlite"))]
     Sqlite,
     Redis,
 }
@@ -54,7 +58,8 @@ impl Dialect {
 }
 
 /// Redis deployment topology mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum RedisConnectionMode {
     #[default]
@@ -68,9 +73,9 @@ fn default_redis_key_separator() -> String {
 }
 
 /// Redis-specific connection options.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct RedisConfig {
     #[serde(default)]
     pub mode: RedisConnectionMode,
@@ -97,21 +102,24 @@ impl Default for RedisConfig {
 }
 
 /// SSL verification mode for MySQL/PostgreSQL connections.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum SslMode {
     #[default]
     Disable,
     Prefer,
     Require,
+    #[cfg_attr(feature = "nsh", prop(rename = "verify-ca"))]
     VerifyCa,
+    #[cfg_attr(feature = "nsh", prop(rename = "verify-full"))]
     VerifyFull,
 }
 
 /// TLS / SSL configuration for a connection.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct SslConfig {
     pub enabled: bool,
     pub mode: SslMode,
@@ -121,18 +129,21 @@ pub struct SslConfig {
 }
 
 /// SSH tunnel authentication strategy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "camelCase")]
 pub enum SshAuthMethod {
     #[default]
+    #[cfg_attr(feature = "nsh", prop(rename = "password"))]
     Password,
+    #[cfg_attr(feature = "nsh", prop(rename = "privateKey"))]
     PrivateKey,
 }
 
 /// SSH tunnel configuration for reaching remote databases through a bastion host.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct SshConfig {
     pub enabled: bool,
     pub host: String,
@@ -144,22 +155,24 @@ pub struct SshConfig {
 }
 
 /// Per-connection AI assistant access & data privacy policy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum AiConnectionPolicy {
     /// Full AI access (schema metadata + bounded query execution per approval mode).
     #[default]
     Full,
     /// Schema/DDL/EXPLAIN only; row data is never sent to the LLM and execute_query is blocked.
+    #[cfg_attr(feature = "nsh", prop(rename = "metadata-only"))]
     MetadataOnly,
     /// AI assistant is completely disabled for this connection.
     Disabled,
 }
 
 /// Saved connection metadata (secrets live in OS keyring, never in JSON).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct ConnectionConfig {
     pub id: String,
     pub name: String,
@@ -176,7 +189,6 @@ pub struct ConnectionConfig {
     pub read_timeout_secs: u32,
     pub charset: Option<String>,
     #[serde(default)]
-    #[ts(type = "Record<string, string>")]
     pub extra_params: BTreeMap<String, String>,
     #[serde(default)]
     pub ssl: SslConfig,
@@ -184,21 +196,21 @@ pub struct ConnectionConfig {
     pub ssh: SshConfig,
     pub notes: Option<String>,
     #[serde(default)]
-    #[ts(as = "Option<AiConnectionPolicy>", optional)]
+    #[cfg_attr(feature = "nsh", prop(default))]
     pub ai_policy: AiConnectionPolicy,
     #[serde(default)]
     pub ai_rules: Option<String>,
     /// Hard read-only protection enforced by CLI and MCP regardless of policy overrides.
     #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
+    #[cfg_attr(feature = "nsh", prop(default))]
     pub read_only: bool,
     /// Production environment marker blocking CLI/MCP writes and DDL unconditionally.
     #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
+    #[cfg_attr(feature = "nsh", prop(default))]
     pub is_production: bool,
     /// Redis-specific topology, database index, and key-tree options.
     #[serde(default)]
-    #[ts(as = "Option<RedisConfig>", optional)]
+    #[cfg_attr(feature = "nsh", prop(default))]
     pub redis: RedisConfig,
 }
 
@@ -252,16 +264,16 @@ impl ConnectionConfig {
 }
 
 /// Logical folder grouping saved connections in the sidebar.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct ConnectionGroup {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub parent_id: Option<String>,
     #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
+    #[cfg_attr(feature = "nsh", prop(default))]
     pub collapsed: bool,
 }
 

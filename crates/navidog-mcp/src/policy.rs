@@ -6,7 +6,6 @@ use navidog_core::{
 };
 use navidog_sql::{SqlRiskLevel, TokenKind, classify_sql_risk, split_statements, tokenize};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::error::{AppResult, McpAppError};
 
@@ -103,9 +102,11 @@ impl RuntimeEnvOverrides {
 }
 
 /// Risk level annotation for catalog display in Desktop Settings -> MCP.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum McpToolRisk {
+    #[cfg_attr(feature = "nsh", prop(rename = "read-only"))]
     ReadOnly,
     Write,
     Full,
@@ -113,7 +114,8 @@ pub enum McpToolRisk {
 }
 
 /// Authoritative descriptor of a built-in MCP tool exposed to Settings UI and documentation.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
 pub struct McpToolDescriptor {
     pub name: String,

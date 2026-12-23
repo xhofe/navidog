@@ -142,10 +142,11 @@ fn nsh_declarations_export_typed_bridge_surface() {
     ];
 
     for ty in required_types {
-        let needle = format!("export type {ty} =");
+        let type_needle = format!("export type {ty} =");
+        let iface_needle = format!("export interface {ty} {{");
         assert!(
-            dts.contains(&needle),
-            "expected nsh declarations to export `{ty}`, missing `{needle}`"
+            dts.contains(&type_needle) || dts.contains(&iface_needle),
+            "expected nsh declarations to export `{ty}`, missing `{type_needle}` / `{iface_needle}`"
         );
     }
 

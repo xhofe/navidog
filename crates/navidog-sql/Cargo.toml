@@ -4,8 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+nsh = ["dep:nsh-core", "navidog-core/nsh"]
+
 [dependencies]
 navidog-core = { path = "../navidog-core" }
+nsh-core = { workspace = true, optional = true }
 serde.workspace = true
 shlex = "2"
-ts-rs.workspace = true

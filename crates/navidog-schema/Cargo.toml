@@ -4,12 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+nsh = ["dep:nsh-core", "navidog-core/nsh", "navidog-db/nsh"]
+
 [dependencies]
 anyhow.workspace = true
 navidog-core = { path = "../navidog-core" }
 navidog-db = { path = "../navidog-db" }
+nsh-core = { workspace = true, optional = true }
 serde.workspace = true
-ts-rs.workspace = true
 
 [dev-dependencies]
 rusqlite = { version = "0.41", features = ["bundled"] }

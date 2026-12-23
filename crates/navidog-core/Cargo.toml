@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[features]
+default = []
+nsh = ["dep:nsh-core"]
+
 [dependencies]
 anyhow.workspace = true
 argon2 = "0.6"
@@ -11,10 +15,10 @@ base64 = "0.23"
 chacha20poly1305 = "0.11"
 chrono.workspace = true
 getrandom = "0.4"
+nsh-core = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-ts-rs.workspace = true
 url.workspace = true
 uuid.workspace = true
 

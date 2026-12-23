@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+nsh = ["dep:nsh-core", "navidog-core/nsh", "navidog-db/nsh"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait = "0.1"
@@ -13,6 +17,7 @@ flate2 = "1"
 futures-util = "0.3"
 navidog-core = { path = "../navidog-core" }
 navidog-db = { path = "../navidog-db" }
+nsh-core = { workspace = true, optional = true }
 redis = { version = "1", features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure", "cluster-async", "sentinel", "streams", "aio"] }
 ruzstd = "0.9.1"
 serde.workspace = true
@@ -20,4 +25,3 @@ serde_json.workspace = true
 shlex = "2"
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["rt"] }
-ts-rs.workspace = true

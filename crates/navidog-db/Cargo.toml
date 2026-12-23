@@ -4,14 +4,18 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[features]
+default = []
+nsh = ["dep:nsh-core", "navidog-core/nsh"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait = "0.1"
 navidog-core = { path = "../navidog-core" }
+nsh-core = { workspace = true, optional = true }
 # ponytail: omitting `rsa` feature avoids `rsa 0.10.0` vs `quickjs-jit-stdlib`'s `rsa/sha2` rc conflict; Ed25519/ECDSA SSH keys work via `ring`.
 russh = { version = "0.65.4", default-features = false, features = ["flate2", "ring"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-ts-rs.workspace = true

@@ -16,7 +16,6 @@ use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use ts_rs::TS;
 
 use crate::error::{AppResult, McpAppError};
 use crate::server::NavidogMcpServer;
@@ -26,9 +25,9 @@ use crate::tools::McpRuntime;
 const HTTP_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(3);
 
 /// Live status snapshot of the Streamable HTTP MCP server exposed to Desktop Settings UI.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct McpHttpStatus {
     pub running: bool,
     pub endpoint: Option<String>,

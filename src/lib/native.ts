@@ -85,10 +85,9 @@ export function formatCellDisplay(cell: CellValue): string {
     case "json":
       return cell.value;
     case "bytes": {
-      const hex = cell.value
-        .slice(0, 24)
-        .map((b) => b.toString(16).padStart(2, "0").toUpperCase())
-        .join(" ");
+      const hex = Array.from(cell.value.slice(0, 24), (b) =>
+        b.toString(16).padStart(2, "0").toUpperCase(),
+      ).join(" ");
       return cell.value.length > 24
         ? `0x${hex}… (${cell.value.length} B)`
         : `0x${hex}`;

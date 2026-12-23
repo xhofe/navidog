@@ -2768,12 +2768,12 @@ dependencies = [
  "navidog-core",
  "navidog-db",
  "navidog-sql",
+ "nsh-core",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
  "tokio-util",
- "ts-rs",
  "uuid",
 ]
 
@@ -2810,10 +2810,10 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "keyring",
+ "nsh-core",
  "serde",
  "serde_json",
  "thiserror",
- "ts-rs",
  "url",
  "uuid",
 ]
@@ -2838,12 +2838,12 @@ dependencies = [
  "anyhow",
  "async-trait",
  "navidog-core",
+ "nsh-core",
  "russh",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
- "ts-rs",
 ]
 
 [[package]]
@@ -2862,6 +2862,7 @@ dependencies = [
  "navidog-redis",
  "navidog-sql",
  "navidog-sqlite",
+ "nsh-core",
  "rand 0.10.4",
  "reqwest",
  "rmcp",
@@ -2871,7 +2872,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
- "ts-rs",
  "url",
  "uuid",
 ]
@@ -2910,7 +2910,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
- "ts-rs",
  "uuid",
 ]
 
@@ -2962,9 +2961,9 @@ dependencies = [
  "anyhow",
  "navidog-core",
  "navidog-db",
+ "nsh-core",
  "rusqlite",
  "serde",
- "ts-rs",
 ]
 
 [[package]]
@@ -2972,9 +2971,13 @@ name = "navidog-sql"
 version = "0.1.0"
 dependencies = [
  "navidog-core",
+ "nsh-core",
  "serde",
+<<<<<<< HEAD
  "shlex",
  "ts-rs",
+=======
+>>>>>>> bb0ed32 (refactor(native): replace ts-rs and Bridge with NSH 0.11.0 JsObject/PropEnum)
 ]
 
 [[package]]
@@ -5404,28 +5407,6 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
-
-[[package]]
-name = "ts-rs"
-version = "12.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "756050066659291d47a554a9f558125db17428b073c5ffce1daf5dcb0f7231d8"
-dependencies = [
- "thiserror",
- "ts-rs-macros",
-]
-
-[[package]]
-name = "ts-rs-macros"
-version = "12.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38d90eea51bc7988ef9e674bf80a85ba6804739e535e9cab48e4bb34a8b652aa"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "termcolor",
-]
 
 [[package]]
 name = "two-face"

@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use navidog_core::Dialect;
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// A single SQL statement with byte offsets inside the editor buffer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
 pub struct SqlStatement {
     pub text: String,
@@ -533,14 +533,16 @@ pub fn format_sql(dialect: Dialect, sql: &str) -> String {
 }
 
 /// Catalog metadata supplied to the context-aware SQL completion engine.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionCatalog {
     /// Table/view name -> list of column names.
     pub tables: BTreeMap<String, Vec<String>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "camelCase")]
 pub enum CompletionKind {
     Table,
@@ -549,9 +551,9 @@ pub enum CompletionKind {
     Function,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct CompletionItem {
     pub label: String,
     pub insert_text: String,
@@ -900,10 +902,13 @@ pub fn editable_source_table(dialect: Dialect, sql: &str) -> Option<(Option<Stri
 }
 
 /// Risk level of a SQL payload used to enforce AI execution approval policies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum SqlRiskLevel {
+    #[cfg_attr(feature = "nsh", prop(rename = "read-only"))]
     ReadOnly,
+    #[cfg_attr(feature = "nsh", prop(rename = "dml-write"))]
     DmlWrite,
     Ddl,
     Destructive,
@@ -921,7 +926,8 @@ impl SqlRiskLevel {
 }
 
 /// Result of classifying one or more SQL statements for execution safety.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
 pub struct SqlRiskClassification {
     pub level: SqlRiskLevel,

@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+nsh = ["dep:nsh-core", "navidog-core/nsh", "navidog-db/nsh", "navidog-sql/nsh"]
+
 [dependencies]
 anyhow.workspace = true
 axum = "0.8"
@@ -18,6 +22,7 @@ navidog-postgres = { path = "../navidog-postgres" }
 navidog-redis = { path = "../navidog-redis" }
 navidog-sql = { path = "../navidog-sql" }
 navidog-sqlite = { path = "../navidog-sqlite" }
+nsh-core = { workspace = true, optional = true }
 rand = "0.10"
 rmcp = { version = "3.16", features = ["server", "transport-io", "transport-streamable-http-server"] }
 serde.workspace = true
@@ -26,7 +31,6 @@ subtle = "2"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "io-std", "signal"] }
 tokio-util = "0.7"
-ts-rs.workspace = true
 url.workspace = true
 uuid.workspace = true
 

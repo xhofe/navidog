@@ -10,6 +10,7 @@
 
 - Auto-scroll streaming and log views (AI Assistant, Redis Console/Monitor/PubSub, and Query Messages) while pinned to the bottom, and show a floating scroll-to-bottom button when scrolled up with more content below.
 - Build against Native Shell 0.11.0.
+- Replace `ts-rs` and the JSON `Bridge<T>` wrapper with native NSH 0.11.0 `JsObject`/`PropEnum` derives (behind an opt-in `nsh` Cargo feature on domain crates) and represent binary cells as `Uint8Array`.
 - Unify the PostgreSQL TLS stack on `rustls` and align `argon2`, `base64`, and `chacha20poly1305` to reduce duplicate dependencies.
 
 ## 0.1.0-alpha.2 - 2026-12-19
