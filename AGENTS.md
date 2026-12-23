@@ -36,7 +36,7 @@ User-visible changes get one English bullet in `docs/CHANGELOG.md`, grouped unde
 
 ## CI & Packaging Rules
 
-- `nsh.dev/install.sh` pins versions via environment variable `NSH_VERSION="v0.10.1"` (never a `--version` CLI flag). Windows runners install via `irm https://nsh.dev/install.ps1 | iex`.
+- `nsh.dev/install.sh` pins versions via environment variable `NSH_VERSION="v0.11.0"` (never a `--version` CLI flag). Windows runners install via `irm https://nsh.dev/install.ps1 | iex`.
 - Linux jobs building `navidog-core` / `keyring` / `libdbus-sys` require `libdbus-1-dev pkg-config`.
 
 ## Verification & Commit Rules

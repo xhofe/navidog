@@ -9,7 +9,7 @@
 ### ⚡ Improvements
 
 - Auto-scroll streaming and log views (AI Assistant, Redis Console/Monitor/PubSub, and Query Messages) while pinned to the bottom, and show a floating scroll-to-bottom button when scrolled up with more content below.
-- Build against Native Shell 0.10.1.
+- Build against Native Shell 0.11.0.
 - Unify the PostgreSQL TLS stack on `rustls` and align `argon2`, `base64`, and `chacha20poly1305` to reduce duplicate dependencies.
 
 ## 0.1.0-alpha.2 - 2026-12-19
