@@ -1,4 +1,4 @@
-import { Scroll, Text, View, computed, effect, platform, signal, untracked } from "nsh";
+import { Scroll, Text, View, batch, cleanup, computed, effect, platform, signal, untracked } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -49,33 +49,43 @@ export function ConnectionDialog() {
   const testResult = signal<{ ok: boolean; message: string } | null>(null);
   const formError = signal<string | null>(null);
 
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+  });
+
   effect(() => {
     const state = connectionDialogState();
     if (!state.open) return;
-    testResult.set(null);
-    formError.set(null);
-    uriInput.set("");
-    tab.set("general");
-    dbPassword.set("");
-    sshSecret.set("");
-    if (state.editId) {
-      const existing = untracked(() => getConnectionById(state.editId));
-      if (existing) {
-        draft.set({
-          ...existing,
-          ssl: { ...existing.ssl },
-          ssh: { ...existing.ssh },
-          redis: existing.redis
-            ? { ...existing.redis, nodes: [...(existing.redis.nodes ?? [])] }
-            : { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
-          extraParams: { ...(existing.extraParams ?? {}) },
-        });
-        step.set("form");
-        return;
-      }
-    }
-    draft.set(createDefaultConnection("postgres"));
-    step.set("pick");
+    queueMicrotask(() => {
+      if (disposed || connectionDialogState() !== state) return;
+      batch(() => {
+        testResult.set(null);
+        formError.set(null);
+        uriInput.set("");
+        tab.set("general");
+        dbPassword.set("");
+        sshSecret.set("");
+        if (state.editId) {
+          const existing = untracked(() => getConnectionById(state.editId));
+          if (existing) {
+            draft.set({
+              ...existing,
+              ssl: { ...existing.ssl },
+              ssh: { ...existing.ssh },
+              redis: existing.redis
+                ? { ...existing.redis, nodes: [...(existing.redis.nodes ?? [])] }
+                : { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+              extraParams: { ...(existing.extraParams ?? {}) },
+            });
+            step.set("form");
+            return;
+          }
+        }
+        draft.set(createDefaultConnection("postgres"));
+        step.set("pick");
+      });
+    });
   });
 
   const patch = (partial: Partial<ConnectionConfig>) => {

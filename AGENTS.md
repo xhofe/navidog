@@ -14,7 +14,7 @@ Navidog is a Navicat-style cross-platform database workbench built with **NSH** 
 
 - `crates/navidog-core`: config, connection groups, URI parser, single-key XChaCha20-Poly1305 credential vault (`MachineKey` / Argon2id `MasterPassword`), and GPUI-compatible local `.sql` query store (`<app_data_dir>/profiles/<conn>/<db>[/<schema>]/<name>.sql` with percent-encoded path segments and atomic writes).
 - `crates/navidog-db`, `navidog-mysql`, `navidog-postgres`, `navidog-sqlite`, `navidog-redis`, `navidog-schema`, `navidog-sql`: database drivers, schema diffing/rebuilds, dialect-aware SQL lexer/splitter/formatter/completion. Pure Rust, zero UI coupling.
-- `ext/navidog-native`: NSH native bridge exposing Rust commands to JS. Typed domain payloads cross the bridge via `Bridge<T>` / `BridgeOut<T>` (`nsh_core::JsValue` + `ts-rs` in `ext/navidog-native/src/bridge.rs`), so `nsh` automatically generates complete `.nsh/types/navidog-native.d.ts` declarations (re-exported by `src/lib/native.ts`, verified by `cargo test -p navidog-native`). Mirror exported command wrappers in `src/lib/native.ts`.
+- `ext/navidog-native`: NSH native bridge exposing Rust commands to JS. Domain types derive `nsh_core::prelude::JsObject` / `PropEnum` behind each crate's opt-in `nsh` Cargo feature (enabled only by `navidog-native`, keeping pure Rust crates UI-free by default), so `nsh` automatically generates complete `.nsh/types/navidog-native.d.ts` declarations (re-exported by `src/lib/native.ts`, verified by `cargo test -p navidog-native`). Mirror exported command wrappers in `src/lib/native.ts`.
 - `ext/navidog-data-table`: custom Rust virtualized data grid (multi-cell/row selection, multi-column sort badges, TSV/CSV/SQL/JSON clipboard, inline cell editing). Active inline editors live in `cell_editor_overlay` **above** `hit_layer` so clicking inside an active editor moves the caret instead of firing `onBlur`.
 - `src/components/`: single styled wrapper layer over `nsh/base` (`Button`, `DataGrid`, `CodeEditor`, `Spinner`, `RefreshButton`, `ModalDialog`, etc.). Features under `src/features/` import UI primitives from `src/components/`. Keep feature files cohesive and modular (<450 lines).
 - `src/stores/`: reactive signals for connections/objects/saved queries (`connections.ts`), tabs/dialogs/status (`workspace.ts`), and persisted settings (`settings.ts`).
@@ -36,7 +36,7 @@ User-visible changes get one English bullet in `docs/CHANGELOG.md`, grouped unde
 
 ## CI & Packaging Rules
 
-- `nsh.dev/install.sh` pins versions via environment variable `NSH_VERSION="v0.10.1"` (never a `--version` CLI flag). Windows runners install via `irm https://nsh.dev/install.ps1 | iex`.
+- `nsh.dev/install.sh` pins versions via environment variable `NSH_VERSION="v0.11.0"` (never a `--version` CLI flag). Windows runners install via `irm https://nsh.dev/install.ps1 | iex`.
 - Linux jobs building `navidog-core` / `keyring` / `libdbus-sys` require `libdbus-1-dev pkg-config`.
 
 ## Verification & Commit Rules

@@ -36,6 +36,23 @@ import {
 } from "./workspace";
 
 export const activeConnectionId = signal<string | null>(null);
+
+/** Switches the active connection and resets per-connection status bar metrics. */
+export function setActiveConnectionId(id: string | null): void {
+  if (activeConnectionId() === id) return;
+  activeConnectionId.set(id);
+  const status = id ? connectedStatus()[id] : undefined;
+  const cfg = id ? connections().find((c) => c.id === id) : undefined;
+  statusInfo.set({
+    connectionId: id ?? undefined,
+    connected: Boolean(status),
+    connectionLabel: cfg
+      ? status
+        ? `${cfg.name} · ${status.version}`
+        : cfg.name
+      : undefined,
+  });
+}
 export const activeDatabase = signal<string | null>(null);
 export const activeSchema = signal<string | null>(null);
 
@@ -531,7 +548,7 @@ export function removeConnectionConfig(id: string): void {
     return copy;
   });
   if (activeConnectionId() === id) {
-    activeConnectionId.set(null);
+    setActiveConnectionId(null);
     activeDatabase.set(null);
     activeSchema.set(null);
   }
@@ -592,7 +609,7 @@ export async function connectToConnection(
   try {
     const status = await nativeApi.connect(id, dbPassword ?? null, sshSecret ?? null);
     connectedStatus.update((m) => ({ ...m, [id]: status }));
-    activeConnectionId.set(id);
+    setActiveConnectionId(id);
     passwordPrompt.set(null);
     statusInfo.set({
       connectionId: id,
@@ -1008,7 +1025,7 @@ export function openObjectListTab(
   schema?: string | null,
   kind: ObjectKind = "table",
 ): void {
-  activeConnectionId.set(connectionId);
+  setActiveConnectionId(connectionId);
   if (database !== undefined) activeDatabase.set(database);
   if (schema !== undefined) activeSchema.set(schema);
   focusObjectsTab(kind);
@@ -1093,7 +1110,7 @@ export function formatNewQueryTabTitle(
 export function openRedisBrowserTab(connectionId: string, dbIndex = 0): void {
   const conn = getConnectionById(connectionId);
   const dbName = `db${dbIndex}`;
-  activeConnectionId.set(connectionId);
+  setActiveConnectionId(connectionId);
   activeDatabase.set(dbName);
   openWorkspaceTab({
     id: `redis-browser:${connectionId}:${dbIndex}`,

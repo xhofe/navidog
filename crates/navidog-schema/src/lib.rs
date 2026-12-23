@@ -7,12 +7,11 @@ use navidog_db::{
     quote_ident, quote_string, quote_table,
 };
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// Editable column specification inside the Table Designer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct ColumnDraft {
     /// Original column name when modifying an existing table (tracks renames).
     pub original_name: Option<String>,
@@ -60,9 +59,9 @@ impl From<&ColumnInfo> for ColumnDraft {
 }
 
 /// Complete editable table draft for creating or altering a table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct TableDraft {
     pub dialect: Dialect,
     pub database: Option<String>,
@@ -106,7 +105,8 @@ impl TableDraft {
 }
 
 /// Result of diffing a [`TableDraft`] against existing [`TableMetadata`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaDiffPlan {
     pub statements: Vec<String>,

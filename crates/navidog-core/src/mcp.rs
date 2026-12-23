@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// SecretVault slot storing the generated Streamable HTTP MCP Bearer Token.
 pub const MCP_HTTP_TOKEN_SECRET_SLOT: &str = "mcp:http_bearer_token";
@@ -18,11 +17,13 @@ pub const DEFAULT_MCP_HTTP_PORT: u16 = 5277;
 pub const DEFAULT_MCP_HTTP_PATH: &str = "/mcp";
 
 /// Three-tier permission level shared by MCP and CLI central policy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum McpPermissionLevel {
     /// Metadata discovery and read-only SQL queries only.
     #[default]
+    #[cfg_attr(feature = "nsh", prop(rename = "read-only"))]
     ReadOnly,
     /// Read-only plus bounded DML writes (`INSERT`, filtered `UPDATE`/`DELETE`) and non-destructive connection updates.
     Write,
@@ -41,7 +42,8 @@ impl McpPermissionLevel {
 }
 
 /// Top-level connection visibility mode for MCP / CLI.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum McpConnectionAccess {
     /// Expose all saved connections (including future connections).
@@ -52,7 +54,8 @@ pub enum McpConnectionAccess {
 }
 
 /// Per-connection database visibility mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum McpDatabaseAccess {
     /// Allow all databases reachable by the connection.
@@ -65,9 +68,9 @@ pub enum McpDatabaseAccess {
 }
 
 /// Per-connection permission and database scope override inside `mcp.json`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct McpConnectionRule {
     /// Optional permission override; `None` inherits `McpPolicy::global_permission`.
     #[serde(default)]
@@ -84,9 +87,9 @@ pub struct McpConnectionRule {
 }
 
 /// Configuration for the Streamable HTTP MCP transport.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct McpHttpConfig {
     /// Whether the Desktop-hosted Streamable HTTP MCP server is enabled.
     #[serde(default)]
@@ -168,9 +171,9 @@ impl McpHttpConfig {
 }
 
 /// Central MCP and CLI access/permission policy stored in `<data_dir>/mcp.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct McpPolicy {
     /// Global default permission level (`read-only` by default).
     #[serde(default)]

@@ -10,15 +10,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use serde::Serialize;
-use ts_rs::TS;
 
 use crate::types::{CellValue, ResultColumn, RowChange};
 
 /// Lightweight mutation summary returned to TSX after any dataset edit.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
 pub struct DatasetStats {
-    #[ts(type = "number")]
     pub rev: u64,
     pub row_count: usize,
     pub base_row_count: usize,
@@ -29,9 +28,9 @@ pub struct DatasetStats {
 }
 
 /// On-demand single-row snapshot for the Inspector Row Details panel or Value Drawer.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct DatasetRowSnapshot {
     pub row_index: usize,
     pub values: Vec<CellValue>,
@@ -45,14 +44,15 @@ pub struct DatasetRowSnapshot {
 
 /// Lossless single-cell detail returned for Copy Cell and the Value Drawer.
 /// Preserves exact integer/decimal text without JS IEEE-754 number rounding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
 pub struct DatasetCellDetail {
-    #[ts(type = "\"null\" | \"bool\" | \"int\" | \"uint\" | \"float\" | \"text\" | \"json\" | \"bytes\"")]
+    #[cfg_attr(feature = "nsh", prop(ts = "\"null\" | \"bool\" | \"int\" | \"uint\" | \"float\" | \"text\" | \"json\" | \"bytes\""))]
     pub kind: String,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub bytes: Option<Vec<u8>>,
 }
 

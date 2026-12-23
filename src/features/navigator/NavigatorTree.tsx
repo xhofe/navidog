@@ -30,6 +30,7 @@ import {
   getConnectionById,
   groups,
   inspectObject,
+  setActiveConnectionId,
   loadingScopes,
   objectsByScope,
   openDesignerTab,
@@ -170,7 +171,7 @@ export function NavigatorTree() {
         void connectToConnection(meta.connectionId);
       }
     } else if (meta.type === "database" && meta.connectionId && meta.database) {
-      activeConnectionId.set(meta.connectionId);
+      setActiveConnectionId(meta.connectionId);
       activeDatabase.set(meta.database);
       const cfg = getConnectionById(meta.connectionId);
       if (cfg?.dialect === "redis") {
@@ -182,7 +183,7 @@ export function NavigatorTree() {
         void ensureObjectsLoaded(meta.connectionId, meta.database, meta.database);
       }
     } else if (meta.type === "schema" && meta.connectionId && meta.database && meta.schema) {
-      activeConnectionId.set(meta.connectionId);
+      setActiveConnectionId(meta.connectionId);
       activeDatabase.set(meta.database);
       activeSchema.set(meta.schema);
       void ensureObjectsLoaded(meta.connectionId, meta.database, meta.schema);
@@ -193,7 +194,7 @@ export function NavigatorTree() {
     selected.set(id);
     const meta = metaMap.get(id);
     if (!meta || !meta.connectionId) return;
-    activeConnectionId.set(meta.connectionId);
+    setActiveConnectionId(meta.connectionId);
     if (meta.database) activeDatabase.set(meta.database);
     if (meta.schema) activeSchema.set(meta.schema);
 

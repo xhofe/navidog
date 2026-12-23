@@ -1,4 +1,4 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Badge, Button, Icon, IconButton, Popover } from "../../components";
@@ -29,13 +29,20 @@ export function AiAssistantPanel() {
 
   const historyOpen = signal(false);
   let lastScopedConnId = "";
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+  });
 
   // Reload per-connection conversation list whenever the effective scope connection changes.
   effect(() => {
     const scope = getEffectiveAiScope().connectionId;
     if (scope === lastScopedConnId) return;
     lastScopedConnId = scope;
-    refreshAiConversations(scope);
+    queueMicrotask(() => {
+      if (disposed || lastScopedConnId !== scope) return;
+      refreshAiConversations(scope);
+    });
   });
 
   const scope = () => getActiveAiTargetScope();

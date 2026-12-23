@@ -14,7 +14,6 @@ use nsh_core::prelude::*;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::bridge::{Bridge, BridgeOut};
 use crate::{get_redis_session, run_bg};
 
 struct ActiveStream {
@@ -76,11 +75,11 @@ pub struct NavidogRedis;
 #[module]
 impl NavidogRedis {
     /// Lists logical databases (`db0..dbN`) and their key counts.
-    pub async fn list_dbs(connection_id: String) -> Result<Vec<BridgeOut<RedisDbInfo>>, String> {
+    pub async fn list_dbs(connection_id: String) -> Result<Vec<RedisDbInfo>, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let dbs = session.list_dbs().await.map_err(|e| format!("{e:#}"))?;
-            Ok(dbs.into_iter().map(BridgeOut).collect())
+            Ok(dbs)
         })
         .await
     }
@@ -93,14 +92,14 @@ impl NavidogRedis {
         pattern: String,
         key_type: Option<String>,
         count: u32,
-    ) -> Result<BridgeOut<RedisScanPage>, String> {
+    ) -> Result<RedisScanPage, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let page = session
                 .scan_keys(db, &cursor, &pattern, key_type.as_deref(), count as usize)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(page))
+            Ok(page)
         })
         .await
     }
@@ -110,14 +109,14 @@ impl NavidogRedis {
         connection_id: String,
         db: u32,
         key: String,
-    ) -> Result<BridgeOut<RedisKeyDetail>, String> {
+    ) -> Result<RedisKeyDetail, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let detail = session
                 .get_key_detail(db, &key)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(detail))
+            Ok(detail)
         })
         .await
     }
@@ -125,12 +124,12 @@ impl NavidogRedis {
     /// Creates a new key of one of the 6 core Redis types.
     pub async fn create_key(
         connection_id: String,
-        request: Bridge<RedisCreateKeyRequest>,
+        request: RedisCreateKeyRequest,
     ) -> Result<(), String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             session
-                .create_key(&request.0)
+                .create_key(&request)
                 .await
                 .map_err(|e| format!("{e:#}"))
         })
@@ -219,14 +218,14 @@ impl NavidogRedis {
         cursor: String,
         pattern: String,
         count: u32,
-    ) -> Result<BridgeOut<RedisHashPage>, String> {
+    ) -> Result<RedisHashPage, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let page = session
                 .hash_scan(db, &key, &cursor, &pattern, count as usize)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(page))
+            Ok(page)
         })
         .await
     }
@@ -273,14 +272,14 @@ impl NavidogRedis {
         key: String,
         start: u64,
         count: u32,
-    ) -> Result<BridgeOut<RedisListPage>, String> {
+    ) -> Result<RedisListPage, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let page = session
                 .list_range(db, &key, start, count as usize)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(page))
+            Ok(page)
         })
         .await
     }
@@ -347,14 +346,14 @@ impl NavidogRedis {
         cursor: String,
         pattern: String,
         count: u32,
-    ) -> Result<BridgeOut<RedisSetPage>, String> {
+    ) -> Result<RedisSetPage, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let page = session
                 .set_scan(db, &key, &cursor, &pattern, count as usize)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(page))
+            Ok(page)
         })
         .await
     }
@@ -401,14 +400,14 @@ impl NavidogRedis {
         offset: u64,
         count: u32,
         descending: bool,
-    ) -> Result<BridgeOut<RedisZSetPage>, String> {
+    ) -> Result<RedisZSetPage, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let page = session
                 .zset_range(db, &key, offset, count as usize, descending)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(page))
+            Ok(page)
         })
         .await
     }
@@ -456,14 +455,14 @@ impl NavidogRedis {
         cursor: Option<String>,
         count: u32,
         reverse: bool,
-    ) -> Result<BridgeOut<RedisStreamPage>, String> {
+    ) -> Result<RedisStreamPage, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let page = session
                 .stream_range(db, &key, cursor.as_deref(), count as usize, reverse)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(page))
+            Ok(page)
         })
         .await
     }
@@ -474,12 +473,12 @@ impl NavidogRedis {
         db: u32,
         key: String,
         id: Option<String>,
-        fields: Vec<Bridge<RedisStreamField>>,
+        fields: Vec<RedisStreamField>,
     ) -> Result<String, String> {
         let session = get_redis_session(&connection_id)?;
         let pairs: Vec<(String, String)> = fields
             .into_iter()
-            .map(|f| (f.0.field, f.0.value))
+            .map(|f| (f.field, f.value))
             .collect();
         run_bg(async move {
             session
@@ -512,14 +511,14 @@ impl NavidogRedis {
         connection_id: String,
         db: u32,
         key: String,
-    ) -> Result<Vec<BridgeOut<RedisStreamGroupInfo>>, String> {
+    ) -> Result<Vec<RedisStreamGroupInfo>, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let groups = session
                 .stream_groups(db, &key)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(groups.into_iter().map(BridgeOut).collect())
+            Ok(groups)
         })
         .await
     }
@@ -529,24 +528,24 @@ impl NavidogRedis {
         connection_id: String,
         db: u32,
         script: String,
-    ) -> Result<Vec<BridgeOut<RedisCommandResult>>, String> {
+    ) -> Result<Vec<RedisCommandResult>, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let results = session
                 .execute_commands(db, &script)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(results.into_iter().map(BridgeOut).collect())
+            Ok(results)
         })
         .await
     }
 
     /// Fetches parsed Redis `INFO` snapshot.
-    pub async fn server_info(connection_id: String) -> Result<BridgeOut<RedisServerInfo>, String> {
+    pub async fn server_info(connection_id: String) -> Result<RedisServerInfo, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let info = session.server_info().await.map_err(|e| format!("{e:#}"))?;
-            Ok(BridgeOut(info))
+            Ok(info)
         })
         .await
     }
@@ -555,14 +554,14 @@ impl NavidogRedis {
     pub async fn slowlog_get(
         connection_id: String,
         count: u32,
-    ) -> Result<Vec<BridgeOut<RedisSlowlogEntry>>, String> {
+    ) -> Result<Vec<RedisSlowlogEntry>, String> {
         let session = get_redis_session(&connection_id)?;
         run_bg(async move {
             let entries = session
                 .slowlog_get(count as usize)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
-            Ok(entries.into_iter().map(BridgeOut).collect())
+            Ok(entries)
         })
         .await
     }
@@ -601,7 +600,7 @@ impl NavidogRedis {
         connection_id: String,
         channels: Vec<String>,
         patterns: Vec<String>,
-        #[args(event)] on_event: Callback<Bridge<RedisPubSubEvent>>,
+        #[args(event)] on_event: Callback<RedisPubSubEvent>,
     ) -> Result<(), String> {
         let session = get_redis_session(&connection_id)?;
         let cancel = CancellationToken::new();
@@ -645,7 +644,7 @@ impl NavidogRedis {
         });
 
         while let Some(ev) = rx.recv().await {
-            on_event.post(Bridge(ev));
+            on_event.post(ev);
         }
 
         let _ = bg_handle.await;
@@ -667,7 +666,7 @@ impl NavidogRedis {
     pub async fn start_monitor(
         stream_id: String,
         connection_id: String,
-        #[args(event)] on_event: Callback<Bridge<RedisMonitorEvent>>,
+        #[args(event)] on_event: Callback<RedisMonitorEvent>,
     ) -> Result<(), String> {
         let session = get_redis_session(&connection_id)?;
         let cancel = CancellationToken::new();
@@ -710,7 +709,7 @@ impl NavidogRedis {
         });
 
         while let Some(ev) = rx.recv().await {
-            on_event.post(Bridge(ev));
+            on_event.post(ev);
         }
 
         let _ = bg_handle.await;

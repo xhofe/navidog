@@ -33,10 +33,10 @@ import { TableBottomBar } from "./TableBottomBar";
 import { TableDialogs } from "./TableDialogs";
 import { TableFilterBar } from "./TableFilterBar";
 
-function bytesToHexDump(bytes: number[]): string {
+function bytesToHexDump(bytes: Uint8Array | number[]): string {
   const lines: string[] = [];
   for (let i = 0; i < bytes.length; i += 16) {
-    const chunk = bytes.slice(i, i + 16);
+    const chunk = Array.from(bytes.slice(i, i + 16));
     const offset = i.toString(16).padStart(8, "0");
     const hex = chunk.map((b) => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
     const ascii = chunk

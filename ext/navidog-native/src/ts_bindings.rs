@@ -142,10 +142,11 @@ fn nsh_declarations_export_typed_bridge_surface() {
     ];
 
     for ty in required_types {
-        let needle = format!("export type {ty} =");
+        let type_needle = format!("export type {ty} =");
+        let iface_needle = format!("export interface {ty} {{");
         assert!(
-            dts.contains(&needle),
-            "expected nsh declarations to export `{ty}`, missing `{needle}`"
+            dts.contains(&type_needle) || dts.contains(&iface_needle),
+            "expected nsh declarations to export `{ty}`, missing `{type_needle}` / `{iface_needle}`"
         );
     }
 
@@ -184,8 +185,16 @@ fn native_ts_reexports_nsh_types_without_duplicates() {
     let generated_names: Vec<&str> = dts
         .lines()
         .filter_map(|line| {
-            let rest = line.strip_prefix("export type ")?;
-            rest.split_whitespace().next()
+            let trimmed = line.trim_start();
+            let rest = trimmed
+                .strip_prefix("export type ")
+                .or_else(|| trimmed.strip_prefix("export interface "))?;
+            if rest.starts_with('*') {
+                return None;
+            }
+            rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .filter(|name| !name.is_empty())
         })
         .collect();
     assert!(

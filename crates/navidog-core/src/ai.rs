@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
 /// Global conversation bucket used when no database connection is active.
@@ -16,21 +15,29 @@ pub const AI_GLOBAL_CONNECTION_ID: &str = "__global__";
 pub const MAX_CONVERSATION_BYTES: usize = 512 * 1024;
 
 /// Supported LLM provider presets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 pub enum AiProviderKind {
     #[serde(rename = "openai")]
+    #[cfg_attr(feature = "nsh", prop(rename = "openai"))]
     OpenAi,
     #[serde(rename = "anthropic")]
+    #[cfg_attr(feature = "nsh", prop(rename = "anthropic"))]
     Anthropic,
     #[serde(rename = "gemini")]
+    #[cfg_attr(feature = "nsh", prop(rename = "gemini"))]
     Gemini,
     #[serde(rename = "deepseek")]
+    #[cfg_attr(feature = "nsh", prop(rename = "deepseek"))]
     DeepSeek,
     #[serde(rename = "openrouter")]
+    #[cfg_attr(feature = "nsh", prop(rename = "openrouter"))]
     OpenRouter,
     #[serde(rename = "ollama")]
+    #[cfg_attr(feature = "nsh", prop(rename = "ollama"))]
     Ollama,
     #[serde(rename = "openai-compatible")]
+    #[cfg_attr(feature = "nsh", prop(rename = "openai-compatible"))]
     OpenAiCompatible,
 }
 
@@ -74,7 +81,8 @@ impl AiProviderKind {
 }
 
 /// Assistant operating mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum AiMode {
     Ask,
@@ -83,24 +91,29 @@ pub enum AiMode {
 }
 
 /// 4-tier SQL execution approval policy for Agent mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum AiApprovalMode {
     /// Metadata tools auto-run; all SQL queries (including SELECT) require approval.
+    #[cfg_attr(feature = "nsh", prop(rename = "approve-all"))]
     ApproveAll,
     /// Read-only SELECT/EXPLAIN auto-run; DML/DDL/destructive require one-time approval.
     #[default]
+    #[cfg_attr(feature = "nsh", prop(rename = "read-auto"))]
     ReadAuto,
     /// Read-only + standard DML/DDL auto-run; destructive statements require approval.
+    #[cfg_attr(feature = "nsh", prop(rename = "auto-approve"))]
     AutoApprove,
     /// All tools and SQL statements execute automatically without approval prompts.
+    #[cfg_attr(feature = "nsh", prop(rename = "full-access"))]
     FullAccess,
 }
 
 /// Named LLM provider profile persisted in `ai_profiles.json` (API keys live in `SecretVault`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct AiProfile {
     pub id: String,
     pub name: String,
@@ -142,9 +155,9 @@ pub fn ai_profile_secret_slot(profile_id: &str) -> String {
 }
 
 /// Persisted global AI assistant settings (`ai_settings.json`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct AiSettingsConfig {
     #[serde(default)]
     pub active_profile_id: Option<String>,
@@ -181,7 +194,8 @@ impl Default for AiSettingsConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum AiChatRole {
     User,
@@ -189,14 +203,14 @@ pub enum AiChatRole {
 }
 
 /// Recorded tool invocation inside an assistant turn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct AiToolCallRecord {
     pub id: String,
     pub name: String,
     #[serde(default)]
-    #[ts(type = "Record<string, unknown>")]
+    #[cfg_attr(feature = "nsh", prop(ts = "Record<string, unknown>"))]
     pub arguments: serde_json::Value,
     #[serde(default)]
     pub output: Option<String>,
@@ -209,7 +223,8 @@ pub struct AiToolCallRecord {
 }
 
 /// Ordered output segment recorded inside an assistant turn (thinking, tool call, or visible answer text).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject), prop(tag = "type"))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AiReasoningStep {
     Reasoning { text: String },
@@ -218,9 +233,9 @@ pub enum AiReasoningStep {
 }
 
 /// Optional token usage metadata returned by the model.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct AiUsage {
     #[serde(default)]
     pub prompt_tokens: Option<u32>,
@@ -231,9 +246,9 @@ pub struct AiUsage {
 }
 
 /// Single chat message persisted inside an `AiConversation`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct AiChatMessage {
     pub id: String,
     pub role: AiChatRole,
@@ -293,9 +308,9 @@ impl AiChatMessage {
 }
 
 /// Full persisted AI conversation bound to a connection/database/schema scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct AiConversation {
     pub id: String,
     pub title: String,
@@ -349,9 +364,9 @@ impl AiConversation {
 }
 
 /// Lightweight conversation header returned when listing history.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 #[serde(rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct AiConversationSummary {
     pub id: String,
     pub title: String,
