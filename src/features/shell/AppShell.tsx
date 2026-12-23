@@ -1,4 +1,4 @@
-import { cleanup, effect, platform, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, platform, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -241,7 +241,7 @@ function ObjectsHomePanel() {
 
 /** Compact bottom status bar with live connection dot, global loading indicator, and row/latency metrics. */
 function StatusBar() {
-  effect(() => {
+  const effectiveStatus = computed(() => {
     const id = activeConnectionId();
     const status = id ? connectedStatus()[id] : undefined;
     const cfg = id ? connections().find((c) => c.id === id) : undefined;
@@ -252,15 +252,11 @@ function StatusBar() {
         ? `${cfg.name} · ${status.version}`
         : cfg.name
       : undefined;
-    statusInfo.update((prev) => {
-      const sameSession = prev.connectionId === connectionId && prev.connected === connected;
-      if (sameSession && prev.connectionLabel === connectionLabel) return prev;
-      if (sameSession) return { ...prev, connectionLabel };
-      if (!connected) {
-        return { connectionId, connected: false, connectionLabel };
-      }
-      return { connectionId, connected: true, connectionLabel };
-    });
+    const prev = statusInfo();
+    if (prev.connectionId === connectionId && prev.connected === connected) {
+      return { ...prev, connectionLabel };
+    }
+    return { connectionId, connected, connectionLabel };
   });
 
   const globalBusyLabel = (): string | null => {
@@ -278,21 +274,21 @@ function StatusBar() {
       <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden pr-2">
         <View
           class={`size-1.5 shrink-0 rounded-full ${
-            statusInfo().connected ? "bg-success" : "bg-muted-foreground/45"
+            effectiveStatus().connected ? "bg-success" : "bg-muted-foreground/45"
           }`}
         />
         <Text
           class="max-w-52 shrink-0 truncate text-[11px] text-muted-foreground"
           tooltip={
-            <AppTooltip text={statusInfo().connectionLabel ?? t("app.no_connection")} />
+            <AppTooltip text={effectiveStatus().connectionLabel ?? t("app.no_connection")} />
           }
         >
-          {statusInfo().connectionLabel ?? t("app.no_connection")}
+          {effectiveStatus().connectionLabel ?? t("app.no_connection")}
         </Text>
         <If when={globalBusyLabel()}>
           {(lbl) => <LoadingIndicator label={lbl()} class="ml-1 shrink-0" />}
         </If>
-        <If when={statusInfo().message}>
+        <If when={effectiveStatus().message}>
           {(msg) => (
             <Text
               class="min-w-0 flex-1 truncate text-[11px] text-foreground"
@@ -305,25 +301,25 @@ function StatusBar() {
       </View>
 
       <View class="shrink-0 flex-row items-center gap-3">
-        <If when={(statusInfo().pendingChanges ?? 0) > 0}>
+        <If when={(effectiveStatus().pendingChanges ?? 0) > 0}>
           <Text class="text-[11px] font-medium text-warning">
-            {t("shell.status_changes", { count: statusInfo().pendingChanges ?? 0 })}
+            {t("shell.status_changes", { count: effectiveStatus().pendingChanges ?? 0 })}
           </Text>
         </If>
-        <If when={statusInfo().rowCount !== undefined}>
+        <If when={effectiveStatus().rowCount !== undefined}>
           <Text
             class="font-mono text-[11px] text-muted-foreground"
             style={{ fontVariant: ["tabular-nums"] }}
           >
-            {t("shell.status_rows", { count: statusInfo().rowCount ?? 0 })}
+            {t("shell.status_rows", { count: effectiveStatus().rowCount ?? 0 })}
           </Text>
         </If>
-        <If when={statusInfo().elapsedMs !== undefined}>
+        <If when={effectiveStatus().elapsedMs !== undefined}>
           <Text
             class="font-mono text-[11px] text-muted-foreground"
             style={{ fontVariant: ["tabular-nums"] }}
           >
-            {t("shell.status_elapsed", { ms: statusInfo().elapsedMs ?? 0 })}
+            {t("shell.status_elapsed", { ms: effectiveStatus().elapsedMs ?? 0 })}
           </Text>
         </If>
       </View>

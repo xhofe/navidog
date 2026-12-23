@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Storage } from "nsh";
+import { signal, Storage } from "nsh";
 import { setLocale } from "nsh/i18n";
 import {
   applyAppearanceAndAccent,
@@ -38,6 +38,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
 export const settings = signal<AppSettings>(DEFAULT_SETTINGS);
 let hydrated = false;
 
+function applySettingsSideEffects(s: AppSettings): void {
+  applyAppearanceAndAccent(s.appearance, s.accent);
+  setLocale(s.language === "system" ? null : s.language);
+}
+
 export async function hydrateSettings(): Promise<void> {
   if (hydrated) return;
   hydrated = true;
@@ -45,7 +50,9 @@ export async function hydrateSettings(): Promise<void> {
     const raw = await Storage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
-      settings.set({ ...DEFAULT_SETTINGS, ...parsed });
+      const next = { ...DEFAULT_SETTINGS, ...parsed };
+      settings.set(next);
+      applySettingsSideEffects(next);
     }
   } catch {
     // Keep defaults if storage is empty or malformed.
@@ -53,27 +60,13 @@ export async function hydrateSettings(): Promise<void> {
 }
 
 export function updateSettings(patch: Partial<AppSettings>): void {
-  settings.update((prev) => {
-    const next = { ...prev, ...patch };
-    void Storage.setItem(STORAGE_KEY, JSON.stringify(next));
-    return next;
-  });
+  const next = { ...settings(), ...patch };
+  settings.set(next);
+  applySettingsSideEffects(next);
+  void Storage.setItem(STORAGE_KEY, JSON.stringify(next));
 }
 
-let effectsBound = false;
-
-/** Synchronizes appearance, accent theme, and i18n locale with settings signals. */
+/** Applies the current appearance, accent theme, and i18n locale once on shell mount. */
 export function bindSettingsEffects(): void {
-  if (effectsBound) return;
-  effectsBound = true;
-  effect(() => {
-    const s = settings();
-    applyAppearanceAndAccent(s.appearance, s.accent);
-    setLocale(s.language === "system" ? null : s.language);
-  });
-  // The effect is owned by the caller. A Dock reopen mounts a new shell after
-  // the previous one disposed this effect, so the next caller must bind again.
-  cleanup(() => {
-    effectsBound = false;
-  });
+  applySettingsSideEffects(settings());
 }

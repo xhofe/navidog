@@ -1,4 +1,4 @@
-import { effect, signal, Text, View, type InputRef } from "nsh";
+import { cleanup, effect, signal, Text, View, type InputRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -47,6 +47,10 @@ export function AiComposer(props: AiComposerProps) {
   let promptInputRef: InputRef | null = null;
   let shouldRefocusPrompt = false;
   let lastCatalogScopeKey = "";
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+  });
 
   // Drop stale table/view mention chips whenever the active target database scope changes.
   effect(() => {
@@ -54,7 +58,10 @@ export function AiComposer(props: AiComposerProps) {
     const key = `${scope.realConnectionId ?? ""}|${scope.database ?? ""}|${scope.schema ?? ""}`;
     if (key === lastCatalogScopeKey) return;
     lastCatalogScopeKey = key;
-    pruneMismatchedCatalogMentions(scope);
+    queueMicrotask(() => {
+      if (disposed || lastCatalogScopeKey !== key) return;
+      pruneMismatchedCatalogMentions(scope);
+    });
   });
 
   const mentionId = (item: AiDraftMention): string =>

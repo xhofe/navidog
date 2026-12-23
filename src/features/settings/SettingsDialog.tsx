@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, computed, effect, platform, signal } from "nsh";
+import { Image, Scroll, Text, View, cleanup, computed, effect, linkedSignal, platform } from "nsh";
 import appIcon from "../../../assets/icon.svg";
 import { Button as BaseButton } from "nsh/base";
 import { Window, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
@@ -65,13 +65,24 @@ const NAV_ITEMS: SidebarNavItem[] = [
  * to a centered modal dialog on non-desktop environments).
  */
 export function SettingsDialog() {
-  const tab = signal<SettingsTab>("general");
+  const tab = linkedSignal<SettingsTab>(() => {
+    void settingsRequestNonce();
+    return settingsInitialTab();
+  });
+
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+  });
 
   effect(() => {
     void settingsRequestNonce();
     if (settingsOpen()) {
-      tab.set(settingsInitialTab());
-      refreshVaultStatus();
+      queueMicrotask(() => {
+        if (!disposed && settingsOpen()) {
+          refreshVaultStatus();
+        }
+      });
     }
   });
 
