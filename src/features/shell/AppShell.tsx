@@ -253,7 +253,7 @@ function StatusBar() {
         : cfg.name
       : undefined;
     const prev = statusInfo();
-    if (prev.connectionId === connectionId && prev.connected === connected) {
+    if (prev.connectionId === connectionId && Boolean(prev.connected) === connected) {
       return { ...prev, connectionLabel };
     }
     return { connectionId, connected, connectionLabel };
