@@ -236,6 +236,10 @@ impl RedisTransport {
     }
 
     /// Executes a `redis::Cmd` against logical database `db` (Cluster only supports db0).
+    ///
+    /// Server error replies (for example `NOAUTH` when a password is required but none
+    /// was provided) are returned as errors rather than successful values, so callers
+    /// such as connection testing do not mistake them for a working connection.
     pub(crate) async fn query_cmd(&self, db: u32, cmd: &redis::Cmd) -> Result<redis::Value> {
         match &self.backend {
             RedisBackend::Standalone { host, port, conns } => {
@@ -257,7 +261,7 @@ impl RedisTransport {
                 }
                 let mut c = conn.expect("connection inserted");
                 match c.req_packed_command(cmd).await {
-                    Ok(v) => Ok(v),
+                    Ok(v) => ensure_no_server_error(v),
                     Err(e) => {
                         if should_invalidate_connection(&e) {
                             conns.lock().await.remove(&db);
@@ -289,7 +293,7 @@ impl RedisTransport {
                 }
                 let mut c = conn.expect("connection inserted");
                 match c.req_packed_command(cmd).await {
-                    Ok(v) => Ok(v),
+                    Ok(v) => ensure_no_server_error(v),
                     Err(e) => {
                         if should_invalidate_connection(&e) {
                             conns.lock().await.remove(&db);
@@ -303,9 +307,11 @@ impl RedisTransport {
                     bail!("Redis Cluster only supports logical database db0 (requested db{db}).");
                 }
                 let mut c = conn.clone();
-                c.req_packed_command(cmd)
+                let value = c
+                    .req_packed_command(cmd)
                     .await
-                    .map_err(|e| anyhow::anyhow!("{e}"))
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                ensure_no_server_error(value)
             }
         }
     }
@@ -455,6 +461,22 @@ impl RedisTransport {
 
     pub(crate) fn connect_timeout(&self) -> Duration {
         Duration::from_secs(self.config.connect_timeout_secs.max(1) as u64)
+    }
+}
+
+/// Converts a Redis server error reply into an `Err`.
+///
+/// `req_packed_command` returns error replies such as `NOAUTH` as
+/// `Value::ServerError` instead of failing, unlike typed `query_async` calls.
+fn ensure_no_server_error(value: redis::Value) -> Result<redis::Value> {
+    match value {
+        redis::Value::ServerError(err) => match err.details() {
+            Some(detail) if !detail.is_empty() => {
+                Err(anyhow::anyhow!("{} {}", err.code(), detail))
+            }
+            _ => Err(anyhow::anyhow!("{}", err.code())),
+        },
+        other => Ok(other),
     }
 }
 
@@ -719,4 +741,30 @@ fn parse_cluster_slot_masters(raw: &redis::Value, fallback_host: &str) -> Vec<(S
         masters.push((host, port));
     }
     masters
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_no_server_error;
+
+    #[test]
+    fn noauth_reply_is_an_error() {
+        // A password-protected server replies to an unauthenticated PING with
+        // NOAUTH; treating that reply as success made connection tests pass
+        // when no password had been provided.
+        let reply = redis::parse_redis_value(b"-NOAUTH Authentication required.\r\n")
+            .expect("parse NOAUTH reply");
+        let err = ensure_no_server_error(reply).expect_err("NOAUTH must be an error");
+        assert_eq!(err.to_string(), "NOAUTH Authentication required.");
+    }
+
+    #[test]
+    fn successful_reply_passes_through() {
+        let reply = redis::parse_redis_value(b"+PONG\r\n").expect("parse PONG reply");
+        let value = ensure_no_server_error(reply).expect("PONG must succeed");
+        assert!(matches!(
+            value,
+            redis::Value::SimpleString(ref s) if s == "PONG"
+        ));
+    }
 }

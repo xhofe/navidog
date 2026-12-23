@@ -12,6 +12,10 @@
 - Build against Native Shell 0.10.1.
 - Unify the PostgreSQL TLS stack on `rustls` and align `argon2`, `base64`, and `chacha20poly1305` to reduce duplicate dependencies.
 
+### 🐛 Bug Fixes
+
+- Fail Redis connection tests when the server requires authentication but no password is provided, instead of treating the `NOAUTH` reply as a successful connection.
+
 ## 0.1.0-alpha.2 - 2026-12-19
 
 ### ✨ New Features
