@@ -52,20 +52,20 @@ pub(crate) async fn list_dbs(transport: &RedisTransport) -> Result<Vec<RedisDbIn
         }]);
     }
 
-    let keyspace_raw = value_to_string(
-        &transport
-            .query_cmd(0, redis::cmd("INFO").arg("keyspace"))
-            .await
-            .unwrap_or(Value::Nil),
-    )
-    .unwrap_or_default();
+    let keyspace_val = transport
+        .query_cmd(0, redis::cmd("INFO").arg("keyspace"))
+        .await?;
+    let keyspace_raw = value_to_string(&keyspace_val).unwrap_or_default();
     let keyspace = parse_keyspace_info(&keyspace_raw);
 
-    let configured_count = transport
+    let configured_count = match transport
         .query_cmd(0, redis::cmd("CONFIG").arg("GET").arg("databases"))
         .await
-        .ok()
-        .and_then(|v| parse_config_databases(&v))
+    {
+        Err(e) if is_redis_auth_error(&e) => return Err(e),
+        Ok(v) => parse_config_databases(&v),
+        Err(_) => None,
+    }
         .unwrap_or_else(|| {
             let max_seen = keyspace.keys().copied().max().unwrap_or(0) + 1;
             max_seen.max(16)
@@ -579,6 +579,9 @@ pub(crate) async fn set_string(
     cmd.arg(key).arg(value);
     if pttl > 0 {
         cmd.arg("PX").arg(pttl);
+    } else if pttl == 0 {
+        // Key expires imminently; PX 0 is invalid so preserve expiry with a 1 ms floor.
+        cmd.arg("PX").arg(1);
     }
     transport.query_cmd(db, &cmd).await?;
     Ok(())
@@ -1093,11 +1096,12 @@ pub(crate) async fn execute_commands(
             }
             Err(err) => {
                 let elapsed_ms = started.elapsed().as_millis() as u64;
-                let msg = format!("(error) {err}");
+                let raw = err.to_string();
+                let msg = format!("(error) {raw}");
                 results.push(RedisCommandResult {
                     command: line,
-                    output: msg.clone(),
-                    json_value: serde_json::json!({ "error": msg }),
+                    output: msg,
+                    json_value: serde_json::json!({ "error": raw }),
                     elapsed_ms,
                     risk,
                     is_error: true,
@@ -1453,6 +1457,12 @@ pub(crate) fn value_to_bytes(v: &Value) -> Option<Vec<u8>> {
         Value::Double(f) => Some(f.to_string().into_bytes()),
         _ => None,
     }
+}
+
+/// Whether a Redis command error indicates missing or invalid authentication.
+fn is_redis_auth_error(err: &anyhow::Error) -> bool {
+    let msg = err.to_string().to_ascii_uppercase();
+    msg.contains("NOAUTH") || msg.contains("WRONGPASS")
 }
 
 pub(crate) fn value_to_string(v: &Value) -> Option<String> {

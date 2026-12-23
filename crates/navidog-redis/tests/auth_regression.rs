@@ -49,7 +49,7 @@ async fn handle_connection(stream: TcpStream) {
             }
             _ if !authenticated => b"-NOAUTH Authentication required.\r\n",
             Some("PING") => b"+PONG\r\n",
-            _ => b"+OK\r\n",
+            _ => b"-ERR unknown command\r\n",
         };
         if write.write_all(reply).await.is_err() {
             break;

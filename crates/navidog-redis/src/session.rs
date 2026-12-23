@@ -7,9 +7,9 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use navidog_core::ConnectionConfig;
 use navidog_db::{
-    ConnectSecrets, DatabaseInfo, Driver, MaintenanceAction, MaintenanceOutput, ObjectKind,
-    ObjectSummary, PageResult, QueryExecution, QueryResultSet, RowChange, SchemaInfo, Session,
-    TableMetadata, TableReadRequest,
+    CellValue, ConnectSecrets, DatabaseInfo, Driver, MaintenanceAction, MaintenanceOutput,
+    ObjectKind, ObjectSummary, PageResult, QueryExecution, QueryResultSet, ResultColumn, RowChange,
+    SchemaInfo, Session, TableMetadata, TableReadRequest,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -410,9 +410,31 @@ impl Session for RedisSession {
             for arg in &argv[1..] {
                 cmd.arg(arg);
             }
-            let val = self.transport.query_cmd(db, &cmd).await?;
             let elapsed_ms = started.elapsed().as_millis() as u64;
-            results.push(redis_value_to_result_set(line, &val, elapsed_ms));
+            match self.transport.query_cmd(db, &cmd).await {
+                Ok(val) => results.push(redis_value_to_result_set(line, &val, elapsed_ms)),
+                Err(err) => {
+                    let raw = err.to_string();
+                    let formatted = format!("(error) {raw}");
+                    results.push(QueryResultSet {
+                        statement: line,
+                        columns: vec![ResultColumn {
+                            name: "result".to_owned(),
+                            data_type: "text".to_owned(),
+                            primary_key: false,
+                            foreign_key: false,
+                            nullable: true,
+                            comment: None,
+                        }],
+                        rows: vec![vec![CellValue::Text(formatted.clone())]],
+                        affected_rows: 0,
+                        elapsed_ms,
+                        message: formatted,
+                        editable_table: None,
+                        editable_schema: None,
+                    });
+                }
+            }
         }
 
         Ok(QueryExecution {
