@@ -682,6 +682,7 @@ export function QueryWorkbench(props: { tab: WorkspaceTab }) {
       schema: effectiveQuerySchema() ?? undefined,
     }),
     applySql: applySqlFromAi,
+    flushDraft: flushDraftSqlPersist,
   });
 
   cleanup(() => {

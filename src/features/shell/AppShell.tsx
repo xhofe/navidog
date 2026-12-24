@@ -1,4 +1,5 @@
 import { cleanup, computed, effect, platform, Text, View, type JSX } from "nsh";
+import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -32,6 +33,7 @@ import {
   AI_PANEL_ID,
   closeAllWorkspaceTabs,
   closeOtherWorkspaceTabs,
+  detachWorkspaceTab,
   handleWorkspacePanelRemoved,
   requestCloseWorkspaceTab,
   dockLayout,
@@ -72,6 +74,7 @@ import { RedisServerInfoView } from "../redis/RedisServerInfoView";
 import { parseRedisDbIndex } from "../redis/redisUtils";
 import { SettingsDialog } from "../settings/SettingsDialog";
 import { TableViewer } from "../table-viewer/TableViewer";
+import { DetachedTabWindows } from "./DetachedTabWindows";
 import { TitleBar } from "./TitleBar";
 import { UnsavedTabCloseDialog } from "./UnsavedTabCloseDialog";
 import { WelcomeSurface } from "./WelcomeSurface";
@@ -377,9 +380,94 @@ export function AppShell(props: AppShellSlots) {
               onSelect: () => duplicateWorkspaceTab(panelId),
             }
           : null,
+        desktopAvailable && tab
+          ? {
+              label: t("menu.detach_tab"),
+              onSelect: () => {
+                detachWorkspaceTab(panelId);
+              },
+            }
+          : null,
       ],
       pagePos,
     );
+  };
+
+  const renderTabBody = (tab: WorkspaceTab): JSX.Element => {
+    if (props.renderTabContent) {
+      return props.renderTabContent(tab);
+    }
+    switch (tab.kind) {
+      case "objects":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <ObjectListView tab={tab} />
+          </ConnectedTabGate>
+        );
+      case "table":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <TableViewer tab={tab} />
+          </ConnectedTabGate>
+        );
+      case "query":
+        return <QueryWorkbench tab={tab} />;
+      case "table-designer":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <TableDesigner tab={tab} />
+          </ConnectedTabGate>
+        );
+      case "object-designer":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <ObjectDdlDesigner tab={tab} />
+          </ConnectedTabGate>
+        );
+      case "maintenance":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <MaintenanceView tab={tab} />
+          </ConnectedTabGate>
+        );
+      case "redis-browser":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <RedisBrowserView
+              connectionId={tab.connectionId}
+              initialDb={parseRedisDbIndex(tab.database, 0)}
+            />
+          </ConnectedTabGate>
+        );
+      case "redis-console":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <RedisConsoleView
+              connectionId={tab.connectionId}
+              initialDb={parseRedisDbIndex(tab.database, 0)}
+              initialCommand={tab.initialSql}
+            />
+          </ConnectedTabGate>
+        );
+      case "redis-info":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <RedisServerInfoView connectionId={tab.connectionId} />
+          </ConnectedTabGate>
+        );
+      case "redis-pubsub":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <RedisPubSubView connectionId={tab.connectionId} />
+          </ConnectedTabGate>
+        );
+      case "redis-monitor":
+        return (
+          <ConnectedTabGate tab={tab}>
+            <RedisMonitorView connectionId={tab.connectionId} />
+          </ConnectedTabGate>
+        );
+    }
   };
 
   const isMac = platform.os === "macos";
@@ -403,6 +491,11 @@ export function AppShell(props: AppShellSlots) {
         }}
         onPanelRemove={({ panel }) => {
           handleWorkspacePanelRemoved(panel);
+        }}
+        onPanelDropOutside={({ panel, screenPoint }) => {
+          if (desktopAvailable) {
+            detachWorkspaceTab(panel, screenPoint);
+          }
         }}
         panels={[
           { id: OBJECTS_HOME_TAB_ID, closable: false, zoomable: false },
@@ -592,83 +685,7 @@ export function AppShell(props: AppShellSlots) {
               </View>
             );
           }
-          if (props.renderTabContent) {
-            return <View class="flex-1 bg-background">{props.renderTabContent(tab)}</View>;
-          }
-          const body = (() => {
-            switch (tab.kind) {
-              case "objects":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <ObjectListView tab={tab} />
-                  </ConnectedTabGate>
-                );
-              case "table":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <TableViewer tab={tab} />
-                  </ConnectedTabGate>
-                );
-              case "query":
-                return <QueryWorkbench tab={tab} />;
-              case "table-designer":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <TableDesigner tab={tab} />
-                  </ConnectedTabGate>
-                );
-              case "object-designer":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <ObjectDdlDesigner tab={tab} />
-                  </ConnectedTabGate>
-                );
-              case "maintenance":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <MaintenanceView tab={tab} />
-                  </ConnectedTabGate>
-                );
-              case "redis-browser":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <RedisBrowserView
-                      connectionId={tab.connectionId}
-                      initialDb={parseRedisDbIndex(tab.database, 0)}
-                    />
-                  </ConnectedTabGate>
-                );
-              case "redis-console":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <RedisConsoleView
-                      connectionId={tab.connectionId}
-                      initialDb={parseRedisDbIndex(tab.database, 0)}
-                      initialCommand={tab.initialSql}
-                    />
-                  </ConnectedTabGate>
-                );
-              case "redis-info":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <RedisServerInfoView connectionId={tab.connectionId} />
-                  </ConnectedTabGate>
-                );
-              case "redis-pubsub":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <RedisPubSubView connectionId={tab.connectionId} />
-                  </ConnectedTabGate>
-                );
-              case "redis-monitor":
-                return (
-                  <ConnectedTabGate tab={tab}>
-                    <RedisMonitorView connectionId={tab.connectionId} />
-                  </ConnectedTabGate>
-                );
-            }
-          })();
-          return <View class="flex-1 bg-background">{body}</View>;
+          return <View class="flex-1 bg-background">{renderTabBody(tab)}</View>;
         }}
       />
 
@@ -679,6 +696,7 @@ export function AppShell(props: AppShellSlots) {
       <CommandPalettes />
       <SettingsDialog />
       <ConnectionDialog />
+      <DetachedTabWindows tabIcon={tabIcon} renderTabBody={renderTabBody} />
       <PasswordPromptDialog />
       <MasterUnlockDialog />
       <CreateDbSchemaDialog />

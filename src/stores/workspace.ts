@@ -1,4 +1,4 @@
-import { signal, Storage } from "nsh";
+import { signal, Storage, type Point } from "nsh";
 import type { DockAreaLayout, DockNode, DockRegion } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { animatePanelLayout } from "../theme/motion";
@@ -10,6 +10,11 @@ function raiseOpenWindow(id: string): void {
   if (!win) return;
   win.show();
   win.focus();
+}
+
+/** Brings the main workspace window to the front and focuses it. */
+export function raiseMainWindow(): void {
+  raiseOpenWindow("main");
 }
 
 export type WorkspaceTabKind =
@@ -135,8 +140,19 @@ export function createDefaultDockLayout(): DockAreaLayout {
 
 export type SettingsTabId = "general" | "editor" | "ai" | "mcp" | "security" | "updates" | "about";
 
+/** A workspace document tab popped out into its own native desktop window. */
+export interface DetachedTabWindow {
+  windowId: string;
+  tabId: string;
+  position?: Point | null;
+}
+
+/** Reserve window slots for main, settings, and connection-editor under `nsh.json` max=16. */
+export const MAX_DETACHED_TAB_WINDOWS = 12;
+
 export const dockLayout = signal<DockAreaLayout>(createDefaultDockLayout());
 export const tabsById = signal<Record<string, WorkspaceTab>>({});
+export const detachedWindows = signal<DetachedTabWindow[]>([]);
 export const activeTabId = signal<string | null>(OBJECTS_HOME_TAB_ID);
 export const activeObjectCategory = signal<ObjectCategoryKind>("table");
 export const inspectorTarget = signal<InspectorTarget | null>(null);
@@ -168,6 +184,7 @@ let forcedTabCloses: Set<string> | null = null;
 interface PersistedWorkspace {
   layout: DockAreaLayout;
   tabs: Record<string, WorkspaceTab>;
+  detachedTabIds?: string[];
   activeTabId: string | null;
   activeObjectCategory: ObjectCategoryKind;
 }
@@ -183,6 +200,7 @@ export function scheduleWorkspacePersist(): void {
     const payload: PersistedWorkspace = {
       layout: dockLayout(),
       tabs: tabsById(),
+      detachedTabIds: detachedWindows().map((w) => w.tabId),
       activeTabId: activeTabId(),
       activeObjectCategory: activeObjectCategory(),
     };
@@ -438,7 +456,19 @@ export async function hydrateWorkspace(): Promise<void> {
     tabsById.set(restoredTabs);
 
     if (parsed.layout && parsed.layout.center) {
-      dockLayout.set(sanitizeLayout(parsed.layout, validIds));
+      let sanitized = sanitizeLayout(parsed.layout, validIds);
+      // Fold previously detached tabs back into the main dock on launch so no drafts are lost.
+      if (Array.isArray(parsed.detachedTabIds)) {
+        for (const id of parsed.detachedTabIds) {
+          if (validIds.has(id) && !collectPanelIds(sanitized.center).includes(id)) {
+            sanitized = {
+              ...sanitized,
+              center: insertPanelIntoNode(sanitized.center, id, false).node,
+            };
+          }
+        }
+      }
+      dockLayout.set(sanitized);
     }
     if (parsed.activeObjectCategory) {
       activeObjectCategory.set(parsed.activeObjectCategory);
@@ -467,9 +497,15 @@ export function setDockLayoutPersisted(layout: DockAreaLayout): void {
   scheduleWorkspacePersist();
 }
 
-/** Returns true if `tabId` is currently visible in any split tab group (or is the active tab). */
+/** Returns true if `tabId` is currently popped out into its own detached window. */
+export function isTabDetached(tabId: string): boolean {
+  return detachedWindows().some((w) => w.tabId === tabId);
+}
+
+/** Returns true if `tabId` is currently visible in any split tab group, detached window, or active. */
 export function isWorkspaceTabVisible(tabId: string): boolean {
   if (activeTabId() === tabId) return true;
+  if (isTabDetached(tabId)) return true;
   return isPanelActiveInNode(dockLayout().center, tabId);
 }
 
@@ -485,9 +521,16 @@ export function focusObjectsTab(category?: ObjectCategoryKind): void {
   scheduleWorkspacePersist();
 }
 
-/** Opens a workspace tab (focuses if a tab with the same id already exists). */
+/** Opens a workspace tab (focuses its dock tab or detached window if it already exists). */
 export function openWorkspaceTab(tab: WorkspaceTab): void {
   tabsById.update((map) => ({ ...map, [tab.id]: tab }));
+  const detached = detachedWindows().find((w) => w.tabId === tab.id);
+  if (detached) {
+    activeTabId.set(tab.id);
+    raiseOpenWindow(detached.windowId);
+    scheduleWorkspacePersist();
+    return;
+  }
   dockLayout.update((layout) => {
     const focused = focusExistingPanel(layout.center, tab.id);
     if (focused.found) {
@@ -498,6 +541,79 @@ export function openWorkspaceTab(tab: WorkspaceTab): void {
   });
   activeTabId.set(tab.id);
   scheduleWorkspacePersist();
+}
+
+let detachedWindowSeq = 0;
+
+function makeDetachedWindowId(tabId: string): string {
+  detachedWindowSeq += 1;
+  const safe = tabId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 48);
+  return `detached-tab-${safe}-${detachedWindowSeq}`;
+}
+
+/** Moves a document tab out of the main DockArea into its own native desktop window. */
+export function detachWorkspaceTab(tabId: string, screenPoint?: Point | null): boolean {
+  if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return false;
+  if (!tabsById()[tabId]) return false;
+
+  const existing = detachedWindows().find((w) => w.tabId === tabId);
+  if (existing) {
+    activeTabId.set(tabId);
+    raiseOpenWindow(existing.windowId);
+    return true;
+  }
+  if (detachedWindows().length >= MAX_DETACHED_TAB_WINDOWS) {
+    return false;
+  }
+
+  flushQueryDraftForTab(tabId);
+
+  const windowId = makeDetachedWindowId(tabId);
+  // Register as detached BEFORE updating dockLayout so any synchronous onPanelRemove ignores it.
+  detachedWindows.update((list) => [
+    ...list,
+    { windowId, tabId, position: screenPoint ?? null },
+  ]);
+
+  withForcedTabClose(tabId, () => {
+    dockLayout.update((layout) => ({
+      ...layout,
+      center: ensureObjectsTabInCenter(removePanelFromNode(layout.center, tabId)),
+      left: layout.left ? { ...layout.left, layout: removePanelFromNode(layout.left.layout, tabId) } : null,
+      right: layout.right ? { ...layout.right, layout: removePanelFromNode(layout.right.layout, tabId) } : null,
+      bottom: layout.bottom ? { ...layout.bottom, layout: removePanelFromNode(layout.bottom.layout, tabId) } : null,
+    }));
+  });
+
+  activeTabId.set(tabId);
+  scheduleWorkspacePersist();
+  return true;
+}
+
+/** Moves a detached tab back into the main window's center DockArea. */
+export function reattachWorkspaceTab(tabId: string): boolean {
+  const existing = detachedWindows().find((w) => w.tabId === tabId);
+  if (!existing) return false;
+  if (!tabsById()[tabId]) {
+    detachedWindows.update((list) => list.filter((w) => w.tabId !== tabId));
+    return false;
+  }
+
+  flushQueryDraftForTab(tabId);
+  detachedWindows.update((list) => list.filter((w) => w.tabId !== tabId));
+
+  dockLayout.update((layout) => {
+    const focused = focusExistingPanel(layout.center, tabId);
+    if (focused.found) {
+      return { ...layout, center: focused.node };
+    }
+    const inserted = insertPanelIntoNode(layout.center, tabId, true);
+    return { ...layout, center: inserted.node };
+  });
+  activeTabId.set(tabId);
+  raiseMainWindow();
+  scheduleWorkspacePersist();
+  return true;
 }
 
 /** Updates fields of an existing workspace tab (no-op if unchanged, preventing reactive churn). */
@@ -547,7 +663,7 @@ function dirtyPanelsDropped(previous: DockAreaLayout, next: DockAreaLayout): str
   const tabs = tabsById();
   const dropped: string[] = [];
   for (const id of layoutPanelIds(previous)) {
-    if (!nextIds.has(id) && tabs[id]?.dirty) dropped.push(id);
+    if (!nextIds.has(id) && !isTabDetached(id) && tabs[id]?.dirty) dropped.push(id);
   }
   return dropped;
 }
@@ -573,6 +689,9 @@ function queueDirtyTabClose(
     return;
   }
   if (current && sameIdSet(current.ids, merged) && current.focusId === nextFocus) return;
+  if (merged.some((id) => isTabDetached(id))) {
+    raiseMainWindow();
+  }
   pendingTabClose.set({ ids: merged, focusId: nextFocus });
 }
 
@@ -638,6 +757,7 @@ export function cancelPendingTabClose(): void {
 /** Dock removed a panel. A dirty tab the user did not confirm is kept and prompted. */
 export function handleWorkspacePanelRemoved(panelId: string): void {
   if (panelId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(panelId)) return;
+  if (isTabDetached(panelId)) return;
   const tab = tabsById()[panelId];
   if (tab?.dirty && !isTabCloseForced(panelId)) {
     queueDirtyTabClose([panelId], undefined, "merge");
@@ -649,6 +769,9 @@ export function handleWorkspacePanelRemoved(panelId: string): void {
 export function closeWorkspaceTab(tabId: string): void {
   if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return;
   withForcedTabClose(tabId, () => {
+    detachedWindows.update((list) =>
+      list.some((w) => w.tabId === tabId) ? list.filter((w) => w.tabId !== tabId) : list,
+    );
     dockLayout.update((layout) => ({
       ...layout,
       center: ensureObjectsTabInCenter(removePanelFromNode(layout.center, tabId)),
@@ -842,7 +965,8 @@ export function openSettings(tab: SettingsTabId = "general"): void {
  */
 export function resetDockLayout(): void {
   animatePanelLayout();
-  const openTabIds = Object.keys(tabsById());
+  const detachedIds = new Set(detachedWindows().map((w) => w.tabId));
+  const openTabIds = Object.keys(tabsById()).filter((id) => !detachedIds.has(id));
   const centerPanels = [OBJECTS_HOME_TAB_ID, ...openTabIds];
   const curActive = activeTabId();
   const activeIdx = curActive ? Math.max(0, centerPanels.indexOf(curActive)) : 0;
@@ -884,6 +1008,7 @@ export interface ActiveQueryBridge {
   getLastError: () => string | null;
   getConnectionScope: () => { connectionId: string; database?: string; schema?: string };
   applySql: (sql: string) => void;
+  flushDraft?: () => void;
 }
 
 const queryBridges = new Map<string, ActiveQueryBridge>();
@@ -894,6 +1019,10 @@ export function registerQueryBridge(bridge: ActiveQueryBridge): void {
 
 export function unregisterQueryBridge(tabId: string): void {
   queryBridges.delete(tabId);
+}
+
+export function flushQueryDraftForTab(tabId: string): void {
+  queryBridges.get(tabId)?.flushDraft?.();
 }
 
 export function getActiveQueryBridge(): ActiveQueryBridge | null {
