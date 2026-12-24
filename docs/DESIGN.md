@@ -69,6 +69,9 @@ Every screen's state transitions are verified in both light and dark appearance:
 - **Connection Wizard & Settings**:
   - Two-step New Connection flow (Database Engine Picker → Engine Form) with Back/Next navigation.
   - Native translucent Settings sidebar (`material: "sidebar"`) + theme/accent swatch feedback (`120ms`).
+  - Logging & Diagnostics debug switch (`120ms` thumb translation) + Open Log Folder button, and MCP & CLI installer action with inline `<Spinner />` busy state.
+- **Detached Tab Windows**:
+  - Native secondary `<Window>` launched on tab drag-outside (`onPanelDropOutside`) or tab context menu with translucent macOS titlebar (`material: "titlebar"`), live dirty indicator dot, and Return to Main Window action; closing a dirty detached window raises the main window and reuses the `160ms` unsaved-tab confirmation dialog.
 - **Table Viewer (`DataGrid`) & Filter Bar**:
   - Rows remain visible during reload/pagination while bottom-bar `<RefreshButton />` spins ≥ half a turn.
   - Floating inline cell editor overlay above `hit_layer` preserves caret clicks without closing.

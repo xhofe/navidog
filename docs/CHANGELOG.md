@@ -4,6 +4,9 @@
 
 ### ✨ New Features
 
+- Add a live-reloadable Debug Logging switch and Open Log Folder button in Settings → General backed by daily rolling log files with connection and query phase timings for diagnosing slow queries.
+- Add in-app Navidog CLI installation from GitHub Releases matching the running app version (with SHA-256 verification and PATH hints) in Settings → MCP & CLI, the application menu, and Command Palette.
+- Support detaching workspace document tabs into native secondary windows by dragging a tab outside the window or via the tab context menu, with Return to Main Window and unsaved-changes close protection.
 - Add full Redis workbench support across Standalone, Sentinel, and Cluster deployments (TLS, SSH tunneling, `redis://` / `rediss://` URIs, multi-DB navigation, Prefix Tree / Flat Key Browser with `SCAN`, editors for String [Plain/JSON/Hex/gzip/zlib/zstd preview], Hash, List, Set, Sorted Set, and Stream, interactive Command Console, Server Info & Slowlog, real-time Pub/Sub and Monitor streams, plus CLI, MCP, and AI integration).
 
 ### ⚡ Improvements
