@@ -6,6 +6,7 @@ import {
 import { Icon } from "./Icon";
 
 export interface AppSwitchProps {
+  testID?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   label?: string;
@@ -18,6 +19,7 @@ export interface AppSwitchProps {
 export function Switch(props: AppSwitchProps) {
   return (
     <BaseSwitch
+      testID={props.testID}
       checked={props.checked}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}

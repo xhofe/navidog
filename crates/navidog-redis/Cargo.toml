@@ -25,3 +25,4 @@ serde_json.workspace = true
 shlex = "2"
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["rt"] }
+tracing.workspace = true

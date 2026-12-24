@@ -5,6 +5,7 @@ import {
   type AccentPreset,
   type AppearanceMode,
 } from "../theme/accents";
+import { nativeApi } from "../lib/native";
 
 export type LanguageMode = "system" | "en" | "zh-CN";
 export type UpdateChannel = "stable" | "nightly";
@@ -19,6 +20,7 @@ export interface AppSettings {
   autoCommit: boolean;
   updateChannel: UpdateChannel;
   autoCheckUpdates: boolean;
+  debugLogging: boolean;
 }
 
 const STORAGE_KEY = "navidog.settings.v1";
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCommit: true,
   updateChannel: "stable",
   autoCheckUpdates: true,
+  debugLogging: false,
 };
 
 export const settings = signal<AppSettings>(DEFAULT_SETTINGS);
@@ -41,6 +44,11 @@ let hydrated = false;
 function applySettingsSideEffects(s: AppSettings): void {
   applyAppearanceAndAccent(s.appearance, s.accent);
   setLocale(s.language === "system" ? null : s.language);
+  try {
+    nativeApi.setDebugLogging(s.debugLogging);
+  } catch {
+    // Ignore when running outside a native bridge context.
+  }
 }
 
 export async function hydrateSettings(): Promise<void> {

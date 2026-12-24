@@ -842,7 +842,9 @@ impl Session for MySqlSession {
     async fn execute_sql(&self, database: Option<&str>, sql: &str) -> Result<QueryExecution> {
         let total_start = Instant::now();
         let statements = split_mysql_statements(sql);
+        let acquire_start = Instant::now();
         let mut guard = self.acquire_conn(database).await?;
+        let acquire_ms = acquire_start.elapsed().as_millis() as u64;
         let mut results = Vec::new();
 
         for stmt in statements {
@@ -864,12 +866,25 @@ impl Session for MySqlSession {
                     })
                     .collect();
                 let raw_rows: Vec<mysql_async::Row> = query_res.collect().await?;
+                let fetch_ms = start.elapsed().as_millis() as u64;
                 let affected = query_res.affected_rows();
-                let elapsed_ms = start.elapsed().as_millis() as u64;
                 if !columns.is_empty() {
+                    let decode_start = Instant::now();
                     let rows: Vec<Vec<CellValue>> =
                         raw_rows.into_iter().map(mysql_row_to_cells).collect();
+                    let decode_ms = decode_start.elapsed().as_millis() as u64;
+                    let elapsed_ms = start.elapsed().as_millis() as u64;
                     let count = rows.len() as u64;
+                    tracing::debug!(
+                        database = ?database,
+                        acquire_ms,
+                        fetch_ms,
+                        decode_ms,
+                        elapsed_ms,
+                        columns = columns.len(),
+                        rows = count,
+                        "mysql statement completed"
+                    );
                     results.push(QueryResultSet {
                         statement: stmt.clone(),
                         columns,
@@ -881,6 +896,15 @@ impl Session for MySqlSession {
                         editable_schema: None,
                     });
                 } else {
+                    let elapsed_ms = start.elapsed().as_millis() as u64;
+                    tracing::debug!(
+                        database = ?database,
+                        acquire_ms,
+                        fetch_ms,
+                        elapsed_ms,
+                        affected_rows = affected,
+                        "mysql statement completed without result rows"
+                    );
                     results.push(QueryResultSet {
                         statement: stmt.clone(),
                         columns: Vec::new(),

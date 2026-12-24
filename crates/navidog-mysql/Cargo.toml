@@ -12,3 +12,4 @@ navidog-core = { path = "../navidog-core" }
 navidog-db = { path = "../navidog-db" }
 navidog-sql = { path = "../navidog-sql" }
 tokio.workspace = true
+tracing.workspace = true
