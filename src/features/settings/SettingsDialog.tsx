@@ -26,6 +26,7 @@ import {
   type LanguageMode,
 } from "../../stores/settings";
 import {
+  markWindowFocused,
   resetDockLayout,
   settingsInitialTab,
   settingsOpen,
@@ -148,6 +149,7 @@ export function SettingsDialog() {
               const selected = () => tab() === item.id;
               return (
                 <BaseButton
+                  testID={`settings-nav-${item.id}`}
                   onPress={() => tab.set(item.id)}
                   class={`flex-row items-center gap-2.5 px-2.5 py-1.5 ${
                     selected() ? "bg-primary/14" : "hover:bg-accent active:bg-accent"
@@ -441,6 +443,9 @@ export function SettingsDialog() {
         kind="normal"
         open={settingsOpen()}
         onOpenChange={({ open }) => settingsOpen.set(open)}
+        onFocusChange={({ focused }) => {
+          if (focused) markWindowFocused("settings");
+        }}
         title={t("settings.title")}
         defaultSize={{ width: 720, height: 540 }}
         minSize={{ width: 600, height: 460 }}

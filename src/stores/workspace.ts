@@ -153,7 +153,45 @@ export const MAX_DETACHED_TAB_WINDOWS = 12;
 export const dockLayout = signal<DockAreaLayout>(createDefaultDockLayout());
 export const tabsById = signal<Record<string, WorkspaceTab>>({});
 export const detachedWindows = signal<DetachedTabWindow[]>([]);
+export const lastFocusedWindowId = signal<string>("main");
 export const activeTabId = signal<string | null>(OBJECTS_HOME_TAB_ID);
+
+/** Records the most recently focused non-modal app window for modal dialog parenting. */
+export function markWindowFocused(windowId: string): void {
+  if (lastFocusedWindowId() !== windowId) {
+    lastFocusedWindowId.set(windowId);
+  }
+}
+
+/**
+ * Resolves which open window should own transient modal dialogs (such as password
+ * and master-key unlock prompts) so prompts stay attached to detached tab windows.
+ */
+export function resolveActiveParentWindowId(explicitParent?: string): string {
+  if (explicitParent) return explicitParent;
+  if (desktopAvailable) {
+    for (const w of detachedWindows()) {
+      if (Window.get(w.windowId)?.state()?.focused) return w.windowId;
+    }
+    if (connectionDialogState().open && Window.get("connection-editor")?.state()?.focused) {
+      return "connection-editor";
+    }
+    if (settingsOpen() && Window.get("settings")?.state()?.focused) {
+      return "settings";
+    }
+    if (Window.get("main")?.state()?.focused) {
+      return "main";
+    }
+  }
+  const last = lastFocusedWindowId();
+  if (last === "connection-editor" && connectionDialogState().open) return last;
+  if (last === "settings" && settingsOpen()) return last;
+  if (detachedWindows().some((w) => w.windowId === last)) return last;
+  if (last === "main") return "main";
+  if (connectionDialogState().open) return "connection-editor";
+  if (settingsOpen()) return "settings";
+  return "main";
+}
 export const activeObjectCategory = signal<ObjectCategoryKind>("table");
 export const inspectorTarget = signal<InspectorTarget | null>(null);
 export const statusInfo = signal<StatusInfo>({});
@@ -574,6 +612,7 @@ export function detachWorkspaceTab(tabId: string, screenPoint?: Point | null): b
     ...list,
     { windowId, tabId, position: screenPoint ?? null },
   ]);
+  markWindowFocused(windowId);
 
   withForcedTabClose(tabId, () => {
     dockLayout.update((layout) => ({
@@ -601,6 +640,9 @@ export function reattachWorkspaceTab(tabId: string): boolean {
 
   flushQueryDraftForTab(tabId);
   detachedWindows.update((list) => list.filter((w) => w.tabId !== tabId));
+  if (lastFocusedWindowId() === existing.windowId) {
+    markWindowFocused("main");
+  }
 
   dockLayout.update((layout) => {
     const focused = focusExistingPanel(layout.center, tabId);
@@ -769,9 +811,13 @@ export function handleWorkspacePanelRemoved(panelId: string): void {
 export function closeWorkspaceTab(tabId: string): void {
   if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return;
   withForcedTabClose(tabId, () => {
+    const closingWindow = detachedWindows().find((w) => w.tabId === tabId);
     detachedWindows.update((list) =>
       list.some((w) => w.tabId === tabId) ? list.filter((w) => w.tabId !== tabId) : list,
     );
+    if (closingWindow && lastFocusedWindowId() === closingWindow.windowId) {
+      markWindowFocused("main");
+    }
     dockLayout.update((layout) => ({
       ...layout,
       center: ensureObjectsTabInCenter(removePanelFromNode(layout.center, tabId)),

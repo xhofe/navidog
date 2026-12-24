@@ -9,13 +9,10 @@ import {
   passwordPrompt,
   refreshVaultStatus,
 } from "../../stores/connections";
-import { connectionDialogState, settingsOpen } from "../../stores/workspace";
+import { resolveActiveParentWindowId } from "../../stores/workspace";
 
 function resolveAuthParentWindow(explicitParent?: string): string {
-  if (explicitParent) return explicitParent;
-  if (connectionDialogState().open) return "connection-editor";
-  if (settingsOpen()) return "settings";
-  return "main";
+  return resolveActiveParentWindowId(explicitParent);
 }
 
 /** Interactive prompt for connections configured with "ask password". */
@@ -121,42 +118,46 @@ export function PasswordPromptDialog() {
 
   if (desktopAvailable) {
     return (
-      <Window
-        id="password-prompt"
-        kind="dialog"
-        modal
-        parent={resolveAuthParentWindow(passwordPrompt()?.parentWindowId)}
-        open={passwordPrompt() !== null}
-        onOpenChange={({ open }) => {
-          if (!open) dismiss();
-        }}
-        onFocusChange={({ focused }) => {
-          if (focused && needsInitialFocus) {
-            needsInitialFocus = false;
-            setTimeout(focusPassword, 0);
-          }
-        }}
-        title={t("connection.ask_password_title")}
-        defaultSize={{
-          width: 400,
-          height: passwordPrompt()?.needsSshSecret ? 296 : 232,
-        }}
-        defaultPosition="parentCenter"
-        resizable={false}
-        closeOnEscape
-      >
-        <View testID="password-prompt-dialog" class="flex-1 justify-between bg-background">
-          <View class="gap-3 p-4">
-            <If when={description()}>
-              {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
-            </If>
-            <Body />
-          </View>
-          <View class="border-t border-hairline bg-surface-subtle/60 px-4 py-2.5">
-            <Footer />
-          </View>
-        </View>
-      </Window>
+      <If when={passwordPrompt()}>
+        {(prompt) => (
+          <Window
+            id="password-prompt"
+            kind="dialog"
+            modal
+            parent={resolveAuthParentWindow(prompt().parentWindowId)}
+            open={true}
+            onOpenChange={({ open }) => {
+              if (!open) dismiss();
+            }}
+            onFocusChange={({ focused }) => {
+              if (focused && needsInitialFocus) {
+                needsInitialFocus = false;
+                setTimeout(focusPassword, 0);
+              }
+            }}
+            title={t("connection.ask_password_title")}
+            defaultSize={{
+              width: 400,
+              height: prompt().needsSshSecret ? 296 : 232,
+            }}
+            defaultPosition="parentCenter"
+            resizable={false}
+            closeOnEscape
+          >
+            <View testID="password-prompt-dialog" class="flex-1 justify-between bg-background">
+              <View class="gap-3 p-4">
+                <If when={description()}>
+                  {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+                </If>
+                <Body />
+              </View>
+              <View class="border-t border-hairline bg-surface-subtle/60 px-4 py-2.5">
+                <Footer />
+              </View>
+            </View>
+          </Window>
+        )}
+      </If>
     );
   }
 
@@ -264,41 +265,45 @@ export function MasterUnlockDialog() {
 
   if (desktopAvailable) {
     return (
-      <Window
-        id="master-unlock"
-        kind="dialog"
-        modal
-        parent={resolveAuthParentWindow(masterUnlockPrompt()?.parentWindowId)}
-        open={masterUnlockPrompt() !== null}
-        onOpenChange={({ open }) => {
-          if (!open) dismiss();
-        }}
-        onFocusChange={({ focused }) => {
-          if (focused && needsInitialFocus) {
-            needsInitialFocus = false;
-            setTimeout(focusMasterPassword, 0);
-          }
-        }}
-        title={t("security.unlock_title")}
-        defaultSize={{ width: 380, height: 188 }}
-        sizeToContent="height"
-        minSize={{ width: 360, height: 168 }}
-        defaultPosition="parentCenter"
-        resizable={false}
-        closeOnEscape
-      >
-        <View testID="master-unlock-dialog" class="bg-background">
-          <View class="gap-3 px-4 pt-3.5 pb-3">
-            <Text class="text-[12.5px] leading-5 text-muted-foreground">
-              {t("security.unlock_prompt")}
-            </Text>
-            <Body />
-          </View>
-          <View class="border-t border-hairline px-4 py-3">
-            <Footer />
-          </View>
-        </View>
-      </Window>
+      <If when={masterUnlockPrompt()}>
+        {(prompt) => (
+          <Window
+            id="master-unlock"
+            kind="dialog"
+            modal
+            parent={resolveAuthParentWindow(prompt().parentWindowId)}
+            open={true}
+            onOpenChange={({ open }) => {
+              if (!open) dismiss();
+            }}
+            onFocusChange={({ focused }) => {
+              if (focused && needsInitialFocus) {
+                needsInitialFocus = false;
+                setTimeout(focusMasterPassword, 0);
+              }
+            }}
+            title={t("security.unlock_title")}
+            defaultSize={{ width: 380, height: 188 }}
+            sizeToContent="height"
+            minSize={{ width: 360, height: 168 }}
+            defaultPosition="parentCenter"
+            resizable={false}
+            closeOnEscape
+          >
+            <View testID="master-unlock-dialog" class="bg-background">
+              <View class="gap-3 px-4 pt-3.5 pb-3">
+                <Text class="text-[12.5px] leading-5 text-muted-foreground">
+                  {t("security.unlock_prompt")}
+                </Text>
+                <Body />
+              </View>
+              <View class="border-t border-hairline px-4 py-3">
+                <Footer />
+              </View>
+            </View>
+          </Window>
+        )}
+      </If>
     );
   }
 
