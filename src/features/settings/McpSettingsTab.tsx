@@ -3,10 +3,12 @@ import { t } from "nsh/i18n";
 import { Badge, Button, ErrorBanner } from "../../components";
 import {
   nativeApi,
+  type CliStatus,
   type McpHttpStatus,
   type McpPolicy,
   type McpToolDescriptor,
 } from "../../lib/native";
+import { getAppVersionLabel } from "../../stores/updater";
 import { McpAccessPanel } from "./McpAccessPanel";
 import { McpCapabilitiesPanel } from "./McpCapabilitiesPanel";
 import { McpPermissionsPanel } from "./McpPermissionsPanel";
@@ -69,7 +71,34 @@ export function McpSettingsTab() {
   const notice = signal<string | null>(null);
   const httpStatus = signal<McpHttpStatus | null>(null);
   const catalog = nativeApi.listMcpToolCatalog();
-  const cliPath = signal<string | null>(nativeApi.detectCliPath());
+  const appVersion = getAppVersionLabel().version;
+  const cliStatus = signal<CliStatus>(nativeApi.getCliStatus());
+  const cliInstalling = signal(false);
+  const cliInstallError = signal<string | null>(null);
+  const cliInstallNotice = signal<string | null>(null);
+
+  const handleInstallCli = async () => {
+    if (cliInstalling()) return;
+    cliInstalling.set(true);
+    cliInstallError.set(null);
+    cliInstallNotice.set(null);
+    try {
+      const res = await nativeApi.installCli(appVersion);
+      cliStatus.set({
+        path: res.path,
+        version: res.version,
+        inPath: res.inPath,
+        installDir: res.installDir,
+      });
+      cliInstallNotice.set(
+        t("mcp.cli_installed_notice", { version: res.version, path: res.path }),
+      );
+    } catch (err) {
+      cliInstallError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      cliInstalling.set(false);
+    }
+  };
 
   const refreshStatus = async () => {
     try {
@@ -254,12 +283,20 @@ export function McpSettingsTab() {
             <McpAccessPanel
               draft={draft() as McpPolicy}
               httpStatus={httpStatus()}
-              cliPath={cliPath()}
+              cliStatus={cliStatus()}
+              appVersion={appVersion}
+              cliInstalling={cliInstalling()}
+              cliInstallError={cliInstallError()}
+              cliInstallNotice={cliInstallNotice()}
               busy={busy()}
               onUpdateDraft={updateDraft}
               onToggleHttp={handleToggleHttp}
               onRotateToken={handleRotateToken}
-              onRedetectCli={() => cliPath.set(nativeApi.detectCliPath())}
+              onRedetectCli={() => {
+                cliInstallError.set(null);
+                cliStatus.set(nativeApi.getCliStatus());
+              }}
+              onInstallCli={handleInstallCli}
             />
           </If>
 

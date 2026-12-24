@@ -31,6 +31,7 @@ menu:
   duplicate_tab: Duplicate Tab
   settings: Settings…
   check_updates: Check for Updates…
+  install_cli: Install Navidog CLI…
   about: About Navidog
   toggle_sidebar: Toggle Sidebar
   toggle_inspector: Toggle Right Sidebar
@@ -119,6 +120,7 @@ command:
   cmd_open_ai_settings: Configure AI Assistant
   cmd_open_settings: Open Settings
   cmd_check_updates: Check for Updates
+  cmd_install_cli: Install Navidog CLI
   cmd_theme_light: Switch Appearance to Light
   cmd_theme_dark: Switch Appearance to Dark
   cmd_theme_system: Switch Appearance to System
@@ -682,6 +684,15 @@ mcp:
   client_setup_footnote: Use the absolute navidog binary path in GUI MCP clients so they do not depend on shell PATH.
   cli_binary_path: Detected CLI Binary
   cli_not_detected: Not found on PATH (install navidog CLI or build navidog-cli)
+  cli_install: Install CLI
+  cli_reinstall: Reinstall CLI
+  cli_update_to_match: Update CLI (v%{version})
+  cli_installing: Installing…
+  cli_installed_notice: Installed Navidog CLI v%{version} to %{path}.
+  cli_version_badge: v%{version}
+  cli_version_mismatch_hint: Installed CLI is v%{installed}, while this app is v%{app}. Click Update CLI to download the matching release from GitHub.
+  cli_not_in_path_hint: "%{dir} is not on your shell PATH yet. Add it so `navidog` works from any terminal:"
+  cli_copy_path_cmd: Copy PATH Command
   client_preset_label: Client Preset
   copy_config: Copy Config
   copied: Copied

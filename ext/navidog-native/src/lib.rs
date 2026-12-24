@@ -35,8 +35,10 @@ use navidog_sql::{
     complete_sql, format_sql, split_statements, statement_at_offset,
 };
 use navidog_sqlite::SqliteDriver;
+mod cli_installer;
 mod logging;
 mod redis_bridge;
+use cli_installer::{CliInstallResult, CliStatus};
 use nsh_core::prelude::*;
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
@@ -2498,6 +2500,9 @@ fn detect_navidog_cli_binary() -> Option<String> {
         candidates.push(home.join(".local").join("bin").join(exe_name));
         candidates.push(home.join(".cargo").join("bin").join(exe_name));
     }
+    if let Ok(install_dir) = cli_installer::default_install_dir() {
+        candidates.push(install_dir.join(exe_name));
+    }
     #[cfg(target_os = "macos")]
     {
         candidates.push(PathBuf::from("/opt/homebrew/bin").join(exe_name));
@@ -2663,6 +2668,16 @@ impl NavidogMcp {
     /// Detects the installed `navidog` CLI binary path if present on PATH or standard locations.
     pub fn detect_cli_path() -> Result<Option<String>, String> {
         Ok(detect_navidog_cli_binary())
+    }
+
+    /// Returns detected `navidog` CLI path, installed version, PATH membership, and default install directory.
+    pub fn get_cli_status() -> Result<CliStatus, String> {
+        Ok(cli_installer::build_cli_status(detect_navidog_cli_binary()))
+    }
+
+    /// Downloads and installs the `navidog` CLI binary matching `app_version` from GitHub Releases.
+    pub async fn install_cli(app_version: String) -> Result<CliInstallResult, String> {
+        run_bg(async move { cli_installer::install_cli_from_github(&app_version).await }).await
     }
 }
 

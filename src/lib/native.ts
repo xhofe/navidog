@@ -21,6 +21,8 @@ import type {
   AiTurnRequest,
   AppDataStore,
   CellValue,
+  CliInstallResult,
+  CliStatus,
   CompletionItem,
   ConnectionConfig,
   ConnectionGroup,
@@ -630,6 +632,12 @@ export const nativeApi = {
   },
   detectCliPath(): string | null {
     return NavidogMcp.detectCliPath();
+  },
+  getCliStatus(): CliStatus {
+    return NavidogMcp.getCliStatus();
+  },
+  installCli(appVersion: string): Promise<CliInstallResult> {
+    return NavidogMcp.installCli(appVersion);
   },
 
   // --- Redis Workbench ---

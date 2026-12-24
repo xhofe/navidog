@@ -31,6 +31,7 @@ menu:
   duplicate_tab: 复制标签页
   settings: 偏好设置…
   check_updates: 检查更新…
+  install_cli: 安装 Navidog CLI…
   about: 关于 Navidog
   toggle_sidebar: 显示/隐藏导航栏
   toggle_inspector: 显示/隐藏右侧边栏
@@ -119,6 +120,7 @@ command:
   cmd_open_ai_settings: 配置 AI 助手
   cmd_open_settings: 打开偏好设置
   cmd_check_updates: 检查更新
+  cmd_install_cli: 安装 Navidog CLI
   cmd_theme_light: 切换为浅色外观
   cmd_theme_dark: 切换为深色外观
   cmd_theme_system: 外观跟随系统
@@ -682,6 +684,15 @@ mcp:
   client_setup_footnote: 建议在 GUI MCP 客户端配置中填写 navidog 二进制的绝对路径，避免受 PATH 影响。
   cli_binary_path: 检测到的 CLI 路径
   cli_not_detected: 未在 PATH 中检测到（请安装 navidog CLI 或自行编译 navidog-cli）
+  cli_install: 安装 CLI
+  cli_reinstall: 重新安装 CLI
+  cli_update_to_match: 同步 CLI (v%{version})
+  cli_installing: 正在安装…
+  cli_installed_notice: 已安装 Navidog CLI v%{version} 至 %{path}。
+  cli_version_badge: v%{version}
+  cli_version_mismatch_hint: 当前 CLI 版本为 v%{installed}，与应用版本 v%{app} 不一致。点击「同步 CLI」可从 GitHub 自动下载同版本。
+  cli_not_in_path_hint: "%{dir} 尚未加入 shell PATH，添加后即可在终端直接使用 `navidog`："
+  cli_copy_path_cmd: 复制 PATH 命令
   client_preset_label: 客户端配置模板
   copy_config: 复制配置
   copied: 已复制
