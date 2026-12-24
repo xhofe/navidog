@@ -777,6 +777,11 @@ impl NavidogConfig {
         logging::set_debug_logging(enabled)
     }
 
+    /// Returns whether verbose DEBUG file logging is currently enabled.
+    pub fn is_debug_logging() -> bool {
+        logging::is_debug_logging()
+    }
+
     /// Returns the filesystem path where Navidog writes rolling log files.
     pub fn get_log_dir() -> String {
         logging::log_dir().to_string_lossy().into_owned()
@@ -1484,13 +1489,14 @@ impl NavidogDb {
                 }
                 Err(err) => {
                     let msg = format!("{err:#}");
+                    let sanitized_err = logging::sanitize_error(&err);
                     let sql_preview = logging::sql_preview(&sql_for_log);
                     tracing::error!(
                         connection_id = %conn_id_for_log,
                         connection_name = %conn_name,
                         dialect = ?dialect,
                         elapsed_ms = total_start.elapsed().as_millis() as u64,
-                        error = %msg,
+                        error = %sanitized_err,
                         "sql execution failed"
                     );
                     tracing::debug!(
@@ -2490,6 +2496,11 @@ fn detect_navidog_cli_binary() -> Option<String> {
             candidates.push(parent.join(exe_name));
         }
     }
+    // Check Navidog's managed install directory before general PATH entries so a newly
+    // installed CLI is preferred over an older stale binary earlier on PATH.
+    if let Ok(install_dir) = cli_installer::default_install_dir() {
+        candidates.push(install_dir.join(exe_name));
+    }
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
             candidates.push(dir.join(exe_name));
@@ -2499,9 +2510,6 @@ fn detect_navidog_cli_binary() -> Option<String> {
         let home = PathBuf::from(home);
         candidates.push(home.join(".local").join("bin").join(exe_name));
         candidates.push(home.join(".cargo").join("bin").join(exe_name));
-    }
-    if let Ok(install_dir) = cli_installer::default_install_dir() {
-        candidates.push(install_dir.join(exe_name));
     }
     #[cfg(target_os = "macos")]
     {
@@ -2671,8 +2679,14 @@ impl NavidogMcp {
     }
 
     /// Returns detected `navidog` CLI path, installed version, PATH membership, and default install directory.
-    pub fn get_cli_status() -> Result<CliStatus, String> {
-        Ok(cli_installer::build_cli_status(detect_navidog_cli_binary()))
+    /// Runs off the engine thread because probing `--version` spawns a child process.
+    pub async fn get_cli_status() -> Result<CliStatus, String> {
+        run_bg(async move {
+            tokio::task::spawn_blocking(|| cli_installer::build_cli_status(detect_navidog_cli_binary()))
+                .await
+                .map_err(|e| format!("CLI status probe failed: {e}"))
+        })
+        .await
     }
 
     /// Downloads and installs the `navidog` CLI binary matching `app_version` from GitHub Releases.

@@ -72,10 +72,25 @@ export function McpSettingsTab() {
   const httpStatus = signal<McpHttpStatus | null>(null);
   const catalog = nativeApi.listMcpToolCatalog();
   const appVersion = getAppVersionLabel().version;
-  const cliStatus = signal<CliStatus>(nativeApi.getCliStatus());
+  const cliStatus = signal<CliStatus>({
+    path: nativeApi.detectCliPath(),
+    version: null,
+    inPath: true,
+    installDir: "",
+  });
   const cliInstalling = signal(false);
   const cliInstallError = signal<string | null>(null);
   const cliInstallNotice = signal<string | null>(null);
+
+  const refreshCliStatus = async () => {
+    try {
+      const st = await nativeApi.getCliStatus();
+      cliStatus.set(st);
+    } catch {
+      // Keep fast sync path fallback if async status probe fails.
+    }
+  };
+  void refreshCliStatus();
 
   const handleInstallCli = async () => {
     if (cliInstalling()) return;
@@ -294,7 +309,7 @@ export function McpSettingsTab() {
               onRotateToken={handleRotateToken}
               onRedetectCli={() => {
                 cliInstallError.set(null);
-                cliStatus.set(nativeApi.getCliStatus());
+                void refreshCliStatus();
               }}
               onInstallCli={handleInstallCli}
             />
