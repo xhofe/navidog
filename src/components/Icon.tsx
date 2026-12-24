@@ -24,6 +24,7 @@ import {
   Database,
   Download,
   Ellipsis,
+  ExternalLink,
   Eye,
   FileCode,
   FileText,
@@ -64,6 +65,7 @@ import {
   Terminal,
   Trash2,
   TriangleAlert,
+  Undo2,
   WrapText,
   Wrench,
   X,
@@ -137,6 +139,8 @@ export type IconName =
   | "braces"
   | "columns"
   | "file-text"
+  | "external-link"
+  | "undo"
   | "mysql"
   | "postgres"
   | "sqlite"
@@ -209,6 +213,8 @@ const LUCIDE_MAP: Record<IconName, string> = {
   braces: Braces,
   columns: Columns3,
   "file-text": FileText,
+  "external-link": ExternalLink,
+  undo: Undo2,
   // Distinct database engine glyphs drawn from Lucide
   mysql: Database,
   postgres: Server,
