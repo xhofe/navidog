@@ -849,6 +849,7 @@ impl Session for MySqlSession {
 
         for stmt in statements {
             let start = Instant::now();
+            let mut fetch_start = start;
             let mut query_res = guard.conn_mut().query_iter(&stmt).await?;
             let mut produced_any = false;
             while !query_res.is_empty() {
@@ -866,7 +867,7 @@ impl Session for MySqlSession {
                     })
                     .collect();
                 let raw_rows: Vec<mysql_async::Row> = query_res.collect().await?;
-                let fetch_ms = start.elapsed().as_millis() as u64;
+                let fetch_ms = fetch_start.elapsed().as_millis() as u64;
                 let affected = query_res.affected_rows();
                 if !columns.is_empty() {
                     let decode_start = Instant::now();
@@ -916,6 +917,7 @@ impl Session for MySqlSession {
                         editable_schema: None,
                     });
                 }
+                fetch_start = Instant::now();
             }
             if !produced_any {
                 let affected = guard.conn_mut().affected_rows();

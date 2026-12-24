@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, cleanup, computed, effect, linkedSignal, platform, signal } from "nsh";
+import { Image, Scroll, Text, View, cleanup, computed, effect, linkedSignal, platform } from "nsh";
 import appIcon from "../../../assets/icon.svg";
 import { Button as BaseButton } from "nsh/base";
 import { Window, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
@@ -14,7 +14,6 @@ import {
   Switch,
   type IconName,
 } from "../../components";
-import { nativeApi } from "../../lib/native";
 import {
   ACCENT_PRESETS,
   type AccentPreset,
@@ -35,6 +34,7 @@ import {
 import { getAppVersionLabel } from "../../stores/updater";
 import { refreshVaultStatus } from "../../stores/connections";
 import { AiSettingsTab } from "./AiSettingsTab";
+import { DiagnosticsSettingsGroup } from "./DiagnosticsSettingsGroup";
 import { McpSettingsTab } from "./McpSettingsTab";
 import { SecuritySettingsTab } from "./SecuritySettingsTab";
 import { SettingsGroup, SettingsItem } from "./SettingsShared";
@@ -102,26 +102,6 @@ export function SettingsDialog() {
     };
 
     const versionInfo = getAppVersionLabel();
-    const logDir = (() => {
-      try {
-        return nativeApi.getLogDir();
-      } catch {
-        return "";
-      }
-    })();
-    const logDirError = signal<string | null>(null);
-    const handleOpenLogDir = () => {
-      logDirError.set(null);
-      try {
-        nativeApi.openLogDir();
-      } catch (err) {
-        logDirError.set(
-          t("settings.open_log_folder_failed", {
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        );
-      }
-    };
 
     return (
       <View
@@ -294,40 +274,7 @@ export function SettingsDialog() {
                   </SettingsItem>
                 </SettingsGroup>
 
-                <SettingsGroup title={t("settings.diagnostics")}>
-                  <SettingsItem
-                    label={t("settings.debug_logging")}
-                    description={t("settings.debug_logging_desc")}
-                    first
-                  >
-                    <Switch
-                      testID="settings-debug-logging-switch"
-                      accessibilityLabel={t("settings.debug_logging")}
-                      checked={settings().debugLogging}
-                      onChange={(debugLogging: boolean) => updateSettings({ debugLogging })}
-                    />
-                  </SettingsItem>
-
-                  <SettingsItem
-                    label={t("settings.log_folder")}
-                    description={logDir || undefined}
-                  >
-                    <Button
-                      testID="open-log-dir-btn"
-                      size="xs"
-                      variant="outline"
-                      icon="folder-open"
-                      label={t("settings.open_log_folder")}
-                      onPress={handleOpenLogDir}
-                    />
-                  </SettingsItem>
-
-                  <If when={Boolean(logDirError())}>
-                    <View class="border-t border-hairline px-3.5 py-2">
-                      <Text class="text-xs text-destructive">{logDirError()}</Text>
-                    </View>
-                  </If>
-                </SettingsGroup>
+                <DiagnosticsSettingsGroup />
               </View>
             )}
 
