@@ -1101,12 +1101,17 @@ pub(crate) async fn execute_commands(
             }
             Err(err) => {
                 let elapsed_ms = started.elapsed().as_millis() as u64;
+                // Log only the error category so server responses echoing command args never leak secrets.
+                let error_kind = err
+                    .downcast_ref::<redis::RedisError>()
+                    .map(|e| format!("{:?}", e.kind()))
+                    .unwrap_or_else(|| "RedisCommandError".to_owned());
                 tracing::warn!(
                     db,
                     command = %argv[0],
                     arg_count = argv.len().saturating_sub(1),
                     elapsed_ms,
-                    error = %err,
+                    error_kind = %error_kind,
                     "redis command failed"
                 );
                 let msg = format!("(error) {err}");

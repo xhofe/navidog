@@ -39,16 +39,33 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 export const settings = signal<AppSettings>(DEFAULT_SETTINGS);
+export const loggingError = signal<string | null>(null);
 let hydrated = false;
 
-function applySettingsSideEffects(s: AppSettings): void {
+function syncNativeLogging(desired: boolean): boolean {
+  try {
+    const applied = nativeApi.setDebugLogging(desired);
+    loggingError.set(null);
+    return applied;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    loggingError.set(message);
+    try {
+      return nativeApi.isDebugLogging();
+    } catch {
+      return false;
+    }
+  }
+}
+
+function applySettingsSideEffects(s: AppSettings): AppSettings {
   applyAppearanceAndAccent(s.appearance, s.accent);
   setLocale(s.language === "system" ? null : s.language);
-  try {
-    nativeApi.setDebugLogging(s.debugLogging);
-  } catch {
-    // Ignore when running outside a native bridge context.
+  const actualDebug = syncNativeLogging(s.debugLogging);
+  if (actualDebug !== s.debugLogging) {
+    return { ...s, debugLogging: actualDebug };
   }
+  return s;
 }
 
 export async function hydrateSettings(): Promise<void> {
@@ -58,9 +75,9 @@ export async function hydrateSettings(): Promise<void> {
     const raw = await Storage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
-      const next = { ...DEFAULT_SETTINGS, ...parsed };
-      settings.set(next);
-      applySettingsSideEffects(next);
+      const merged = { ...DEFAULT_SETTINGS, ...parsed };
+      const effective = applySettingsSideEffects(merged);
+      settings.set(effective);
     }
   } catch {
     // Keep defaults if storage is empty or malformed.
@@ -68,13 +85,16 @@ export async function hydrateSettings(): Promise<void> {
 }
 
 export function updateSettings(patch: Partial<AppSettings>): void {
-  const next = { ...settings(), ...patch };
-  settings.set(next);
-  applySettingsSideEffects(next);
-  void Storage.setItem(STORAGE_KEY, JSON.stringify(next));
+  const merged = { ...settings(), ...patch };
+  const effective = applySettingsSideEffects(merged);
+  settings.set(effective);
+  void Storage.setItem(STORAGE_KEY, JSON.stringify(effective));
 }
 
 /** Applies the current appearance, accent theme, and i18n locale once on shell mount. */
 export function bindSettingsEffects(): void {
-  applySettingsSideEffects(settings());
+  const effective = applySettingsSideEffects(settings());
+  if (effective.debugLogging !== settings().debugLogging) {
+    settings.set(effective);
+  }
 }
