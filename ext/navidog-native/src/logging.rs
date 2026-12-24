@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use navidog_core::app_data_root;
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
@@ -46,7 +47,11 @@ fn ensure_initialized(initial_debug: bool) -> Result<&'static LoggingRuntime, St
         fs::create_dir_all(&dir)
             .map_err(|e| format!("failed to create log directory {}: {e}", dir.display()))?;
 
-        let file_appender = tracing_appender::rolling::daily(&dir, "navidog.log");
+        let file_appender = RollingFileAppender::builder()
+            .rotation(Rotation::DAILY)
+            .filename_prefix("navidog.log")
+            .build(&dir)
+            .map_err(|e| format!("failed to initialize rolling log file in {}: {e}", dir.display()))?;
         let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
         let (filter_layer, handle) = reload::Layer::new(build_env_filter(initial_debug));
