@@ -222,6 +222,26 @@ fn redact_sql_literals(sql: &str) -> String {
             out.push_str("'?'");
             continue;
         }
+        // Double-quoted literals (MySQL without ANSI_QUOTES, SQLite DQS) — redact defensively
+        if b == b'"' {
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    if i < len && bytes[i] == b'"' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            out.push_str("\"?\"");
+            continue;
+        }
         // Dollar-quoted PostgreSQL literals (`$tag$...$tag$` or `$$...$$`)
         if b == b'$' {
             let mut end_tag = i + 1;
@@ -336,14 +356,15 @@ mod tests {
     #[test]
     fn sql_preview_redacts_literals_and_comments_and_truncates_utf8_safely() {
         let preview = sql_preview(
-            "/* secret note */ CREATE USER analyst PASSWORD 'super_secret' -- inline\n; SELECT * FROM users2 WHERE id = 42 AND token = 0xDEADBEEF AND bio = $$top secret$$",
+            "/* secret note */ CREATE USER analyst PASSWORD 'super_secret' -- inline\n; SELECT \"mysql_secret\", * FROM users2 WHERE id = 42 AND token = 0xDEADBEEF AND bio = $$top secret$$",
         );
         assert!(!preview.contains("super_secret"));
+        assert!(!preview.contains("mysql_secret"));
         assert!(!preview.contains("secret note"));
         assert!(!preview.contains("DEADBEEF"));
         assert!(!preview.contains("top secret"));
         assert!(preview.contains("CREATE USER analyst PASSWORD '?'"));
-        assert!(preview.contains("users2 WHERE id = ? AND token = ? AND bio = '?'"));
+        assert!(preview.contains("SELECT \"?\", * FROM users2 WHERE id = ? AND token = ? AND bio = '?'"));
 
         let long_cjk = "查询".repeat(120);
         let truncated = sql_preview(&long_cjk);

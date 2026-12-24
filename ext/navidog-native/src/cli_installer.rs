@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tar::Archive;
-use uuid::Uuid;
+use tempfile::Builder as TempFileBuilder;
 use zip::ZipArchive;
 
 const GITHUB_REPO: &str = "xhofe/navidog";
@@ -221,7 +221,8 @@ pub fn extract_cli_from_zip(archive_bytes: &[u8], exe_name: &str) -> Result<Vec<
 
 /// Stages the extracted binary into `<dest_dir>`, marks it executable on Unix,
 /// validates it by running `--version` when `verify_executable` is true, and
-/// replaces `<dest_dir>/<exe_name>` while preserving any existing binary on failure.
+/// atomically replaces `<dest_dir>/<exe_name>` via `tempfile::TempPath::persist`
+/// (`rename` on Unix, `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` on Windows).
 pub fn install_staged_binary(
     dest_dir: &Path,
     exe_name: &str,
@@ -231,41 +232,36 @@ pub fn install_staged_binary(
     fs::create_dir_all(dest_dir)
         .map_err(|e| format!("failed to create install directory {}: {e}", dest_dir.display()))?;
 
-    let tmp_name = if cfg!(windows) {
-        format!(".navidog-stage-{}.exe", Uuid::new_v4())
-    } else {
-        format!(".{exe_name}.{}.tmp", Uuid::new_v4())
-    };
-    let tmp_path = dest_dir.join(tmp_name);
-    let final_path = dest_dir.join(exe_name);
+    let suffix = if cfg!(windows) { ".exe" } else { ".tmp" };
+    let mut staged = TempFileBuilder::new()
+        .prefix(".navidog-stage-")
+        .suffix(suffix)
+        .tempfile_in(dest_dir)
+        .map_err(|e| format!("failed to create staged CLI file in {}: {e}", dest_dir.display()))?;
 
-    let write_res = (|| -> Result<(), String> {
-        let mut file = fs::File::create(&tmp_path)
-            .map_err(|e| format!("failed to create {}: {e}", tmp_path.display()))?;
-        file.write_all(binary_bytes)
-            .map_err(|e| format!("failed to write {}: {e}", tmp_path.display()))?;
-        file.sync_all()
-            .map_err(|e| format!("failed to flush {}: {e}", tmp_path.display()))?;
+    staged
+        .write_all(binary_bytes)
+        .map_err(|e| format!("failed to write staged CLI binary: {e}"))?;
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|e| format!("failed to flush staged CLI binary: {e}"))?;
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755))
-                .map_err(|e| format!("failed to chmod {}: {e}", tmp_path.display()))?;
-        }
-        Ok(())
-    })();
+    // Close the file handle before probing or persisting (required on Windows to execute or rename),
+    // while TempPath still auto-removes the staged file on any early error return.
+    let temp_path = staged.into_temp_path();
 
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("failed to chmod staged CLI binary: {e}"))?;
     }
 
     let probed_version = if verify_executable {
-        match probe_cli_version(&tmp_path) {
+        match probe_cli_version(&temp_path) {
             Some(ver) => Some(ver),
             None => {
-                let _ = fs::remove_file(&tmp_path);
                 return Err(format!(
                     "downloaded CLI binary could not be executed in {} (check directory execute permissions or platform compatibility)",
                     dest_dir.display()
@@ -276,55 +272,16 @@ pub fn install_staged_binary(
         None
     };
 
-    replace_preserving_existing(&tmp_path, &final_path)?;
+    let final_path = dest_dir.join(exe_name);
+    temp_path.persist(&final_path).map_err(|e| {
+        format!(
+            "failed to install CLI binary to {}: {}",
+            final_path.display(),
+            e.error
+        )
+    })?;
+
     Ok((final_path, probed_version))
-}
-
-fn replace_preserving_existing(tmp_path: &Path, final_path: &Path) -> Result<(), String> {
-    #[cfg(not(windows))]
-    {
-        if let Err(err) = fs::rename(tmp_path, final_path) {
-            let _ = fs::remove_file(tmp_path);
-            return Err(format!(
-                "failed to install CLI binary to {}: {err}",
-                final_path.display()
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    {
-        let backup_path = final_path.with_extension(format!("bak-{}", Uuid::new_v4()));
-        let moved_existing = if final_path.exists() {
-            fs::rename(final_path, &backup_path).map_err(|e| {
-                let _ = fs::remove_file(tmp_path);
-                format!(
-                    "failed to back up existing CLI binary {}: {e}",
-                    final_path.display()
-                )
-            })?;
-            true
-        } else {
-            false
-        };
-
-        if let Err(err) = fs::rename(tmp_path, final_path) {
-            let _ = fs::remove_file(tmp_path);
-            if moved_existing {
-                let _ = fs::rename(&backup_path, final_path);
-            }
-            return Err(format!(
-                "failed to install CLI binary to {}: {err}",
-                final_path.display()
-            ));
-        }
-
-        if moved_existing {
-            let _ = fs::remove_file(&backup_path);
-        }
-        Ok(())
-    }
 }
 
 /// Invokes `<path> --version` with a strict 2-second deadline and parses the reported version.
@@ -624,9 +581,9 @@ mod tests {
         assert_eq!(extracted_zip, fixture);
 
         // Staged install validates binary before replacing destination
-        let tmp_dir = std::env::temp_dir().join(format!("navidog-cli-install-{}", Uuid::new_v4()));
+        let tmp_dir = tempfile::tempdir().unwrap();
         let (installed, probed) =
-            install_staged_binary(&tmp_dir, "navidog", &extracted_tar, cfg!(unix)).unwrap();
+            install_staged_binary(tmp_dir.path(), "navidog", &extracted_tar, cfg!(unix)).unwrap();
         assert_eq!(fs::read(&installed).unwrap(), fixture);
 
         #[cfg(unix)]
@@ -638,11 +595,9 @@ mod tests {
 
             // Failing staged binary must leave the working installed binary intact
             let bad = b"#!/bin/sh\nexit 1\n";
-            let err = install_staged_binary(&tmp_dir, "navidog", bad, true);
+            let err = install_staged_binary(tmp_dir.path(), "navidog", bad, true);
             assert!(err.is_err());
             assert_eq!(fs::read(&installed).unwrap(), fixture);
         }
-
-        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }
