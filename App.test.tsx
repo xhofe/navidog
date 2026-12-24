@@ -139,6 +139,36 @@ test("centers Command Palette and switches theme and language", async () => {
   await app.waitFor("欢迎使用 Navidog");
 });
 
+test("translated option labels follow a live language switch", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+  await app.waitFor("New Connection…");
+
+  await app.press("id:titlebar-right-dock-toggle");
+  await app.press("AI");
+  await app.waitFor("id:ai-assistant-panel");
+
+  const approvalLabels = [
+    ["Approve All", "全部审批"],
+    ["Read Auto", "只读自动"],
+    ["Auto Approve", "自动审批"],
+    ["Full Access", "完全权限"],
+  ] as const;
+  const shown = approvalLabels.find(([en]) => app.texts().includes(en));
+  assert(shown, `expected an AI approval mode label, got ${JSON.stringify(app.texts())}`);
+
+  await app.press("label:Command Palette…");
+  await app.waitFor("id:command-palette");
+  await app.press("Switch Language to Simplified Chinese");
+  await app.waitFor("欢迎使用 Navidog");
+  await app.waitFor("新建连接…");
+  await app.waitFor(shown![1]);
+  assert(
+    !app.texts().includes(shown![0]),
+    `approval label should switch to Chinese, still saw ${shown![0]}`,
+  );
+});
+
 test("opens Navicat 2-step New Connection wizard in native secondary window", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
   await app.waitFor("Welcome to Navidog");

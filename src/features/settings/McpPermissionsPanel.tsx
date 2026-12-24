@@ -94,7 +94,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
     });
   };
 
-  const permissionOptions = [
+  const permissionOptions = () => [
     { value: "inherit", label: t("mcp.perm_inherit") },
     { value: "read-only", label: t("mcp.perm_read_only") },
     { value: "write", label: t("mcp.perm_write") },
@@ -241,7 +241,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
                               !v || v === "inherit" ? null : (v as McpPermissionLevel),
                           }))
                         }
-                        options={permissionOptions}
+                        options={permissionOptions()}
                       />
                     </View>
 
@@ -322,7 +322,7 @@ export function McpPermissionsPanel(props: McpPermissionsPanelProps) {
                                       return r;
                                     })
                                   }
-                                  options={permissionOptions}
+                                  options={permissionOptions()}
                                 />
                               </View>
                               <IconButton

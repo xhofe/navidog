@@ -5,7 +5,7 @@ import { NavidogMark } from "../../theme/Mascot";
 
 /** Calm, focused empty canvas inside the pinned Objects tab when no connection is active. */
 export function WelcomeSurface() {
-  const hints: Array<{ label: string; keys: string }> = [
+  const hints = (): Array<{ label: string; keys: string }> => [
     { label: t("menu.new_connection"), keys: shortcutLabel(SHORTCUTS.newConnection) },
     { label: t("menu.new_query"), keys: shortcutLabel(SHORTCUTS.newQuery) },
     { label: t("menu.quick_open"), keys: shortcutLabel(SHORTCUTS.quickOpen) },
@@ -32,7 +32,7 @@ export function WelcomeSurface() {
           <Text class="mb-0.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
             {t("app.quick_shortcuts_title")}
           </Text>
-          {hints.map((h) => (
+          {hints().map((h) => (
             <View class="flex-row items-center justify-between py-0.5">
               <Text class="text-xs text-foreground/85">{h.label}</Text>
               <View class="rounded bg-muted px-1.5 py-0.5">

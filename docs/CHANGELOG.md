@@ -18,6 +18,7 @@
 
 ### 🐛 Bug Fixes
 
+- Keep AI approval mode, MCP permission, and welcome-screen shortcut labels in sync when switching the app language.
 - Reject unauthenticated Redis connections during connection testing and surface RESP server errors instead of treating them as successful replies.
 
 ## 0.1.0-alpha.2 - 2026-12-19

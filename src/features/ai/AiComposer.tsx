@@ -170,7 +170,7 @@ export function AiComposer(props: AiComposerProps) {
     if (found) pickMention(found);
   };
 
-  const approvalOptions: Array<{ value: AiApprovalMode; label: string }> = [
+  const approvalOptions = (): Array<{ value: AiApprovalMode; label: string }> => [
     { value: "approve-all", label: t("ai.approval_mode_all") },
     { value: "read-auto", label: t("ai.approval_mode_read_auto") },
     { value: "auto-approve", label: t("ai.approval_mode_auto") },
@@ -341,7 +341,7 @@ export function AiComposer(props: AiComposerProps) {
               onChange={(v) => {
                 if (v) setAiApprovalMode(v as AiApprovalMode);
               }}
-              options={approvalOptions}
+              options={approvalOptions()}
             />
           </View>
         </If>
