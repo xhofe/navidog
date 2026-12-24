@@ -988,5 +988,160 @@ test("AutoScrollView sticks to bottom on append and toggles floating jump-to-bot
   );
 });
 
+test("exposes debug logging toggle, log folder button, and CLI installer controls in Settings", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("Welcome to Navidog");
+
+  // Open Settings -> General and verify Logging & Diagnostics controls
+  await app.press("label:Settings…");
+  await app.waitUntil(() => app.windowIds().includes("settings"));
+  await app.waitFor("id:settings-dialog");
+  await app.waitFor("id:settings-debug-logging-switch");
+  await app.waitFor("id:open-log-dir-btn");
+
+  const logDir = nativeApi.getLogDir();
+  assert(logDir.length > 0 && logDir.endsWith("logs"), `expected logs path, got ${logDir}`);
+
+  // Toggle debug logging on and back off cleanly
+  await app.press("id:settings-debug-logging-switch");
+  await app.press("id:settings-debug-logging-switch");
+
+  // Switch to MCP & CLI tab and verify Install CLI control + status bridge
+  await app.press("MCP & CLI");
+  await app.waitFor("id:settings-mcp-tab");
+  await app.waitFor("id:mcp-install-cli-btn");
+
+  const cliStatus = nativeApi.getCliStatus();
+  assert(
+    cliStatus.installDir.length > 0,
+    `expected non-empty CLI installDir, got ${JSON.stringify(cliStatus)}`,
+  );
+
+  await app.window("settings").pressClose();
+  await app.waitUntil(() => !app.windowIds().includes("settings"));
+
+  // Command Palette shortcut to Install Navidog CLI opens Settings -> MCP & CLI
+  await app.press("label:Command Palette…");
+  await app.waitFor("id:command-palette");
+  await app.press("Install Navidog CLI");
+  await app.waitUntil(() => app.windowIds().includes("settings"));
+  await app.waitFor("id:settings-mcp-tab");
+  await app.waitFor("id:mcp-install-cli-btn");
+});
+
+test("detaches a query tab to a native window, reattaches it, and guards dirty detached closes", async () => {
+  const tabId = "query:detach-test";
+  const persistedWorkspace = JSON.stringify({
+    layout: {
+      left: {
+        layout: { type: "tabs", id: 10, panels: ["__navigator__"], activeIndex: 0 },
+        size: 244,
+        open: true,
+        collapsible: true,
+      },
+      center: {
+        type: "split",
+        id: 1,
+        axis: "horizontal",
+        children: [
+          { type: "tabs", id: 2, panels: ["__objects__", tabId], activeIndex: 1 },
+        ],
+      },
+      right: {
+        layout: { type: "tabs", id: 20, panels: ["__inspector__", "__ai__"], activeIndex: 0 },
+        size: 320,
+        open: false,
+        collapsible: true,
+      },
+    },
+    tabs: {
+      [tabId]: {
+        id: tabId,
+        kind: "query",
+        title: "Detach Query",
+        connectionId: "",
+        initialSql: "select 42",
+        dirty: true,
+      },
+    },
+    activeTabId: tabId,
+    activeObjectCategory: "table",
+  });
+
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "macos",
+    storage: { "navidog.workspace.v2": persistedWorkspace },
+  });
+  await app.waitFor("id:query-workbench");
+  await app.waitFor(`id:dock-tab-${tabId}`);
+
+  // Right-click the query tab and choose Move Tab to New Window
+  await app.rightClick(`id:dock-tab-${tabId}`);
+  await app.chooseMenuItem("Move Tab to New Window");
+
+  await app.waitUntil(() =>
+    app.windowIds().some((id) => id.startsWith("detached-tab-")),
+  );
+  const detachedId = app.windowIds().find((id) => id.startsWith("detached-tab-"))!;
+  await app.waitFor(`id:reattach-tab-${tabId}`);
+
+  // Closing a dirty detached window should prompt before closing and keep the window open on Cancel
+  await app.window(detachedId).pressClose();
+  await app.waitFor("id:unsaved-tab-close");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("Unsaved edits in this tab will be lost."));
+  assert(
+    app.windowIds().includes(detachedId),
+    "canceling dirty close prompt should keep detached tab window open",
+  );
+
+  // Clicking Return to Main Window moves the tab back into the main dock and closes the detached window
+  await app.press(`id:reattach-tab-${tabId}`);
+  await app.waitUntil(() => !app.windowIds().includes(detachedId));
+  await app.waitFor(`id:dock-tab-${tabId}`);
+
+  // Detach again and confirm Discard Changes closes the detached window cleanly
+  await app.rightClick(`id:dock-tab-${tabId}`);
+  await app.chooseMenuItem("Move Tab to New Window");
+  await app.waitUntil(() =>
+    app.windowIds().some((id) => id.startsWith("detached-tab-")),
+  );
+  const detachedId2 = app.windowIds().find((id) => id.startsWith("detached-tab-"))!;
+  await app.window(detachedId2).pressClose();
+  await app.waitFor("id:unsaved-tab-close");
+  await app.press("Discard Changes");
+  await app.waitUntil(() => !app.windowIds().includes(detachedId2));
+});
+
+test("parents password prompt to detached window when triggered from a detached tab", async () => {
+  const {
+    detachedWindows,
+    lastFocusedWindowId,
+    markWindowFocused,
+    resolveActiveParentWindowId,
+  } = await import("./src/stores/workspace");
+
+  // Unit check: resolveActiveParentWindowId prefers a tracked detached window over main
+  const prevDetached = detachedWindows();
+  const prevFocused = lastFocusedWindowId();
+  try {
+    detachedWindows.set([{ windowId: "detached-tab-auth-check", tabId: "t-auth", position: null }]);
+    markWindowFocused("detached-tab-auth-check");
+    assert(
+      resolveActiveParentWindowId() === "detached-tab-auth-check",
+      `expected detached window parent, got ${resolveActiveParentWindowId()}`,
+    );
+    assert(
+      resolveActiveParentWindowId("connection-editor") === "connection-editor",
+      "explicit parent should still take precedence",
+    );
+  } finally {
+    detachedWindows.set(prevDetached);
+    lastFocusedWindowId.set(prevFocused);
+  }
+});
+
 
 

@@ -603,6 +603,7 @@ export function AppShell(props: AppShellSlots) {
           return (
             <View class={`h-[34px] flex-row items-center border-b border-hairline px-1 ${barBg}`}>
               <View
+                testID={`dock-tab-${dockTab.panel}`}
                 class={pillCls}
                 tooltip={tab ? <AppTooltip text={tab.title} /> : undefined}
                 onContextMenu={(e) => openTabContextMenu(dockTab.panel, e.pagePosition)}
