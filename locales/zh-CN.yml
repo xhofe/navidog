@@ -105,6 +105,8 @@ shell:
   discard_unsaved_one_body: 此标签页中未保存的编辑将会丢失。
   discard_unsaved_many_body: "%{count} 个标签页有未保存的编辑，关闭后这些编辑会丢失。"
   discard_tab_changes: 放弃更改
+  detached_window_limit: 已达到最多 %{max} 个独立标签窗口上限，请先关闭或移回一个窗口。
+  detach_dirty_blocked: 请先保存或放弃当前标签页中的未保存更改，再移动到其他窗口。
 
 command:
   palette_placeholder: 输入命令名称…
@@ -693,7 +695,7 @@ mcp:
   cli_installed_notice: 已安装 Navidog CLI v%{version} 至 %{path}。
   cli_version_badge: v%{version}
   cli_version_mismatch_hint: 当前 CLI 版本为 v%{installed}，与应用版本 v%{app} 不一致。点击「同步 CLI」可从 GitHub 自动下载同版本。
-  cli_not_in_path_hint: "%{dir} 尚未加入 shell PATH，添加后即可在终端直接使用 `navidog`："
+  cli_not_in_path_hint: "%{dir} 尚未加入 shell PATH。可先在当前终端会话临时生效（或将其写入 ~/.zshrc、~/.bashrc 或 PowerShell $PROFILE 持久化）："
   cli_copy_path_cmd: 复制 PATH 命令
   client_preset_label: 客户端配置模板
   copy_config: 复制配置

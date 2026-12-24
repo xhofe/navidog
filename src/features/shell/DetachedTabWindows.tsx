@@ -1,5 +1,6 @@
-import { cleanup, computed, keymap, platform, Text, View, type JSX } from "nsh";
-import { Window, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
+import { cleanup, keymap, platform, Text, View, type JSX } from "nsh";
+import { TitleBar as WindowTitleBar } from "nsh/base";
+import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { Button, Icon, type IconName } from "../../components";
 import { SHORTCUTS } from "../../lib/shortcuts";
@@ -26,12 +27,7 @@ function DetachedTabWindowContent(props: {
   tabIcon: (tab: WorkspaceTab) => IconName;
   renderTabBody: (tab: WorkspaceTab) => JSX.Element;
 }) {
-  const win = currentWindow();
   const isMac = platform.os === "macos";
-  const leftInset = computed(() => {
-    const tb = win?.titleBar();
-    return Math.max(tb?.left ?? 0, isMac ? 74 : 12);
-  });
 
   const handleCloseRequest = () => {
     const cur = tabsById()[props.tabId];
@@ -63,8 +59,8 @@ function DetachedTabWindowContent(props: {
       testID={`detached-window-${props.tabId}`}
       class={`flex-1 ${isMac ? "bg-transparent" : "bg-background"}`}
     >
-      {/* Compact native-style title bar with tab title, scope badge, and Return to Main button */}
-      <View
+      {/* Unified 48px WindowTitleBar: never pass p-* / px-* / pl-* / pr-* on TitleBar itself */}
+      <WindowTitleBar
         macos={
           isMac
             ? {
@@ -76,13 +72,15 @@ function DetachedTabWindowContent(props: {
               }
             : undefined
         }
-        desktop={{ windowDrag: true }}
-        class={`h-10 shrink-0 flex-row items-center justify-between gap-3 border-b border-hairline pr-3 ${
+        class={`h-12 shrink-0 flex-row items-center justify-between gap-3 border-b border-hairline ${
           isMac ? "bg-transparent" : "bg-surface-subtle"
         }`}
-        style={{ paddingLeft: leftInset() }}
       >
-        <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden">
+        <View
+          class={`min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden ${
+            isMac ? "pl-1" : "pl-3"
+          }`}
+        >
           <If when={tab()}>
             {(cur) => (
               <>
@@ -103,7 +101,7 @@ function DetachedTabWindowContent(props: {
           </If>
         </View>
 
-        <View class="shrink-0 flex-row items-center gap-1.5">
+        <View class="mr-3 shrink-0 flex-row items-center gap-1.5">
           <Button
             testID={`reattach-tab-${props.tabId}`}
             size="xs"
@@ -114,7 +112,7 @@ function DetachedTabWindowContent(props: {
             onPress={() => reattachWorkspaceTab(props.tabId)}
           />
         </View>
-      </View>
+      </WindowTitleBar>
 
       <View class="min-h-0 flex-1 bg-background">
         <If when={tab()}>{(cur) => props.renderTabBody(cur())}</If>
@@ -160,11 +158,11 @@ export function DetachedTabWindows(props: DetachedTabWindowsProps) {
             defaultSize={{ width: 980, height: 680 }}
             minSize={{ width: 640, height: 420 }}
             defaultPosition={item().position ?? "center"}
-            titleBar={
-              isMac
-                ? { style: "hidden", height: 40, controlsOffset: { x: 14, y: 13 } }
-                : { style: "default" }
-            }
+            titleBar={{
+              style: "hidden",
+              height: 48,
+              ...(isMac ? { controlsOffset: { x: 16, y: 17 } } : {}),
+            }}
             backdrop={isMac ? "sidebar" : "none"}
           >
             <DetachedTabWindowContent

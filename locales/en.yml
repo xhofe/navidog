@@ -105,6 +105,8 @@ shell:
   discard_unsaved_one_body: Unsaved edits in this tab will be lost.
   discard_unsaved_many_body: "%{count} tabs have unsaved edits. Closing them discards those edits."
   discard_tab_changes: Discard Changes
+  detached_window_limit: Reached the limit of %{max} detached tab windows. Close or reattach one first.
+  detach_dirty_blocked: Save or discard unsaved changes before moving this tab to another window.
 
 command:
   palette_placeholder: Type a command…
@@ -693,7 +695,7 @@ mcp:
   cli_installed_notice: Installed Navidog CLI v%{version} to %{path}.
   cli_version_badge: v%{version}
   cli_version_mismatch_hint: Installed CLI is v%{installed}, while this app is v%{app}. Click Update CLI to download the matching release from GitHub.
-  cli_not_in_path_hint: "%{dir} is not on your shell PATH yet. Add it so `navidog` works from any terminal:"
+  cli_not_in_path_hint: "%{dir} is not on your shell PATH yet. Run for the current shell session (or add it to your shell profile such as ~/.zshrc, ~/.bashrc, or PowerShell $PROFILE):"
   cli_copy_path_cmd: Copy PATH Command
   client_preset_label: Client Preset
   copy_config: Copy Config
