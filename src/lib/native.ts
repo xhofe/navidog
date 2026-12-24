@@ -226,6 +226,9 @@ export const nativeApi = {
   setDebugLogging(enabled: boolean): boolean {
     return NavidogConfig.setDebugLogging(enabled);
   },
+  isDebugLogging(): boolean {
+    return NavidogConfig.isDebugLogging();
+  },
   getLogDir(): string {
     return NavidogConfig.getLogDir();
   },
@@ -633,7 +636,7 @@ export const nativeApi = {
   detectCliPath(): string | null {
     return NavidogMcp.detectCliPath();
   },
-  getCliStatus(): CliStatus {
+  getCliStatus(): Promise<CliStatus> {
     return NavidogMcp.getCliStatus();
   },
   installCli(appVersion: string): Promise<CliInstallResult> {

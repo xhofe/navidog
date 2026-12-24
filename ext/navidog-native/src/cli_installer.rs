@@ -4,7 +4,8 @@
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
@@ -17,6 +18,7 @@ use zip::ZipArchive;
 
 const GITHUB_REPO: &str = "xhofe/navidog";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Detected status of the local `navidog` CLI binary and default install directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsObject)]
@@ -198,7 +200,10 @@ pub fn extract_cli_from_zip(archive_bytes: &[u8], exe_name: &str) -> Result<Vec<
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|e| format!("invalid zip entry name: {e}"))?
+            .into_owned();
         if Path::new(&name).file_name().and_then(|n| n.to_str()) == Some(exe_name) {
             let mut buf = Vec::new();
             entry
@@ -214,17 +219,24 @@ pub fn extract_cli_from_zip(archive_bytes: &[u8], exe_name: &str) -> Result<Vec<
     Err(format!("archive does not contain `{exe_name}`"))
 }
 
-/// Writes the extracted binary to a temporary sibling file, marks it executable on Unix,
-/// and atomically replaces `<dest_dir>/<exe_name>`.
-pub fn write_binary_atomically(
+/// Stages the extracted binary into `<dest_dir>`, marks it executable on Unix,
+/// validates it by running `--version` when `verify_executable` is true, and
+/// replaces `<dest_dir>/<exe_name>` while preserving any existing binary on failure.
+pub fn install_staged_binary(
     dest_dir: &Path,
     exe_name: &str,
     binary_bytes: &[u8],
-) -> Result<PathBuf, String> {
+    verify_executable: bool,
+) -> Result<(PathBuf, Option<String>), String> {
     fs::create_dir_all(dest_dir)
         .map_err(|e| format!("failed to create install directory {}: {e}", dest_dir.display()))?;
 
-    let tmp_path = dest_dir.join(format!(".{exe_name}.{}.tmp", Uuid::new_v4()));
+    let tmp_name = if cfg!(windows) {
+        format!(".navidog-stage-{}.exe", Uuid::new_v4())
+    } else {
+        format!(".{exe_name}.{}.tmp", Uuid::new_v4())
+    };
+    let tmp_path = dest_dir.join(tmp_name);
     let final_path = dest_dir.join(exe_name);
 
     let write_res = (|| -> Result<(), String> {
@@ -249,42 +261,128 @@ pub fn write_binary_atomically(
         return Err(err);
     }
 
-    #[cfg(windows)]
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
-    }
+    let probed_version = if verify_executable {
+        match probe_cli_version(&tmp_path) {
+            Some(ver) => Some(ver),
+            None => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!(
+                    "downloaded CLI binary could not be executed in {} (check directory execute permissions or platform compatibility)",
+                    dest_dir.display()
+                ));
+            }
+        }
+    } else {
+        None
+    };
 
-    if let Err(err) = fs::rename(&tmp_path, &final_path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(format!(
-            "failed to install CLI binary to {}: {err}",
-            final_path.display()
-        ));
-    }
-
-    Ok(final_path)
+    replace_preserving_existing(&tmp_path, &final_path)?;
+    Ok((final_path, probed_version))
 }
 
-/// Invokes `<path> --version` and parses the reported semantic version string.
+fn replace_preserving_existing(tmp_path: &Path, final_path: &Path) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        if let Err(err) = fs::rename(tmp_path, final_path) {
+            let _ = fs::remove_file(tmp_path);
+            return Err(format!(
+                "failed to install CLI binary to {}: {err}",
+                final_path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        let backup_path = final_path.with_extension(format!("bak-{}", Uuid::new_v4()));
+        let moved_existing = if final_path.exists() {
+            fs::rename(final_path, &backup_path).map_err(|e| {
+                let _ = fs::remove_file(tmp_path);
+                format!(
+                    "failed to back up existing CLI binary {}: {e}",
+                    final_path.display()
+                )
+            })?;
+            true
+        } else {
+            false
+        };
+
+        if let Err(err) = fs::rename(tmp_path, final_path) {
+            let _ = fs::remove_file(tmp_path);
+            if moved_existing {
+                let _ = fs::rename(&backup_path, final_path);
+            }
+            return Err(format!(
+                "failed to install CLI binary to {}: {err}",
+                final_path.display()
+            ));
+        }
+
+        if moved_existing {
+            let _ = fs::remove_file(&backup_path);
+        }
+        Ok(())
+    }
+}
+
+/// Invokes `<path> --version` with a strict 2-second deadline and parses the reported version.
 pub fn probe_cli_version(path: &Path) -> Option<String> {
-    let output = Command::new(path).arg("--version").output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let first_line = stdout.lines().next()?.trim();
-    if first_line.is_empty() {
-        return None;
-    }
-    let ver = first_line
-        .strip_prefix("navidog ")
-        .or_else(|| first_line.strip_prefix("navidog.exe "))
-        .unwrap_or(first_line)
-        .trim();
-    if ver.is_empty() {
-        None
-    } else {
-        Some(ver.to_owned())
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout_buf = Vec::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_end(&mut stdout_buf);
+                }
+                let stdout = String::from_utf8_lossy(&stdout_buf);
+                let first_line = stdout.lines().next()?.trim();
+                if first_line.is_empty() {
+                    return None;
+                }
+                let ver = first_line
+                    .strip_prefix("navidog ")
+                    .or_else(|| first_line.strip_prefix("navidog.exe "))
+                    .unwrap_or(first_line)
+                    .trim();
+                return if ver.is_empty() {
+                    None
+                } else {
+                    Some(ver.to_owned())
+                };
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    tracing::warn!(
+                        path = %path.display(),
+                        timeout_ms = PROBE_TIMEOUT.as_millis() as u64,
+                        "CLI --version probe timed out and was terminated"
+                    );
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
 }
 
@@ -321,7 +419,7 @@ pub fn build_cli_status(detected_path: Option<String>) -> CliStatus {
 }
 
 /// Downloads the GitHub Release CLI archive matching `app_version`, verifies SHA-256,
-/// extracts the binary, and installs it into the default user bin directory.
+/// extracts the binary, validates execution, and installs it into the default user bin directory.
 pub async fn install_cli_from_github(app_version: &str) -> Result<CliInstallResult, String> {
     let started = Instant::now();
     let (tag, asset_name, archive_url, checksums_url) =
@@ -377,29 +475,31 @@ pub async fn install_cli_from_github(app_version: &str) -> Result<CliInstallResu
         .map_err(|e| format!("failed to read downloaded CLI archive: {e}"))?;
     let download_ms = download_start.elapsed().as_millis() as u64;
 
-    // Fetch and verify SHA-256 checksum when CLI-SHA256SUMS is published on the release.
+    // Require SHA-256 verification whenever CLI-SHA256SUMS exists on the release.
+    // Only a 404 (manifest not published on this release) allows skipping verification.
     let mut sha256_verified = false;
-    match client.get(&checksums_url).send().await {
-        Ok(sum_resp) if sum_resp.status().is_success() => {
-            if let Ok(text) = sum_resp.text().await {
-                if let Some(expected_hash) = parse_sha256sum_entry(&text, &asset_name) {
-                    verify_sha256(&archive_bytes, &expected_hash)?;
-                    sha256_verified = true;
-                }
-            }
-        }
-        Ok(sum_resp) => {
-            tracing::debug!(
-                status = %sum_resp.status(),
-                "CLI-SHA256SUMS unavailable; skipping checksum verification"
-            );
-        }
-        Err(err) => {
-            tracing::debug!(
-                error = %err,
-                "failed to fetch CLI-SHA256SUMS; skipping checksum verification"
-            );
-        }
+    let sum_resp = client
+        .get(&checksums_url)
+        .send()
+        .await
+        .map_err(|e| format!("failed to fetch CLI-SHA256SUMS: {e}"))?;
+    if sum_resp.status() == reqwest::StatusCode::NOT_FOUND {
+        tracing::debug!("CLI-SHA256SUMS not published on release; skipping checksum verification");
+    } else if !sum_resp.status().is_success() {
+        return Err(format!(
+            "GitHub returned HTTP {} while downloading CLI-SHA256SUMS",
+            sum_resp.status()
+        ));
+    } else {
+        let text = sum_resp
+            .text()
+            .await
+            .map_err(|e| format!("failed to read CLI-SHA256SUMS: {e}"))?;
+        let expected_hash = parse_sha256sum_entry(&text, &asset_name).ok_or_else(|| {
+            format!("CLI-SHA256SUMS is missing an entry for `{asset_name}`")
+        })?;
+        verify_sha256(&archive_bytes, &expected_hash)?;
+        sha256_verified = true;
     }
 
     let exe_name = cli_exe_name();
@@ -409,9 +509,10 @@ pub async fn install_cli_from_github(app_version: &str) -> Result<CliInstallResu
         extract_cli_from_tar_gz(&archive_bytes, exe_name)?
     };
 
-    let installed_path = write_binary_atomically(&install_dir, exe_name, &binary_bytes)?;
-    let detected_version = probe_cli_version(&installed_path)
-        .unwrap_or_else(|| app_version.trim().trim_start_matches('v').to_owned());
+    let (installed_path, probed_version) =
+        install_staged_binary(&install_dir, exe_name, &binary_bytes, true)?;
+    let detected_version = probed_version
+        .ok_or_else(|| "installed CLI binary did not report a version".to_owned())?;
     let in_path = is_dir_on_path(&install_dir);
 
     tracing::info!(
@@ -484,10 +585,11 @@ mod tests {
         assert_eq!(found, digest);
         verify_sha256(payload, &found).expect("checksum matches");
         assert!(verify_sha256(b"tampered", &found).is_err());
+        assert!(parse_sha256sum_entry(&sums, "missing.tar.gz").is_none());
     }
 
     #[test]
-    fn extracts_tar_gz_and_zip_and_installs_atomically() {
+    fn extracts_tar_gz_and_zip_and_installs_with_pre_replace_probe() {
         let fixture = b"#!/bin/sh\necho navidog 0.2.3\n";
 
         // Build an in-memory .tar.gz archive
@@ -521,9 +623,10 @@ mod tests {
         let extracted_zip = extract_cli_from_zip(zip_buf.get_ref(), "navidog.exe").unwrap();
         assert_eq!(extracted_zip, fixture);
 
-        // Atomic install into a temporary directory
+        // Staged install validates binary before replacing destination
         let tmp_dir = std::env::temp_dir().join(format!("navidog-cli-install-{}", Uuid::new_v4()));
-        let installed = write_binary_atomically(&tmp_dir, "navidog", &extracted_tar).unwrap();
+        let (installed, probed) =
+            install_staged_binary(&tmp_dir, "navidog", &extracted_tar, cfg!(unix)).unwrap();
         assert_eq!(fs::read(&installed).unwrap(), fixture);
 
         #[cfg(unix)]
@@ -531,7 +634,13 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(&installed).unwrap().permissions().mode();
             assert_eq!(mode & 0o111, 0o111);
-            assert_eq!(probe_cli_version(&installed).as_deref(), Some("0.2.3"));
+            assert_eq!(probed.as_deref(), Some("0.2.3"));
+
+            // Failing staged binary must leave the working installed binary intact
+            let bad = b"#!/bin/sh\nexit 1\n";
+            let err = install_staged_binary(&tmp_dir, "navidog", bad, true);
+            assert!(err.is_err());
+            assert_eq!(fs::read(&installed).unwrap(), fixture);
         }
 
         let _ = fs::remove_dir_all(&tmp_dir);

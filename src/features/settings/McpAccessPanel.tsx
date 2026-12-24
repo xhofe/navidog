@@ -4,12 +4,12 @@ import {
   Badge,
   Button,
   CodeEditor,
-  CopyErrorButton,
   Field,
   Select,
   Switch,
 } from "../../components";
 import type { CliStatus, McpHttpStatus, McpPolicy } from "../../lib/native";
+import { McpCliSection } from "./McpCliSection";
 import { SettingsGroup, SettingsItem } from "./SettingsShared";
 
 type ClientPreset = "claude" | "cursor" | "codex" | "http";
@@ -105,23 +105,6 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
   };
 
   const cliCommand = () => props.cliStatus.path || "navidog";
-  const cliVersionMatches = () =>
-    Boolean(props.cliStatus.version && props.cliStatus.version === props.appVersion);
-  const installButtonLabel = () => {
-    if (props.cliInstalling) return t("mcp.cli_installing");
-    if (!props.cliStatus.path) return t("mcp.cli_install");
-    if (props.cliStatus.version && props.cliStatus.version !== props.appVersion) {
-      return t("mcp.cli_update_to_match", { version: props.appVersion });
-    }
-    return t("mcp.cli_reinstall");
-  };
-  const pathExportCommand = () => {
-    const dir = props.cliStatus.installDir;
-    if (platform.os === "windows") {
-      return `$env:Path += ";${dir}"`;
-    }
-    return `export PATH="${dir}:$PATH"`;
-  };
   const effectiveEndpoint = () =>
     props.httpStatus?.endpoint ||
     `http://${props.draft.http.bindHost || "127.0.0.1"}:${props.draft.http.port || 5277}${
@@ -331,92 +314,17 @@ export function McpAccessPanel(props: McpAccessPanelProps) {
         title={t("mcp.client_setup_title")}
         footnote={t("mcp.client_setup_footnote")}
       >
-        <SettingsItem
-          label={t("mcp.cli_binary_path")}
-          description={props.cliStatus.path ?? t("mcp.cli_not_detected")}
-          first
-        >
-          <View class="flex-row flex-wrap items-center gap-1.5">
-            <If when={Boolean(props.cliStatus.version)}>
-              <Badge
-                label={t("mcp.cli_version_badge", { version: props.cliStatus.version ?? "" })}
-                tone={cliVersionMatches() ? "success" : "warning"}
-              />
-            </If>
-            <Button
-              testID="mcp-install-cli-btn"
-              size="xs"
-              variant={props.cliStatus.path && cliVersionMatches() ? "outline" : "primary"}
-              icon="download"
-              busy={props.cliInstalling}
-              disabled={props.cliInstalling}
-              label={installButtonLabel()}
-              onPress={() => void props.onInstallCli()}
-            />
-            <Button
-              size="xs"
-              variant="outline"
-              icon="refresh"
-              disabled={props.cliInstalling}
-              label={t("common.refresh")}
-              onPress={props.onRedetectCli}
-            />
-          </View>
-        </SettingsItem>
-
-        <If
-          when={Boolean(
-            props.cliStatus.path &&
-              props.cliStatus.version &&
-              props.cliStatus.version !== props.appVersion,
-          )}
-        >
-          <View class="border-t border-hairline px-3.5 py-2">
-            <Text class="text-[11px] text-warning">
-              {t("mcp.cli_version_mismatch_hint", {
-                installed: props.cliStatus.version ?? "",
-                app: props.appVersion,
-              })}
-            </Text>
-          </View>
-        </If>
-
-        <If when={Boolean(props.cliInstallNotice)}>
-          <View class="border-t border-hairline bg-primary/6 px-3.5 py-2">
-            <Text class="text-[11px] text-primary">{props.cliInstallNotice}</Text>
-          </View>
-        </If>
-
-        <If when={Boolean(props.cliInstallError)}>
-          <View class="flex-row items-start justify-between gap-2 border-t border-hairline bg-destructive/6 px-3.5 py-2">
-            <Text class="min-w-0 flex-1 text-[11px] text-destructive">
-              {props.cliInstallError}
-            </Text>
-            <CopyErrorButton text={props.cliInstallError ?? ""} />
-          </View>
-        </If>
-
-        <If
-          when={Boolean(
-            props.cliStatus.path && !props.cliStatus.inPath && props.cliStatus.installDir,
-          )}
-        >
-          <View class="gap-1.5 border-t border-hairline bg-surface-subtle/50 px-3.5 py-2.5">
-            <View class="flex-row flex-wrap items-center justify-between gap-1.5">
-              <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground">
-                {t("mcp.cli_not_in_path_hint", { dir: props.cliStatus.installDir })}
-              </Text>
-              <Button
-                size="xs"
-                variant="outline"
-                icon={copiedKey() === "path" ? "check" : "copy"}
-                label={copiedKey() === "path" ? t("mcp.copied") : t("mcp.cli_copy_path_cmd")}
-                onPress={() => copyWithFeedback("path", pathExportCommand())}
-              />
-            </View>
-            <Text class="font-mono text-[11px] text-foreground">{pathExportCommand()}</Text>
-          </View>
-        </If>
+        <McpCliSection
+          cliStatus={props.cliStatus}
+          appVersion={props.appVersion}
+          cliInstalling={props.cliInstalling}
+          cliInstallError={props.cliInstallError}
+          cliInstallNotice={props.cliInstallNotice}
+          copiedKey={copiedKey()}
+          onCopy={copyWithFeedback}
+          onRedetectCli={props.onRedetectCli}
+          onInstallCli={props.onInstallCli}
+        />
 
         <View class="min-w-0 gap-2.5 border-t border-hairline px-3.5 py-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
