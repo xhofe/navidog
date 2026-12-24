@@ -57,6 +57,45 @@ function tryLoadPolicy(): { policy: McpPolicy | null; loadError: string | null }
   }
 }
 
+// Module-level CLI installer state so an in-flight GitHub download outlives
+// Settings tab switches and cannot be double-triggered on remount.
+const sharedCliStatus = signal<CliStatus | null>(null);
+const sharedCliInstalling = signal(false);
+const sharedCliInstallError = signal<string | null>(null);
+const sharedCliInstallNotice = signal<string | null>(null);
+
+async function refreshSharedCliStatus(): Promise<void> {
+  try {
+    const st = await nativeApi.getCliStatus();
+    sharedCliStatus.set(st);
+  } catch {
+    // Keep fast sync path fallback if async status probe fails.
+  }
+}
+
+async function runSharedCliInstall(appVersion: string): Promise<void> {
+  if (sharedCliInstalling()) return;
+  sharedCliInstalling.set(true);
+  sharedCliInstallError.set(null);
+  sharedCliInstallNotice.set(null);
+  try {
+    const res = await nativeApi.installCli(appVersion);
+    sharedCliStatus.set({
+      path: res.path,
+      version: res.version,
+      inPath: res.inPath,
+      installDir: res.installDir,
+    });
+    sharedCliInstallNotice.set(
+      t("mcp.cli_installed_notice", { version: res.version, path: res.path }),
+    );
+  } catch (err) {
+    sharedCliInstallError.set(err instanceof Error ? err.message : String(err));
+  } finally {
+    sharedCliInstalling.set(false);
+  }
+}
+
 /** Settings -> MCP & CLI central policy and Streamable HTTP management tab. */
 export function McpSettingsTab() {
   const subTab = signal<McpSubTab>("access");
@@ -72,48 +111,28 @@ export function McpSettingsTab() {
   const httpStatus = signal<McpHttpStatus | null>(null);
   const catalog = nativeApi.listMcpToolCatalog();
   const appVersion = getAppVersionLabel().version;
-  const cliStatus = signal<CliStatus>({
-    path: nativeApi.detectCliPath(),
-    version: null,
-    inPath: true,
-    installDir: "",
-  });
-  const cliInstalling = signal(false);
-  const cliInstallError = signal<string | null>(null);
-  const cliInstallNotice = signal<string | null>(null);
 
-  const refreshCliStatus = async () => {
-    try {
-      const st = await nativeApi.getCliStatus();
-      cliStatus.set(st);
-    } catch {
-      // Keep fast sync path fallback if async status probe fails.
-    }
-  };
-  void refreshCliStatus();
+  if (!sharedCliStatus()) {
+    sharedCliStatus.set({
+      path: nativeApi.detectCliPath(),
+      version: null,
+      inPath: true,
+      installDir: "",
+    });
+  }
+  if (!sharedCliInstalling()) {
+    void refreshSharedCliStatus();
+  }
 
-  const handleInstallCli = async () => {
-    if (cliInstalling()) return;
-    cliInstalling.set(true);
-    cliInstallError.set(null);
-    cliInstallNotice.set(null);
-    try {
-      const res = await nativeApi.installCli(appVersion);
-      cliStatus.set({
-        path: res.path,
-        version: res.version,
-        inPath: res.inPath,
-        installDir: res.installDir,
-      });
-      cliInstallNotice.set(
-        t("mcp.cli_installed_notice", { version: res.version, path: res.path }),
-      );
-    } catch (err) {
-      cliInstallError.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      cliInstalling.set(false);
-    }
-  };
+  const cliStatus = (): CliStatus =>
+    sharedCliStatus() ?? {
+      path: null,
+      version: null,
+      inPath: true,
+      installDir: "",
+    };
+
+  const handleInstallCli = () => runSharedCliInstall(appVersion);
 
   const refreshStatus = async () => {
     try {
@@ -300,16 +319,16 @@ export function McpSettingsTab() {
               httpStatus={httpStatus()}
               cliStatus={cliStatus()}
               appVersion={appVersion}
-              cliInstalling={cliInstalling()}
-              cliInstallError={cliInstallError()}
-              cliInstallNotice={cliInstallNotice()}
+              cliInstalling={sharedCliInstalling()}
+              cliInstallError={sharedCliInstallError()}
+              cliInstallNotice={sharedCliInstallNotice()}
               busy={busy()}
               onUpdateDraft={updateDraft}
               onToggleHttp={handleToggleHttp}
               onRotateToken={handleRotateToken}
               onRedetectCli={() => {
-                cliInstallError.set(null);
-                void refreshCliStatus();
+                sharedCliInstallError.set(null);
+                void refreshSharedCliStatus();
               }}
               onInstallCli={handleInstallCli}
             />

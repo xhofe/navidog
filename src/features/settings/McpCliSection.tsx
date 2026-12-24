@@ -17,11 +17,17 @@ export interface McpCliSectionProps {
 }
 
 /** Extracts the parent directory of an executable path across POSIX and Windows separators. */
-function parentDirectory(filePath: string): string {
+export function parentDirectory(filePath: string): string {
   const normalized = filePath.replace(/[\\/]+$/, "");
   const sepIdx = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
-  if (sepIdx <= 0) return "";
-  return normalized.slice(0, sepIdx);
+  if (sepIdx < 0) return "";
+  if (sepIdx === 0) return "/";
+  const dir = normalized.slice(0, sepIdx);
+  // Preserve drive root trailing backslash (e.g. `C:\navidog.exe` -> `C:\`)
+  if (/^[A-Za-z]:$/.test(dir)) {
+    return `${dir}\\`;
+  }
+  return dir;
 }
 
 /** Builds a shell-injection-safe PATH export command for the current shell session. */

@@ -1020,7 +1020,12 @@ test("exposes debug logging toggle, log folder button, and CLI installer control
     `expected non-empty CLI installDir, got ${JSON.stringify(cliStatus)}`,
   );
 
-  const { buildSafePathCommand } = await import("./src/features/settings/McpCliSection");
+  const { buildSafePathCommand, parentDirectory } = await import("./src/features/settings/McpCliSection");
+  assert(parentDirectory("/navidog") === "/", `expected root slash, got ${parentDirectory("/navidog")}`);
+  assert(
+    parentDirectory("C:\\navidog.exe") === "C:\\",
+    `expected Windows drive root, got ${parentDirectory("C:\\navidog.exe")}`,
+  );
   const unixCmd = buildSafePathCommand("/tmp/my'dir$(whoami)", "macos");
   assert(
     unixCmd === `export PATH='/tmp/my'\\''dir$(whoami)':"$PATH"`,
