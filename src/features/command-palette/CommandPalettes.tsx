@@ -35,6 +35,7 @@ const COMMAND_ICONS: Record<string, IconName> = {
   "open-ai-settings": "sparkles",
   "open-settings": "settings",
   "check-updates": "download",
+  "install-cli": "terminal",
   "theme-light": "sun",
   "theme-dark": "moon",
   "theme-system": "monitor",
@@ -112,6 +113,12 @@ export function CommandPalettes() {
       keywords: ["upgrade", "nightly", "release"],
     },
     {
+      id: "install-cli",
+      label: t("command.cmd_install_cli"),
+      group: t("command.group_actions"),
+      keywords: ["cli", "terminal", "mcp", "install", "download", "github"],
+    },
+    {
       id: "theme-light",
       label: t("command.cmd_theme_light"),
       group: t("command.group_appearance"),
@@ -172,6 +179,9 @@ export function CommandPalettes() {
       case "check-updates":
         openSettings("updates");
         void runUpdateCheck(false);
+        break;
+      case "install-cli":
+        openSettings("mcp");
         break;
       case "theme-light":
         updateSettings({ appearance: "light" });

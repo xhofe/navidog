@@ -7,6 +7,9 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+dirs = "6"
+flate2 = "1"
+hex = "0.4"
 navidog-core = { path = "../../crates/navidog-core", features = ["nsh"] }
 navidog-ai = { path = "../../crates/navidog-ai", features = ["nsh"] }
 navidog-db = { path = "../../crates/navidog-db", features = ["nsh"] }
@@ -19,14 +22,18 @@ navidog-sql = { path = "../../crates/navidog-sql", features = ["nsh"] }
 navidog-sqlite = { path = "../../crates/navidog-sqlite" }
 nsh-core.workspace = true
 opener = "0.8"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
+tar = "0.4"
 tokio.workspace = true
 tokio-util = "0.7"
 tracing.workspace = true
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 uuid.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 nsh-core = { version = "0.11.0", features = ["declarations"] }

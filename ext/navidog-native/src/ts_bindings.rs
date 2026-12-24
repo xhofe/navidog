@@ -114,6 +114,8 @@ fn nsh_declarations_export_typed_bridge_surface() {
         "McpHttpStatus",
         "McpToolRisk",
         "McpToolDescriptor",
+        "CliStatus",
+        "CliInstallResult",
         // Redis
         "RedisDbInfo",
         "RedisKeyEntry",

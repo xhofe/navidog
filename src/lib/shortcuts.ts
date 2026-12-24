@@ -132,6 +132,10 @@ export function bindDesktopMenu(): void {
               void runUpdateCheck(false);
             },
           },
+          {
+            label: t("menu.install_cli"),
+            onSelect: () => openSettings("mcp"),
+          },
           { type: "separator" },
           {
             label: t("menu.settings"),
