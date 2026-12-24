@@ -221,6 +221,15 @@ export const nativeApi = {
   ): SavedQueryFile {
     return NavidogConfig.duplicateSavedQuery(connectionId, database, schema ?? null, name);
   },
+  setDebugLogging(enabled: boolean): boolean {
+    return NavidogConfig.setDebugLogging(enabled);
+  },
+  getLogDir(): string {
+    return NavidogConfig.getLogDir();
+  },
+  openLogDir(): string {
+    return NavidogConfig.openLogDir();
+  },
 
   testConnection(
     config: ConnectionConfig,

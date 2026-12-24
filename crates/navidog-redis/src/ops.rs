@@ -1082,6 +1082,14 @@ pub(crate) async fn execute_commands(
         match transport.query_cmd(db, &cmd).await {
             Ok(val) => {
                 let elapsed_ms = started.elapsed().as_millis() as u64;
+                // Log only command name and argument count; arguments may contain secrets.
+                tracing::debug!(
+                    db,
+                    command = %argv[0],
+                    arg_count = argv.len().saturating_sub(1),
+                    elapsed_ms,
+                    "redis command executed"
+                );
                 results.push(RedisCommandResult {
                     command: line,
                     output: format_redis_value(&val),
@@ -1093,6 +1101,14 @@ pub(crate) async fn execute_commands(
             }
             Err(err) => {
                 let elapsed_ms = started.elapsed().as_millis() as u64;
+                tracing::warn!(
+                    db,
+                    command = %argv[0],
+                    arg_count = argv.len().saturating_sub(1),
+                    elapsed_ms,
+                    error = %err,
+                    "redis command failed"
+                );
                 let msg = format!("(error) {err}");
                 results.push(RedisCommandResult {
                     command: line,

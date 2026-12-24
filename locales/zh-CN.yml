@@ -152,6 +152,12 @@ settings:
   workspace_layout: 工作区布局
   reset_dock_layout: 重置面板布局
   reset_dock_layout_desc: 将左侧边栏、信息面板与 AI 助手恢复到默认停靠位置，保留已打开的标签页。
+  diagnostics: 日志与诊断
+  debug_logging: Debug 详细日志
+  debug_logging_desc: 开启后记录连接握手、元数据缓存、查询执行与行解码等分段耗时明细，便于排查慢查询等问题；关闭时仅记录基础 INFO 日志。
+  log_folder: 日志文件夹
+  open_log_folder: 打开日志文件夹
+  open_log_folder_failed: "打开日志文件夹失败：%{error}"
   page_size: 默认每页行数
   editor_font_size: 编辑器字号
   grid_font_size: 数据表格字号

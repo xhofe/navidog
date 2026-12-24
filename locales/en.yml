@@ -152,6 +152,12 @@ settings:
   workspace_layout: Workspace Layout
   reset_dock_layout: Reset Dock Layout
   reset_dock_layout_desc: Restore left sidebar, Inspector, and AI Assistant panels to their default dock positions without closing open tabs.
+  diagnostics: Logging & Diagnostics
+  debug_logging: Debug Logging
+  debug_logging_desc: Record detailed phase timings (connection handshake, metadata cache, query execution, and row decoding) to help diagnose slow queries. When off, only basic INFO logs are written.
+  log_folder: Log Folder
+  open_log_folder: Open Log Folder
+  open_log_folder_failed: "Failed to open log folder: %{error}"
   page_size: Default Page Size
   editor_font_size: Editor Font Size
   grid_font_size: Grid Font Size

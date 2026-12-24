@@ -35,14 +35,17 @@ use navidog_sql::{
     complete_sql, format_sql, split_statements, statement_at_offset,
 };
 use navidog_sqlite::SqliteDriver;
+mod logging;
 mod redis_bridge;
 use nsh_core::prelude::*;
+use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[native_module("navidog-native")]
 fn native(registry: &mut Registry) {
+    logging::init_default();
     registry
         .module::<NavidogConfig>()
         .module::<NavidogDb>()
@@ -766,6 +769,21 @@ impl NavidogConfig {
             .map_err(|e| e.to_string())?;
         Ok(copy)
     }
+
+    /// Toggles verbose DEBUG file logging at runtime without restarting the app.
+    pub fn set_debug_logging(enabled: bool) -> Result<bool, String> {
+        logging::set_debug_logging(enabled)
+    }
+
+    /// Returns the filesystem path where Navidog writes rolling log files.
+    pub fn get_log_dir() -> String {
+        logging::log_dir().to_string_lossy().into_owned()
+    }
+
+    /// Creates the log directory if needed and opens it in the OS file manager.
+    pub fn open_log_dir() -> Result<String, String> {
+        logging::open_log_dir()
+    }
 }
 
 /// Async multi-dialect database session, metadata, query, mutation, and maintenance API.
@@ -832,6 +850,7 @@ impl NavidogDb {
     ) -> Result<ConnectionStatusResult, String> {
         let root = app_data_root();
         run_bg(async move {
+            let total_start = Instant::now();
             let store = ConfigStore::new(&root);
             let cfg = store
                 .load_connections()
@@ -839,6 +858,7 @@ impl NavidogDb {
                 .into_iter()
                 .find(|c| c.id == connection_id)
                 .ok_or_else(|| format!("connection '{connection_id}' not found"))?;
+            let creds_start = Instant::now();
             let creds = open_credential_store(&root);
             let resolved_pwd = match db_password.filter(|s| !s.is_empty()) {
                 Some(p) => Some(p),
@@ -856,7 +876,9 @@ impl NavidogDb {
                     .flatten(),
                 None => None,
             };
+            let creds_ms = creds_start.elapsed().as_millis() as u64;
 
+            let driver_start = Instant::now();
             let (session, redis) = open_driver_session(
                 &cfg,
                 &ConnectSecrets {
@@ -865,12 +887,38 @@ impl NavidogDb {
                 },
             )
             .await
-            .map_err(|e| format!("{e:#}"))?;
-            let latency_ms = session.ping().await.map_err(|e| format!("{e:#}"))?;
+            .map_err(|e| {
+                tracing::error!(
+                    connection_id = %cfg.id,
+                    connection_name = %cfg.name,
+                    dialect = ?cfg.dialect,
+                    elapsed_ms = total_start.elapsed().as_millis() as u64,
+                    error = %format!("{e:#}"),
+                    "database connection failed"
+                );
+                format!("{e:#}")
+            })?;
+            let driver_ms = driver_start.elapsed().as_millis() as u64;
+
+            let ping_start = Instant::now();
+            let latency_ms = session.ping().await.map_err(|e| {
+                tracing::error!(
+                    connection_id = %cfg.id,
+                    connection_name = %cfg.name,
+                    dialect = ?cfg.dialect,
+                    error = %format!("{e:#}"),
+                    "database ping failed after connect"
+                );
+                format!("{e:#}")
+            })?;
+            let ping_ms = ping_start.elapsed().as_millis() as u64;
+
+            let version_start = Instant::now();
             let version = session
                 .server_version()
                 .await
                 .unwrap_or_else(|_| cfg.dialect.display_name().to_owned());
+            let version_ms = version_start.elapsed().as_millis() as u64;
 
             let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
             let replaced_existing = {
@@ -894,6 +942,30 @@ impl NavidogDb {
                 redis_bridge::cancel_streams_for_connection(&connection_id);
             }
 
+            let total_ms = total_start.elapsed().as_millis() as u64;
+            tracing::info!(
+                connection_id = %cfg.id,
+                connection_name = %cfg.name,
+                dialect = ?cfg.dialect,
+                server_version = %version,
+                latency_ms,
+                total_ms,
+                "connected to database"
+            );
+            tracing::debug!(
+                connection_id = %cfg.id,
+                host = %cfg.host,
+                port = cfg.port,
+                ssh_enabled = cfg.ssh.enabled,
+                creds_ms,
+                driver_ms,
+                ping_ms,
+                version_ms,
+                total_ms,
+                replaced_existing,
+                "connect phase breakdown"
+            );
+
             Ok(ConnectionStatusResult {
                 ok: true,
                 version,
@@ -911,7 +983,11 @@ impl NavidogDb {
             .write()
             .map_err(|_| "session registry lock poisoned".to_owned())?;
         clear_session_meta_cache(&connection_id);
-        Ok(reg.remove(&connection_id).is_some())
+        let removed = reg.remove(&connection_id).is_some();
+        if removed {
+            tracing::info!(connection_id = %connection_id, "disconnected database session");
+        }
+        Ok(removed)
     }
 
     /// Returns whether a connection currently has an active session.
@@ -928,7 +1004,14 @@ impl NavidogDb {
     ) -> Result<Vec<DatabaseInfo>, String> {
         let session = get_session(&connection_id)?;
         run_bg(async move {
+            let start = Instant::now();
             let dbs = session.list_databases().await.map_err(|e| format!("{e:#}"))?;
+            tracing::debug!(
+                connection_id = %connection_id,
+                count = dbs.len(),
+                elapsed_ms = start.elapsed().as_millis() as u64,
+                "list_databases completed"
+            );
             Ok(dbs.into_iter().collect())
         })
         .await
@@ -941,10 +1024,18 @@ impl NavidogDb {
     ) -> Result<Vec<SchemaInfo>, String> {
         let session = get_session(&connection_id)?;
         run_bg(async move {
+            let start = Instant::now();
             let schemas = session
                 .list_schemas(database.as_deref())
                 .await
                 .map_err(|e| format!("{e:#}"))?;
+            tracing::debug!(
+                connection_id = %connection_id,
+                database = ?database,
+                count = schemas.len(),
+                elapsed_ms = start.elapsed().as_millis() as u64,
+                "list_schemas completed"
+            );
             Ok(schemas.into_iter().collect())
         })
         .await
@@ -960,10 +1051,20 @@ impl NavidogDb {
         let session = get_session(&connection_id)?;
         let obj_kind = kind;
         run_bg(async move {
+            let start = Instant::now();
             let items = session
                 .list_objects(database.as_deref(), schema.as_deref(), obj_kind)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
+            tracing::debug!(
+                connection_id = %connection_id,
+                database = ?database,
+                schema = ?schema,
+                kind = ?obj_kind,
+                count = items.len(),
+                elapsed_ms = start.elapsed().as_millis() as u64,
+                "list_objects completed"
+            );
             Ok(items.into_iter().collect())
         })
         .await
@@ -978,11 +1079,22 @@ impl NavidogDb {
     ) -> Result<TableMetadata, String> {
         let (session_id, session) = get_session_with_id(&connection_id)?;
         run_bg(async move {
+            let start = Instant::now();
             let meta_gen = meta_cache_generation(&connection_id);
             let meta = session
                 .describe_table(database.as_deref(), schema.as_deref(), &table)
                 .await
                 .map_err(|e| format!("{e:#}"))?;
+            tracing::debug!(
+                connection_id = %connection_id,
+                database = ?database,
+                schema = ?schema,
+                table = %table,
+                columns = meta.columns.len(),
+                indexes = meta.indexes.len(),
+                elapsed_ms = start.elapsed().as_millis() as u64,
+                "describe_table completed"
+            );
             put_cached_table_meta(
                 &connection_id,
                 session_id,
@@ -1025,6 +1137,9 @@ impl NavidogDb {
         let (session_id, session) = get_session_with_id(&connection_id)?;
         let req = request;
         run_bg(async move {
+            let total_start = Instant::now();
+            let meta_start = Instant::now();
+            let mut meta_cache_hit = false;
             let cached_meta = match get_cached_table_meta(
                 &connection_id,
                 session_id,
@@ -1032,7 +1147,10 @@ impl NavidogDb {
                 req.schema.as_deref(),
                 &req.table,
             ) {
-                Some(meta) => Some(meta),
+                Some(meta) => {
+                    meta_cache_hit = true;
+                    Some(meta)
+                }
                 None => {
                     let meta_gen = meta_cache_generation(&connection_id);
                     let fetched = session
@@ -1053,13 +1171,61 @@ impl NavidogDb {
                     fetched
                 }
             };
+            let meta_ms = meta_start.elapsed().as_millis() as u64;
+
+            let query_start = Instant::now();
             let page = session
                 .read_page_with_meta(&req, cached_meta.as_ref())
                 .await
-                .map_err(|e| format!("{e:#}"))?;
+                .map_err(|e| {
+                    tracing::error!(
+                        connection_id = %connection_id,
+                        database = ?req.database,
+                        schema = ?req.schema,
+                        table = %req.table,
+                        elapsed_ms = total_start.elapsed().as_millis() as u64,
+                        error = %format!("{e:#}"),
+                        "read_page failed"
+                    );
+                    format!("{e:#}")
+                })?;
+            let query_ms = query_start.elapsed().as_millis() as u64;
+
+            let ds_start = Instant::now();
             let row_count = page.rows.len();
             let columns = page.columns.clone();
             let dataset_id = insert_dataset(GridDataset::new(page.columns, page.rows));
+            let dataset_insert_ms = ds_start.elapsed().as_millis() as u64;
+            let total_ms = total_start.elapsed().as_millis() as u64;
+
+            tracing::info!(
+                connection_id = %connection_id,
+                table = %req.table,
+                rows = row_count,
+                page = req.page,
+                page_size = req.page_size,
+                elapsed_ms = total_ms,
+                "read table page"
+            );
+            tracing::debug!(
+                connection_id = %connection_id,
+                database = ?req.database,
+                schema = ?req.schema,
+                table = %req.table,
+                filters = req.filters.len(),
+                has_raw_where = req.raw_where.as_deref().is_some_and(|s| !s.trim().is_empty()),
+                sorts = req.sorts.len(),
+                meta_cache_hit,
+                meta_ms,
+                driver_ms = query_ms,
+                driver_reported_ms = page.elapsed_ms,
+                dataset_insert_ms,
+                total_ms,
+                total_rows = ?page.total_rows,
+                executed_sql = %logging::sql_preview(&page.executed_sql),
+                "read_page phase breakdown"
+            );
+
             Ok(PageDatasetMeta {
                 dataset_id,
                 columns,
@@ -1161,12 +1327,19 @@ impl NavidogDb {
         let db_for_log = database.clone();
         let sql_for_log = sql.clone();
         run_bg(async move {
+            let total_start = Instant::now();
+            let driver_start = Instant::now();
             let res = session.execute_sql(database.as_deref(), &sql).await;
-            if navidog_sql::contains_ddl_statement(dialect, &sql_for_log) {
+            let driver_ms = driver_start.elapsed().as_millis() as u64;
+            let had_ddl = navidog_sql::contains_ddl_statement(dialect, &sql_for_log);
+            if had_ddl {
                 invalidate_connection_meta_cache(&conn_id_for_log);
             }
             match res {
                 Ok(mut exec) => {
+                    let enrich_start = Instant::now();
+                    let mut meta_hits = 0usize;
+                    let mut meta_misses = 0usize;
                     // Enrich single-table SELECT results with target table + primary key info for inline editing.
                     for r in &mut exec.results {
                         if r.columns.is_empty() {
@@ -1184,8 +1357,12 @@ impl NavidogDb {
                                 schema.as_deref(),
                                 &table,
                             ) {
-                                Some(m) => Some(m),
+                                Some(m) => {
+                                    meta_hits += 1;
+                                    Some(m)
+                                }
                                 None => {
+                                    meta_misses += 1;
                                     let meta_gen = meta_cache_generation(&conn_id_for_log);
                                     let fetched = session
                                         .describe_table(
@@ -1230,19 +1407,23 @@ impl NavidogDb {
                             }
                         }
                     }
+                    let enrich_ms = enrich_start.elapsed().as_millis() as u64;
+                    let stmt_count = exec.results.len();
                     let total_rows: u64 = exec.results.iter().map(|r| r.affected_rows).sum();
+                    let sql_preview = logging::sql_preview(&sql_for_log);
                     record_history_async(
                         root,
                         SqlHistoryEntry::success(
-                            conn_id_for_log,
-                            conn_name,
-                            db_for_log,
+                            conn_id_for_log.clone(),
+                            conn_name.clone(),
+                            db_for_log.clone(),
                             dialect,
                             sql_for_log,
                             exec.total_elapsed_ms,
                             Some(total_rows),
                         ),
                     );
+                    let ds_start = Instant::now();
                     let meta_results: Vec<QueryResultDatasetMeta> = exec
                         .results
                         .into_iter()
@@ -1267,6 +1448,33 @@ impl NavidogDb {
                             }
                         })
                         .collect();
+                    let dataset_insert_ms = ds_start.elapsed().as_millis() as u64;
+                    let total_ms = total_start.elapsed().as_millis() as u64;
+
+                    tracing::info!(
+                        connection_id = %conn_id_for_log,
+                        connection_name = %conn_name,
+                        dialect = ?dialect,
+                        statements = stmt_count,
+                        total_rows,
+                        elapsed_ms = total_ms,
+                        "executed sql"
+                    );
+                    tracing::debug!(
+                        connection_id = %conn_id_for_log,
+                        database = ?db_for_log,
+                        dialect = ?dialect,
+                        driver_ms,
+                        driver_reported_ms = exec.total_elapsed_ms,
+                        enrich_ms,
+                        meta_hits,
+                        meta_misses,
+                        had_ddl,
+                        dataset_insert_ms,
+                        total_ms,
+                        sql = %sql_preview,
+                        "execute_sql phase breakdown"
+                    );
                     Ok(QueryExecutionMeta {
                         results: meta_results,
                         total_elapsed_ms: exec.total_elapsed_ms,
@@ -1274,6 +1482,22 @@ impl NavidogDb {
                 }
                 Err(err) => {
                     let msg = format!("{err:#}");
+                    let sql_preview = logging::sql_preview(&sql_for_log);
+                    tracing::error!(
+                        connection_id = %conn_id_for_log,
+                        connection_name = %conn_name,
+                        dialect = ?dialect,
+                        elapsed_ms = total_start.elapsed().as_millis() as u64,
+                        error = %msg,
+                        "sql execution failed"
+                    );
+                    tracing::debug!(
+                        connection_id = %conn_id_for_log,
+                        database = ?db_for_log,
+                        driver_ms,
+                        sql = %sql_preview,
+                        "failed sql preview"
+                    );
                     record_history_async(
                         root,
                         SqlHistoryEntry::failure(

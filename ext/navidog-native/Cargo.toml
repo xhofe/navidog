@@ -18,10 +18,14 @@ navidog-schema = { path = "../../crates/navidog-schema", features = ["nsh"] }
 navidog-sql = { path = "../../crates/navidog-sql", features = ["nsh"] }
 navidog-sqlite = { path = "../../crates/navidog-sqlite" }
 nsh-core.workspace = true
+opener = "0.8"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util = "0.7"
+tracing.workspace = true
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 uuid.workspace = true
 
 [dev-dependencies]

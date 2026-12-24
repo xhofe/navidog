@@ -537,24 +537,37 @@ impl Session for SqliteSession {
                         rows.push(cells);
                     }
                     let count = rows.len() as u64;
+                    let elapsed_ms = start.elapsed().as_millis() as u64;
+                    tracing::debug!(
+                        columns = columns.len(),
+                        rows = count,
+                        elapsed_ms,
+                        "sqlite statement completed"
+                    );
                     results.push(QueryResultSet {
                         statement: stmt_sql,
                         columns,
                         rows,
                         affected_rows: count,
-                        elapsed_ms: start.elapsed().as_millis() as u64,
+                        elapsed_ms,
                         message: format!("{count} row(s) returned"),
                         editable_table: None,
                         editable_schema: None,
                     });
                 } else {
                     let affected = stmt.execute([])? as u64;
+                    let elapsed_ms = start.elapsed().as_millis() as u64;
+                    tracing::debug!(
+                        affected_rows = affected,
+                        elapsed_ms,
+                        "sqlite non-query statement completed"
+                    );
                     results.push(QueryResultSet {
                         statement: stmt_sql,
                         columns: Vec::new(),
                         rows: Vec::new(),
                         affected_rows: affected,
-                        elapsed_ms: start.elapsed().as_millis() as u64,
+                        elapsed_ms,
                         message: format!("{affected} row(s) affected"),
                         editable_table: None,
                         editable_schema: None,

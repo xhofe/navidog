@@ -1402,7 +1402,9 @@ impl Session for PostgresSession {
     async fn execute_sql(&self, database: Option<&str>, sql: &str) -> Result<QueryExecution> {
         let total_start = Instant::now();
         let db_name = self.resolve_database(database).to_owned();
+        let client_start = Instant::now();
         let client = self.client_for(Some(&db_name)).await?;
+        let client_acquire_ms = client_start.elapsed().as_millis() as u64;
         *self.last_database.lock().await = db_name.clone();
 
         let statements = split_pg_statements(sql);
@@ -1461,6 +1463,7 @@ impl Session for PostgresSession {
             }
             // Prepare only to enrich column type metadata when PostgreSQL supports it;
             // skip the round-trip for utility/DDL/tx statements that cannot be prepared or return no rows.
+            let prepare_start = Instant::now();
             let prepared_types: Option<Vec<String>> = if should_prepare_pg_statement(&stmt_sql) {
                 client
                     .prepare(&stmt_sql)
@@ -1476,10 +1479,12 @@ impl Session for PostgresSession {
             } else {
                 None
             };
+            let prepare_ms = prepare_start.elapsed().as_millis() as u64;
 
             if claimed_tx {
                 began_here = true;
             }
+            let query_start = Instant::now();
             let msgs = match client.simple_query(&stmt_sql).await {
                 Ok(msgs) => msgs,
                 Err(err) => {
@@ -1493,6 +1498,15 @@ impl Session for PostgresSession {
                     return Err(err.into());
                 }
             };
+            let query_ms = query_start.elapsed().as_millis() as u64;
+            tracing::debug!(
+                database = %db_name,
+                client_acquire_ms,
+                prepare_ms,
+                query_ms,
+                messages = msgs.len(),
+                "postgres statement executed"
+            );
             if tx_action == PgTxAction::End {
                 began_here = false;
                 self.active_tx_dbs
