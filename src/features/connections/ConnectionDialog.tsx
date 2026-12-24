@@ -25,7 +25,11 @@ import {
   masterUnlockPrompt,
   saveConnectionConfig,
 } from "../../stores/connections";
-import { closeConnectionDialog, connectionDialogState } from "../../stores/workspace";
+import {
+  closeConnectionDialog,
+  connectionDialogState,
+  markWindowFocused,
+} from "../../stores/workspace";
 import { ConnectionFormTabs, type ConnectionTab } from "./ConnectionFormTabs";
 import { DIALECTS, DialectPickerStep } from "./DialectPickerStep";
 
@@ -416,6 +420,9 @@ export function ConnectionDialog() {
         open={connectionDialogState().open}
         onOpenChange={({ open }) => {
           if (!open) closeConnectionDialog();
+        }}
+        onFocusChange={({ focused }) => {
+          if (focused) markWindowFocused("connection-editor");
         }}
         title={windowTitle()}
         defaultSize={{ width: 660, height: 560 }}

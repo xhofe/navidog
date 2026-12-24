@@ -1,6 +1,7 @@
 import { cleanup, mount, platform, signal } from "nsh";
 import { Application, Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { AppShell } from "./src/features/shell/AppShell";
+import { markWindowFocused } from "./src/stores/workspace";
 
 function Root() {
   const mainOpen = signal(true);
@@ -21,6 +22,9 @@ function Root() {
       open={mainOpen()}
       onOpenChange={({ open }) => {
         if (!open) mainOpen.set(false);
+      }}
+      onFocusChange={({ focused }) => {
+        if (focused) markWindowFocused("main");
       }}
       title="Navidog"
       defaultSize={{ width: 1280, height: 800 }}

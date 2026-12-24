@@ -30,6 +30,7 @@ import {
   openEditConnectionDialog as openEditConnDialog,
   openInspector,
   openWorkspaceTab,
+  resolveActiveParentWindowId,
   statusInfo,
   tabsById,
   updateWorkspaceTab,
@@ -575,6 +576,7 @@ export async function connectToConnection(
   ) {
     masterUnlockPrompt.set({
       error: null,
+      parentWindowId: resolveActiveParentWindowId(),
       onUnlocked: () => {
         void connectToConnection(id);
       },
@@ -594,6 +596,7 @@ export async function connectToConnection(
       connectionName: cfg.name,
       needsSshSecret: cfg.ssh.enabled && !cfg.ssh.saveSecret,
       error: null,
+      parentWindowId: resolveActiveParentWindowId(),
     });
     return false;
   }

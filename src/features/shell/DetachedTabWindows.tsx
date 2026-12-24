@@ -7,6 +7,7 @@ import { connections } from "../../stores/connections";
 import {
   activeTabId,
   detachedWindows,
+  markWindowFocused,
   raiseMainWindow,
   reattachWorkspaceTab,
   requestCloseWorkspaceTab,
@@ -150,7 +151,10 @@ export function DetachedTabWindows(props: DetachedTabWindowsProps) {
             closeOnPress={false}
             onClosePress={handleClosePress}
             onFocusChange={({ focused }) => {
-              if (focused) activeTabId.set(item().tabId);
+              if (focused) {
+                activeTabId.set(item().tabId);
+                markWindowFocused(item().windowId);
+              }
             }}
             title={title()}
             defaultSize={{ width: 980, height: 680 }}
