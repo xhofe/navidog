@@ -1,6 +1,7 @@
 import { signal, Storage, type Point } from "nsh";
 import type { DockAreaLayout, DockNode, DockRegion } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
+import { t } from "nsh/i18n";
 import { animatePanelLayout } from "../theme/motion";
 
 /** Brings an already-open secondary window to the front and focuses it. */
@@ -379,6 +380,31 @@ function isPanelActiveInNode(node: DockNode, panelId: string): boolean {
   return node.children.some((child) => isPanelActiveInNode(child, panelId));
 }
 
+function getActivePanelInNode(node: DockNode): string | null {
+  if (node.type === "tabs") {
+    if (node.panels.length === 0) return null;
+    const idx = Math.max(0, Math.min(node.activeIndex ?? 0, node.panels.length - 1));
+    return node.panels[idx] ?? null;
+  }
+  for (const child of node.children) {
+    const active = getActivePanelInNode(child);
+    if (active) return active;
+  }
+  return null;
+}
+
+/** Syncs `activeTabId` back to the selected center dock tab when the main window regains focus. */
+export function syncActiveTabToMainDock(): void {
+  const cur = activeTabId();
+  if (cur && !isTabDetached(cur)) return;
+  const centerActive = getActivePanelInNode(dockLayout().center);
+  if (centerActive && !isDockUtilityPanel(centerActive)) {
+    activeTabId.set(centerActive);
+  } else {
+    activeTabId.set(OBJECTS_HOME_TAB_ID);
+  }
+}
+
 function ensureDockRegionHasPanel(
   region: DockRegion | null | undefined,
   panelId: string,
@@ -493,6 +519,12 @@ export async function hydrateWorkspace(): Promise<void> {
     const validIds = new Set(Object.keys(restoredTabs));
     tabsById.set(restoredTabs);
 
+    const restoredActiveId =
+      parsed.activeTabId &&
+      (parsed.activeTabId === OBJECTS_HOME_TAB_ID || validIds.has(parsed.activeTabId))
+        ? parsed.activeTabId
+        : OBJECTS_HOME_TAB_ID;
+
     if (parsed.layout && parsed.layout.center) {
       let sanitized = sanitizeLayout(parsed.layout, validIds);
       // Fold previously detached tabs back into the main dock on launch so no drafts are lost.
@@ -501,24 +533,22 @@ export async function hydrateWorkspace(): Promise<void> {
           if (validIds.has(id) && !collectPanelIds(sanitized.center).includes(id)) {
             sanitized = {
               ...sanitized,
-              center: insertPanelIntoNode(sanitized.center, id, false).node,
+              center: insertPanelIntoNode(sanitized.center, id, id === restoredActiveId).node,
             };
           }
         }
+      }
+      // Keep the dock's activeIndex consistent with the restored activeTabId.
+      const focused = focusExistingPanel(sanitized.center, restoredActiveId);
+      if (focused.found) {
+        sanitized = { ...sanitized, center: focused.node };
       }
       dockLayout.set(sanitized);
     }
     if (parsed.activeObjectCategory) {
       activeObjectCategory.set(parsed.activeObjectCategory);
     }
-    if (
-      parsed.activeTabId &&
-      (parsed.activeTabId === OBJECTS_HOME_TAB_ID || validIds.has(parsed.activeTabId))
-    ) {
-      activeTabId.set(parsed.activeTabId);
-    } else {
-      activeTabId.set(OBJECTS_HOME_TAB_ID);
-    }
+    activeTabId.set(restoredActiveId);
   } catch {
     // Keep clean default layout if storage is empty or malformed.
   }
@@ -589,19 +619,49 @@ function makeDetachedWindowId(tabId: string): string {
   return `detached-tab-${safe}-${detachedWindowSeq}`;
 }
 
+/** Checks whether `tabId` can currently be detached into a new window. */
+export function canDetachTab(tabId: string): { ok: boolean; reason?: "limit" | "dirty" } {
+  if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) {
+    return { ok: false };
+  }
+  const tab = tabsById()[tabId];
+  if (!tab) return { ok: false };
+  if (detachedWindows().some((w) => w.tabId === tabId)) {
+    return { ok: true };
+  }
+  // Query tabs flush their SQL draft into `tabsById`; table/designer edits live in component state.
+  if (tab.dirty && tab.kind !== "query") {
+    return { ok: false, reason: "dirty" };
+  }
+  if (detachedWindows().length >= MAX_DETACHED_TAB_WINDOWS) {
+    return { ok: false, reason: "limit" };
+  }
+  return { ok: true };
+}
+
 /** Moves a document tab out of the main DockArea into its own native desktop window. */
 export function detachWorkspaceTab(tabId: string, screenPoint?: Point | null): boolean {
-  if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return false;
-  if (!tabsById()[tabId]) return false;
+  const check = canDetachTab(tabId);
+  if (!check.ok) {
+    if (check.reason === "limit") {
+      statusInfo.update((s) => ({
+        ...s,
+        message: t("shell.detached_window_limit", { max: MAX_DETACHED_TAB_WINDOWS }),
+      }));
+    } else if (check.reason === "dirty") {
+      statusInfo.update((s) => ({
+        ...s,
+        message: t("shell.detach_dirty_blocked"),
+      }));
+    }
+    return false;
+  }
 
   const existing = detachedWindows().find((w) => w.tabId === tabId);
   if (existing) {
     activeTabId.set(tabId);
     raiseOpenWindow(existing.windowId);
     return true;
-  }
-  if (detachedWindows().length >= MAX_DETACHED_TAB_WINDOWS) {
-    return false;
   }
 
   flushQueryDraftForTab(tabId);
@@ -865,14 +925,18 @@ export function cycleWorkspaceTab(delta: 1 | -1): void {
   const ids = collectPanelIds(dockLayout().center).filter((id) => !isDockUtilityPanel(id));
   if (ids.length <= 1) return;
   const current = activeTabId();
-  const idx = current ? ids.indexOf(current) : 0;
-  const nextIdx = (idx + delta + ids.length) % ids.length;
+  const idx = current ? ids.indexOf(current) : -1;
+  const baseIdx = idx >= 0 ? idx : 0;
+  const nextIdx = (baseIdx + delta + ids.length) % ids.length;
   const nextId = ids[nextIdx];
   dockLayout.update((layout) => ({
     ...layout,
     center: focusExistingPanel(layout.center, nextId).node,
   }));
   activeTabId.set(nextId);
+  if (lastFocusedWindowId() !== "main") {
+    raiseMainWindow();
+  }
   scheduleWorkspacePersist();
 }
 

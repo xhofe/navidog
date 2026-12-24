@@ -31,6 +31,7 @@ import { runUpdateCheck } from "../../stores/updater";
 import {
   activeTabId,
   AI_PANEL_ID,
+  canDetachTab,
   closeAllWorkspaceTabs,
   closeOtherWorkspaceTabs,
   detachWorkspaceTab,
@@ -383,6 +384,7 @@ export function AppShell(props: AppShellSlots) {
         desktopAvailable && tab
           ? {
               label: t("menu.detach_tab"),
+              disabled: !canDetachTab(panelId).ok,
               onSelect: () => {
                 detachWorkspaceTab(panelId);
               },
