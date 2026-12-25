@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.3 - 2026-12-25
+
 ### ✨ New Features
 
 - Add a live-reloadable Debug Logging switch and Open Log Folder button in Settings → General backed by daily rolling log files with connection and query phase timings for diagnosing slow queries.
