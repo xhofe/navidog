@@ -17,6 +17,50 @@ use navidog_db::{
 };
 use tokio::sync::Mutex;
 
+fn build_mysql_opts(
+    config: &ConnectionConfig,
+    secrets: &ConnectSecrets,
+    host: String,
+    port: u16,
+) -> OptsBuilder {
+    // Navidog always connects over TCP (or an SSH local port forward). Disabling
+    // `prefer_socket` avoids `mysql_async` issuing `SELECT @@socket` on connect,
+    // which fails with `ERROR 1193 (HY000): Unknown system variable 'socket'` on
+    // MySQL-compatible servers/proxies that do not expose `@@socket` (e.g. OceanBase,
+    // Doris/StarRocks) and prevents unintended local socket reconnects over tunnels.
+    let mut opts = OptsBuilder::default()
+        .ip_or_hostname(host)
+        .tcp_port(port)
+        .prefer_socket(false)
+        .user(if config.username.is_empty() {
+            None
+        } else {
+            Some(config.username.clone())
+        })
+        .pass(secrets.db_password.clone())
+        .db_name(config.database.clone().filter(|d| !d.is_empty()));
+
+    match config.ssl.mode {
+        SslMode::Disable => {}
+        SslMode::Prefer | SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
+            let mut ssl = SslOpts::default();
+            if matches!(config.ssl.mode, SslMode::Prefer | SslMode::Require) {
+                ssl = ssl.with_danger_accept_invalid_certs(true);
+            }
+            if !matches!(config.ssl.mode, SslMode::VerifyFull) {
+                ssl = ssl.with_danger_skip_domain_validation(true);
+            }
+            if let Some(ca) = config.ssl.ca_cert_path.as_deref().filter(|s| !s.is_empty()) {
+                ssl = ssl.with_root_certs(vec![PathBuf::from(ca).into()]);
+            }
+            opts = opts.ssl_opts(Some(ssl));
+        }
+    }
+
+    let pool_opts = PoolOpts::default().with_constraints(PoolConstraints::new(1, 8).unwrap());
+    opts.pool_opts(pool_opts)
+}
+
 /// MySQL / MariaDB async driver with optional SSH bastion tunnel and TLS.
 pub struct MySqlDriver;
 
@@ -46,37 +90,7 @@ impl Driver for MySqlDriver {
             (config.host.clone(), config.port, None)
         };
 
-        let mut opts = OptsBuilder::default()
-            .ip_or_hostname(host)
-            .tcp_port(port)
-            .user(if config.username.is_empty() {
-                None
-            } else {
-                Some(config.username.clone())
-            })
-            .pass(secrets.db_password.clone())
-            .db_name(config.database.clone().filter(|d| !d.is_empty()));
-
-        match config.ssl.mode {
-            SslMode::Disable => {}
-            SslMode::Prefer | SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
-                let mut ssl = SslOpts::default();
-                if matches!(config.ssl.mode, SslMode::Prefer | SslMode::Require) {
-                    ssl = ssl.with_danger_accept_invalid_certs(true);
-                }
-                if !matches!(config.ssl.mode, SslMode::VerifyFull) {
-                    ssl = ssl.with_danger_skip_domain_validation(true);
-                }
-                if let Some(ca) = config.ssl.ca_cert_path.as_deref().filter(|s| !s.is_empty()) {
-                    ssl = ssl.with_root_certs(vec![PathBuf::from(ca).into()]);
-                }
-                opts = opts.ssl_opts(Some(ssl));
-            }
-        }
-
-        let pool_opts = PoolOpts::default()
-            .with_constraints(PoolConstraints::new(1, 8).unwrap());
-        opts = opts.pool_opts(pool_opts);
+        let opts = build_mysql_opts(config, secrets, host, port);
 
         let pool = Pool::new(opts);
         // Verify connectivity eagerly so test-connection reports errors immediately.
@@ -1155,6 +1169,27 @@ impl Session for MySqlSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mysql_opts_disable_prefer_socket() {
+        let mut cfg = ConnectionConfig::new("Proxy MySQL", Dialect::MySql);
+        cfg.host = "127.0.0.1".into();
+        cfg.port = 2881;
+        cfg.username = "root".into();
+        cfg.database = Some("test".into());
+        let secrets = ConnectSecrets {
+            db_password: Some("secret".into()),
+            ssh_secret: None,
+        };
+
+        let opts =
+            mysql_async::Opts::from(build_mysql_opts(&cfg, &secrets, cfg.host.clone(), cfg.port));
+        assert!(!opts.prefer_socket());
+        assert_eq!(opts.ip_or_hostname(), "127.0.0.1");
+        assert_eq!(opts.tcp_port(), 2881);
+        assert_eq!(opts.user(), Some("root"));
+        assert_eq!(opts.db_name(), Some("test"));
+    }
 
     #[test]
     fn text_protocol_numeric_and_temporal_values_are_not_hex_bytes() {
