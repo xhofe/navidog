@@ -18,6 +18,7 @@
 
 ### 🐛 Bug Fixes
 
+- Fix MySQL connections failing with `Unknown system variable 'socket'` on MySQL-compatible servers and proxies (such as OceanBase or Doris/StarRocks) by disabling automatic Unix socket fallback over TCP.
 - Keep AI approval mode, MCP permission, and welcome-screen shortcut labels in sync when switching the app language.
 - Reject unauthenticated Redis connections during connection testing and surface RESP server errors instead of treating them as successful replies.
 
