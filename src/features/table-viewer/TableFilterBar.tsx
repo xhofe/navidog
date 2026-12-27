@@ -1,8 +1,10 @@
-import { Text, View, type InputRef } from "nsh";
+import { cleanup, Text, View } from "nsh";
+import type { EditorCompletionItem, EditorRef } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   Button,
   Checkbox,
+  CodeEditor,
   DropdownMenu,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -15,13 +17,72 @@ import {
 import type { ResultColumn } from "../../lib/native";
 import { shortcutLabel } from "../../lib/shortcuts";
 import {
+  decodeColumnOption,
+  encodeColumnOption,
+  encodeRealColumnOption,
   isRawSqlRow,
   isUnaryOperator,
-  RAW_SQL_COLUMN,
+  RAW_SQL_OPTION_VALUE,
   TABLEPLUS_OPERATORS,
   type ColumnFilterOperator,
   type FilterRowDraft,
 } from "./filterModel";
+
+const WHERE_KEYWORDS: ReadonlyArray<{
+  label: string;
+  insertText: string;
+  kind: "keyword" | "function";
+}> = [
+  { label: "AND", insertText: "AND ", kind: "keyword" },
+  { label: "OR", insertText: "OR ", kind: "keyword" },
+  { label: "NOT", insertText: "NOT ", kind: "keyword" },
+  { label: "IN", insertText: "IN ()", kind: "keyword" },
+  { label: "IS NULL", insertText: "IS NULL", kind: "keyword" },
+  { label: "IS NOT NULL", insertText: "IS NOT NULL", kind: "keyword" },
+  { label: "LIKE", insertText: "LIKE ''", kind: "keyword" },
+  { label: "ILIKE", insertText: "ILIKE ''", kind: "keyword" },
+  { label: "BETWEEN", insertText: "BETWEEN ", kind: "keyword" },
+  { label: "TRUE", insertText: "TRUE", kind: "keyword" },
+  { label: "FALSE", insertText: "FALSE", kind: "keyword" },
+  { label: "NULL", insertText: "NULL", kind: "keyword" },
+  { label: "LOWER()", insertText: "LOWER()", kind: "function" },
+  { label: "UPPER()", insertText: "UPPER()", kind: "function" },
+  { label: "COALESCE()", insertText: "COALESCE()", kind: "function" },
+];
+
+function buildWhereCompletions(
+  text: string,
+  offset: number,
+  columns: readonly ResultColumn[],
+): EditorCompletionItem[] {
+  const before = text.slice(0, offset);
+  const match = /[A-Za-z0-9_]*$/.exec(before);
+  const prefix = (match?.[0] ?? "").toLowerCase();
+
+  const colItems: EditorCompletionItem[] = columns
+    .filter((col) => !prefix || col.name.toLowerCase().includes(prefix))
+    .map((col) => ({
+      label: col.name,
+      insertText: col.name,
+      kind: "field",
+      detail: col.dataType,
+    }));
+
+  const kwItems: EditorCompletionItem[] = WHERE_KEYWORDS.filter(
+    (kw) => !prefix || kw.label.toLowerCase().startsWith(prefix),
+  ).map((kw) => ({
+    label: kw.label,
+    insertText: kw.insertText,
+    kind: kw.kind,
+    detail: kw.kind === "function" ? "SQL fn" : "SQL",
+  }));
+
+  return [...colItems, ...kwItems];
+}
+
+export interface FocusHandle {
+  focus(): void;
+}
 
 export interface ActiveFilterPopup {
   rowId: string;
@@ -39,11 +100,11 @@ export interface TableFilterBarProps {
   exportScopeHint?: string | null;
   onActiveRowChange: (rowId: string) => void;
   onOpenPopupChange: (popup: ActiveFilterPopup | null) => void;
-  onRegisterInputRef: (rowId: string, ref: InputRef | null) => void;
+  onRegisterInputRef: (rowId: string, ref: FocusHandle | null) => void;
   onUpdateRow: (rowId: string, patch: Partial<FilterRowDraft>) => void;
   onInsertRowAfter: (afterId: string) => void;
   onRemoveRow: (rowId: string) => void;
-  onApplyRow: (rowId: string) => void;
+  onApplyRow: (rowId: string, overrideValue?: string) => void;
   onApplyAll: () => void;
   onClear: () => void;
   onCombinatorChange: (combinator: "and" | "or", applyNow: boolean) => void;
@@ -54,18 +115,28 @@ export interface TableFilterBarProps {
 }
 
 /**
- * TablePlus-aligned multi-row table filter panel with row-level Raw SQL mode,
- * per-row enable/apply/remove/insert controls, keyboard shortcut legend,
- * Export / SQL actions, and Apply All (AND/OR) split button.
+ * TablePlus-aligned multi-row table filter panel with syntax-highlighted Raw SQL
+ * autocomplete rows, per-row enable/apply/remove/insert controls, keyboard shortcut
+ * legend, Export / SQL actions, and Apply All (AND/OR) split button.
  */
 export function TableFilterBar(props: TableFilterBarProps) {
+  // Plain JS map (not a signal) to avoid reactive effect cycles on ref registration.
+  const editorRefs = new Map<string, EditorRef>();
+  cleanup(() => editorRefs.clear());
+
   const columnOptions = (): SelectOption[] => [
-    { value: RAW_SQL_COLUMN, label: t("grid.filter_raw_sql") },
-    ...props.columns.map((col) => ({ value: col.name, label: col.name })),
+    { value: RAW_SQL_OPTION_VALUE, label: t("grid.filter_raw_sql") },
+    ...props.columns.map((col) => ({
+      value: encodeRealColumnOption(col.name),
+      label: col.name,
+    })),
   ];
 
   const operatorOptions = (): SelectOption[] =>
-    TABLEPLUS_OPERATORS.map((op) => ({ value: op.value, label: op.label }));
+    TABLEPLUS_OPERATORS.map((op) => ({
+      value: op.value,
+      label: op.labelKey ? t(op.labelKey) : op.label,
+    }));
 
   const valuePlaceholder = (row: FilterRowDraft): string => {
     if (isRawSqlRow(row)) return t("grid.filter_pattern_placeholder");
@@ -105,7 +176,7 @@ export function TableFilterBar(props: TableFilterBarProps) {
           <Each of={props.rows} key={(row) => row.id}>
             {(row, idx) => {
               const rawMode = () => isRawSqlRow(row());
-              const showValueInput = () => rawMode() || !isUnaryOperator(row().operator);
+              const showColumnValueInput = () => !rawMode() && !isUnaryOperator(row().operator);
               const colPopupOpen = () =>
                 props.openPopup?.rowId === row().id && props.openPopup?.kind === "column";
               const opPopupOpen = () =>
@@ -133,7 +204,7 @@ export function TableFilterBar(props: TableFilterBarProps) {
                       size="xs"
                       searchable
                       triggerIcon="chevrons-up-down"
-                      value={row().column || null}
+                      value={encodeColumnOption(row())}
                       placeholder={t("grid.filter_column_placeholder")}
                       options={columnOptions()}
                       open={colPopupOpen()}
@@ -145,11 +216,19 @@ export function TableFilterBar(props: TableFilterBarProps) {
                           props.onOpenPopupChange(null);
                         }
                       }}
-                      onChange={(col) => {
+                      onChange={(encoded) => {
                         props.onActiveRowChange(row().id);
                         props.onOpenPopupChange(null);
-                        if (col != null) {
-                          props.onUpdateRow(row().id, { column: col });
+                        if (encoded != null) {
+                          const decoded = decodeColumnOption(encoded);
+                          if (decoded.mode === "rawSql") {
+                            props.onUpdateRow(row().id, { mode: "rawSql" });
+                          } else {
+                            props.onUpdateRow(row().id, {
+                              mode: "column",
+                              column: decoded.column,
+                            });
+                          }
                         }
                       }}
                       accessibilityLabel={t("grid.filter_column_placeholder")}
@@ -187,12 +266,72 @@ export function TableFilterBar(props: TableFilterBarProps) {
                     </View>
                   </If>
 
-                  <If when={showValueInput()}>
+                  {/* Raw SQL row: single-line SQL CodeEditor with syntax highlighting & autocomplete */}
+                  <If when={rawMode()}>
+                    <View
+                      class={`h-6 min-w-0 flex-1 justify-center overflow-hidden rounded-[7px] border border-border bg-card px-1.5 transition-colors duration-120 focus-within:border-primary ${
+                        row().enabled ? "" : "opacity-55"
+                      }`}
+                      style={{ borderCurve: "continuous" }}
+                    >
+                      <CodeEditor
+                        testID={`filter-row-value-${idx()}`}
+                        ref={(node) => {
+                          if (node) editorRefs.set(row().id, node);
+                          else editorRefs.delete(row().id);
+                          props.onRegisterInputRef(row().id, node);
+                        }}
+                        value={row().value}
+                        language="sql"
+                        placeholder={t("grid.filter_pattern_placeholder")}
+                        lineNumbers={false}
+                        folding={false}
+                        activeLine={false}
+                        indentGuides={false}
+                        scrollBeyondLastLine={false}
+                        minRows={1}
+                        maxRows={1}
+                        fontSize={12}
+                        lineHeight={22}
+                        completion
+                        completionTriggerCharacters={["."]}
+                        accessibilityLabel={t("grid.filter_pattern_placeholder")}
+                        class="h-[22px] flex-1 bg-transparent"
+                        onFocus={() => props.onActiveRowChange(row().id)}
+                        onChange={({ value }) => {
+                          props.onActiveRowChange(row().id);
+                          // Pressing Enter when completion is closed inserts a newline; strip, apply, and keep focus.
+                          if (value.includes("\n") || value.includes("\r")) {
+                            const cleaned = value.replace(/[\r\n]+/g, " ").trim();
+                            editorRefs.get(row().id)?.setValue(cleaned);
+                            props.onUpdateRow(row().id, { value: cleaned });
+                            props.onApplyRow(row().id, cleaned);
+                            return;
+                          }
+                          props.onUpdateRow(row().id, { value });
+                        }}
+                        onCompletionRequest={(req) => {
+                          const ed = editorRefs.get(row().id);
+                          if (!ed) return;
+                          const items = buildWhereCompletions(
+                            row().value,
+                            req.offset,
+                            props.columns,
+                          );
+                          ed.presentCompletions(req.id, items, false);
+                        }}
+                      />
+                    </View>
+                  </If>
+
+                  {/* Structured column row: TextInput with submitBehavior="submit" to keep focus on Return */}
+                  <If when={showColumnValueInput()}>
                     <View class={`min-w-0 flex-1 ${row().enabled ? "" : "opacity-55"}`}>
                       <TextInput
                         testID={`filter-row-value-${idx()}`}
                         ref={(node) => props.onRegisterInputRef(row().id, node)}
                         size="xs"
+                        submitBehavior="submit"
                         value={row().value}
                         onFocus={() => props.onActiveRowChange(row().id)}
                         onChange={(val) => {
@@ -201,14 +340,13 @@ export function TableFilterBar(props: TableFilterBarProps) {
                         }}
                         onSubmit={() => props.onApplyRow(row().id)}
                         placeholder={valuePlaceholder(row())}
-                        monospace={rawMode()}
                         accessibilityLabel={valuePlaceholder(row())}
                         class="w-full"
                       />
                     </View>
                   </If>
 
-                  <If when={!showValueInput()}>
+                  <If when={!rawMode() && !showColumnValueInput()}>
                     <View class="min-w-0 flex-1" />
                   </If>
 

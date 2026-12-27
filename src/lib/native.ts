@@ -388,7 +388,7 @@ export const nativeApi = {
   },
   formatDatasetSelection(
     datasetId: number,
-    format: "tsv" | "csv" | "json" | "insert",
+    format: "tsv" | "tsv_export" | "csv" | "json" | "insert",
     rows: number[],
     cols: number[],
     dialect: Dialect,

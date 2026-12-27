@@ -382,6 +382,13 @@ grid:
   filter_options: 筛选选项
   filter_combinator: 筛选组合方式
   filter_sql_button: SQL
+  filter_invalid_between: "BETWEEN 需要提供有效的起止范围（如 1, 10 或 1 AND 10）。"
+  op_contains: 包含
+  op_not_contains: 不包含
+  op_contains_ci: 包含（忽略大小写）
+  op_not_contains_ci: 不包含（忽略大小写）
+  op_starts_with: 开头是
+  op_ends_with: 结尾是
   filter_hint_show: 显示
   filter_hint_insert: 新增
   filter_hint_remove: 删除

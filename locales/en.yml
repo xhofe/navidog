@@ -382,6 +382,13 @@ grid:
   filter_options: Filter options
   filter_combinator: Filter combinator
   filter_sql_button: SQL
+  filter_invalid_between: "BETWEEN requires two bounds separated by a comma or AND (e.g. 1, 10)."
+  op_contains: Contains
+  op_not_contains: Not Contains
+  op_contains_ci: Contains (CI)
+  op_not_contains_ci: Not Contains (CI)
+  op_starts_with: Starts With
+  op_ends_with: Ends With
   filter_hint_show: Show
   filter_hint_insert: Insert
   filter_hint_remove: Remove

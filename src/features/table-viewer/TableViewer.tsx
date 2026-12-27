@@ -1,5 +1,5 @@
 import { writeFile } from "fs/promises";
-import { cleanup, Clipboard, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { cleanup, Clipboard, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { FileDialog, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
@@ -40,11 +40,13 @@ import {
   rowsToNativeConditions,
   rowToNativeCondition,
   stepActiveRowId,
+  validateFilterRow,
+  validateFilterRows,
   type FilterRowDraft,
 } from "./filterModel";
 import { TableBottomBar } from "./TableBottomBar";
 import { TableDialogs } from "./TableDialogs";
-import { TableFilterBar, type ActiveFilterPopup } from "./TableFilterBar";
+import { TableFilterBar, type ActiveFilterPopup, type FocusHandle } from "./TableFilterBar";
 
 function bytesToHexDump(bytes: Uint8Array | number[]): string {
   const lines: string[] = [];
@@ -109,7 +111,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const conn = () => connections().find((c) => c.id === props.tab.connectionId);
   const tableName = () => props.tab.objectName ?? props.tab.title;
 
-  const initialFilterRow = createFilterRow("", "eq", "", true);
+  const initialFilterRow = createFilterRow({ mode: "rawSql" });
   const page = signal(1);
   const pageSize = signal(settings().pageSize || 1000);
   const sorts = signal<SortSpec[]>([]);
@@ -121,7 +123,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const appliedCombinator = signal<"and" | "or">("and");
   const appliedFilters = signal<FilterCondition[]>([]);
   const filterApplyNonce = signal(0);
-  const filterInputRefs = new Map<string, InputRef>();
+  const filterInputRefs = new Map<string, FocusHandle>();
 
   const pageData = signal<PageResult | null>(null);
   const datasetRev = signal(0);
@@ -239,18 +241,6 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
       lastPageMeta = res;
       needsLoad = false;
       pageData.set(res);
-      // Pre-select the first column on the pristine default filter row once schema loads.
-      if (res.columns.length > 0) {
-        const currentRows = filterRows();
-        if (
-          currentRows.length === 1 &&
-          currentRows[0]!.column === "" &&
-          currentRows[0]!.value === ""
-        ) {
-          const firstCol = res.columns[0]!.name;
-          filterRows.set([{ ...currentRows[0]!, column: firstCol }]);
-        }
-      }
       datasetRev.set(1);
       currentRowCount.set(res.rowCount);
       pendingChangeCount.set(0);
@@ -477,11 +467,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     const targetId = rowId ?? activeFilterRowId() ?? filterRows()[0]?.id;
     if (!targetId) return;
     filterInputRefs.delete(targetId);
-    const { rows, nextActiveId, wasResetLast } = removeRowById(
-      filterRows(),
-      targetId,
-      defaultFilterColumn(),
-    );
+    const { rows, nextActiveId, wasResetLast } = removeRowById(filterRows(), targetId);
     openFilterPopup.set(null);
     filterRows.set(rows);
     focusFilterRow(nextActiveId);
@@ -492,14 +478,22 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     }
   };
 
-  const applySingleFilterRow = (rowId: string) => {
-    const target = filterRows().find((r) => r.id === rowId);
-    if (!target) return;
+  const applySingleFilterRow = (rowId: string, overrideValue?: string) => {
+    const found = filterRows().find((r) => r.id === rowId);
+    if (!found) return;
+    const target: FilterRowDraft =
+      overrideValue !== undefined ? { ...found, value: overrideValue } : found;
+    const validationErr = validateFilterRow(target);
+    if (validationErr === "invalid_between") {
+      errorMsg.set(t("grid.filter_invalid_between"));
+      return;
+    }
     if (!target.enabled) {
       updateFilterRow(rowId, { enabled: true });
     }
     const cond = rowToNativeCondition(target);
     openFilterPopup.set(null);
+    errorMsg.set(null);
     page.set(1);
     appliedCombinator.set(filterCombinator());
     appliedFilters.set(cond ? [cond] : []);
@@ -507,9 +501,15 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   };
 
   const applyAllFilters = (nextCombinator?: "and" | "or") => {
+    const validationErr = validateFilterRows(filterRows());
+    if (validationErr === "invalid_between") {
+      errorMsg.set(t("grid.filter_invalid_between"));
+      return;
+    }
     const comb = nextCombinator ?? filterCombinator();
     if (nextCombinator) filterCombinator.set(nextCombinator);
     openFilterPopup.set(null);
+    errorMsg.set(null);
     page.set(1);
     appliedCombinator.set(comb);
     appliedFilters.set(rowsToNativeConditions(filterRows()));
@@ -517,9 +517,10 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   };
 
   const clearFilters = () => {
-    const fresh = createFilterRow(defaultFilterColumn(), "eq", "", true);
+    const fresh = createFilterRow({ mode: "rawSql" });
     filterInputRefs.clear();
     openFilterPopup.set(null);
+    errorMsg.set(null);
     filterRows.set([fresh]);
     activeFilterRowId.set(fresh.id);
     page.set(1);
@@ -709,9 +710,11 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     const rowIndices: number[] = [];
     for (let r = 0; r < rowsLen; r++) rowIndices.push(r);
 
+    // Use lossless reversible TSV escaping for file export so tabs/newlines inside cells survive.
+    const exportFormat = format === "tsv" ? "tsv_export" : format;
     const content = nativeApi.formatDatasetSelection(
       dsId,
-      format,
+      exportFormat,
       rowIndices,
       colIndices,
       conn()?.dialect ?? "sqlite",
