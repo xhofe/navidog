@@ -44,6 +44,16 @@ import {
   validateFilterRows,
   type FilterRowDraft,
 } from "./filterModel";
+import {
+  buildTableFilterKey,
+  deserializeFilterRows,
+  flushTableFiltersPersist,
+  getSavedTableFilter,
+  hydrateTableFilters,
+  isTableFiltersHydrated,
+  saveTableFilter,
+  serializeFilterRows,
+} from "./filterStore";
 import { TableBottomBar } from "./TableBottomBar";
 import { TableDialogs } from "./TableDialogs";
 import { TableFilterBar, type ActiveFilterPopup, type FocusHandle } from "./TableFilterBar";
@@ -111,19 +121,36 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const conn = () => connections().find((c) => c.id === props.tab.connectionId);
   const tableName = () => props.tab.objectName ?? props.tab.title;
 
-  const initialFilterRow = createFilterRow({ mode: "rawSql" });
+  const tableFilterKey = () =>
+    buildTableFilterKey(
+      props.tab.connectionId,
+      props.tab.database ?? conn()?.database ?? null,
+      props.tab.schema ?? null,
+      tableName(),
+    );
+
+  const initialFilterKey = tableFilterKey();
+  const savedFilter = getSavedTableFilter(initialFilterKey);
+  const initialFilterRows = savedFilter
+    ? deserializeFilterRows(savedFilter.rows)
+    : [createFilterRow({ mode: "rawSql" })];
   const page = signal(1);
   const pageSize = signal(settings().pageSize || 1000);
   const sorts = signal<SortSpec[]>([]);
-  const filterOpen = signal(true);
-  const filterRows = signal<FilterRowDraft[]>([initialFilterRow]);
-  const activeFilterRowId = signal<string | null>(initialFilterRow.id);
+  const filterOpen = signal(savedFilter?.open ?? true);
+  const filterRows = signal<FilterRowDraft[]>(initialFilterRows);
+  const activeFilterRowId = signal<string | null>(initialFilterRows[0]?.id ?? null);
   const openFilterPopup = signal<ActiveFilterPopup | null>(null);
-  const filterCombinator = signal<"and" | "or">("and");
-  const appliedCombinator = signal<"and" | "or">("and");
-  const appliedFilters = signal<FilterCondition[]>([]);
+  const filterCombinator = signal<"and" | "or">(savedFilter?.combinator ?? "and");
+  const appliedCombinator = signal<"and" | "or">(
+    savedFilter?.appliedCombinator ?? savedFilter?.combinator ?? "and",
+  );
+  const appliedFilters = signal<FilterCondition[]>(savedFilter?.appliedConditions ?? []);
   const filterApplyNonce = signal(0);
   const filterInputRefs = new Map<string, FocusHandle>();
+  let userTouchedFilter = false;
+  let filterPersistInitialized = false;
+  let lastFilterKey = initialFilterKey;
 
   const pageData = signal<PageResult | null>(null);
   const datasetRev = signal(0);
@@ -180,8 +207,61 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   cleanup(() => {
     closed = true;
     loadSeq++;
+    flushTableFiltersPersist();
     filterInputRefs.clear();
     disposeActiveDataset();
+  });
+
+  // Fallback hydration if this tab mounted before startup filter hydration settled.
+  if (!isTableFiltersHydrated()) {
+    void hydrateTableFilters().then(() => {
+      if (closed || userTouchedFilter) return;
+      const late = getSavedTableFilter(tableFilterKey());
+      if (!late) return;
+      const restored = deserializeFilterRows(late.rows);
+      filterPersistInitialized = false;
+      filterOpen.set(late.open);
+      filterRows.set(restored);
+      activeFilterRowId.set(restored[0]?.id ?? null);
+      filterCombinator.set(late.combinator);
+      appliedCombinator.set(late.appliedCombinator);
+      appliedFilters.set(late.appliedConditions);
+    });
+  }
+
+  // Persist per-table filter rows, visibility, combinator, and applied conditions across tab/app restarts.
+  effect(() => {
+    const key = tableFilterKey();
+    if (key !== lastFilterKey) {
+      lastFilterKey = key;
+      if (!userTouchedFilter) {
+        const restored = getSavedTableFilter(key);
+        if (restored) {
+          const rows = deserializeFilterRows(restored.rows);
+          filterPersistInitialized = false;
+          filterOpen.set(restored.open);
+          filterRows.set(rows);
+          activeFilterRowId.set(rows[0]?.id ?? null);
+          filterCombinator.set(restored.combinator);
+          appliedCombinator.set(restored.appliedCombinator);
+          appliedFilters.set(restored.appliedConditions);
+          return;
+        }
+      }
+    }
+    const snapshot = {
+      open: filterOpen(),
+      combinator: filterCombinator(),
+      rows: serializeFilterRows(filterRows()),
+      appliedConditions: appliedFilters(),
+      appliedCombinator: appliedCombinator(),
+    };
+    if (!filterPersistInitialized) {
+      filterPersistInitialized = true;
+      return;
+    }
+    userTouchedFilter = true;
+    saveTableFilter(key, snapshot, false);
   });
 
   // Selection & dialogs
@@ -498,6 +578,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     appliedCombinator.set(filterCombinator());
     appliedFilters.set(cond ? [cond] : []);
     filterApplyNonce.update((v) => v + 1);
+    queueMicrotask(flushTableFiltersPersist);
   };
 
   const applyAllFilters = (nextCombinator?: "and" | "or") => {
@@ -514,6 +595,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     appliedCombinator.set(comb);
     appliedFilters.set(rowsToNativeConditions(filterRows()));
     filterApplyNonce.update((v) => v + 1);
+    queueMicrotask(flushTableFiltersPersist);
   };
 
   const clearFilters = () => {
@@ -526,6 +608,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     page.set(1);
     appliedFilters.set([]);
     filterApplyNonce.update((v) => v + 1);
+    queueMicrotask(flushTableFiltersPersist);
     focusFilterRow(fresh.id);
   };
 

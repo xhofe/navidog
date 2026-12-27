@@ -50,6 +50,17 @@ import {
   validateFilterRow,
   validateFilterRows,
 } from "./src/features/table-viewer/filterModel";
+import {
+  buildTableFilterKey,
+  deserializeFilterRows,
+  flushTableFiltersPersist,
+  getSavedTableFilter,
+  hydrateTableFilters,
+  resetTableFiltersCacheForTest,
+  saveTableFilter,
+  serializeFilterRows,
+  TABLE_FILTER_STORAGE_KEY,
+} from "./src/features/table-viewer/filterStore";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -1333,6 +1344,80 @@ test("TablePlus filter model supports default Raw SQL, extended operators, valid
   assert(stepActiveRowId([r1, r2, r3], r1.id, -1) === r1.id, "step up should clamp at top");
   assert(stepActiveRowId([r1, r2, r3], r2.id, 1) === r3.id, "step down should move to next row");
   assert(stepActiveRowId([r1, r2, r3], r3.id, 1) === r3.id, "step down should clamp at bottom");
+});
+
+test("persists per-table filters across tab reopen and app restart via Storage", async () => {
+  const { Storage } = await import("nsh");
+  const prevRaw = await Storage.getItem(TABLE_FILTER_STORAGE_KEY);
+  try {
+    await Storage.removeItem(TABLE_FILTER_STORAGE_KEY);
+    resetTableFiltersCacheForTest();
+    await hydrateTableFilters();
+
+    const key = buildTableFilterKey("conn-1", "app_db", "public", "users");
+    const rows = [
+      createFilterRow({ mode: "rawSql", value: "active = true", enabled: true }),
+      createFilterRow({
+        mode: "column",
+        column: "email",
+        operator: "contains",
+        value: "@navidog.dev",
+        enabled: false,
+      }),
+    ];
+    saveTableFilter(key, {
+      open: true,
+      combinator: "or",
+      rows: serializeFilterRows(rows),
+      appliedConditions: [{ column: "", operator: "rawSql", value: "active = true" }],
+      appliedCombinator: "or",
+    });
+
+    // Immediate in-memory restore (tab close & reopen within same session)
+    const inSession = getSavedTableFilter(key);
+    assert(inSession !== null, "saved filter should be available immediately for tab reopen");
+    assert(inSession!.combinator === "or" && inSession!.rows.length === 2, "in-session rows mismatch");
+
+    // Flush and simulate full app restart by resetting memory cache and re-hydrating from Storage
+    await flushTableFiltersPersist();
+    resetTableFiltersCacheForTest();
+    assert(getSavedTableFilter(key) === null, "cache should be empty before re-hydration");
+    await hydrateTableFilters();
+
+    const afterRestart = getSavedTableFilter(key);
+    assert(afterRestart !== null, "saved filter should survive app restart");
+    assert(afterRestart!.combinator === "or", "combinator should persist");
+    assert(
+      afterRestart!.appliedConditions.length === 1 &&
+        afterRestart!.appliedConditions[0]?.value === "active = true",
+      "applied conditions should persist",
+    );
+    const restoredRows = deserializeFilterRows(afterRestart!.rows);
+    assert(
+      restoredRows.length === 2 &&
+        restoredRows[0]?.mode === "rawSql" &&
+        restoredRows[0]?.value === "active = true" &&
+        restoredRows[1]?.mode === "column" &&
+        restoredRows[1]?.column === "email" &&
+        restoredRows[1]?.enabled === false,
+      "restored rows should preserve mode, column, operator, value, and enabled flag",
+    );
+
+    // Clearing back to pristine default removes the stored entry
+    saveTableFilter(key, {
+      open: true,
+      combinator: "and",
+      rows: serializeFilterRows([createFilterRow({ mode: "rawSql" })]),
+      appliedConditions: [],
+      appliedCombinator: "and",
+    });
+    await flushTableFiltersPersist();
+    assert(getSavedTableFilter(key) === null, "pristine filter should be pruned from store");
+  } finally {
+    resetTableFiltersCacheForTest();
+    if (prevRaw != null) await Storage.setItem(TABLE_FILTER_STORAGE_KEY, prevRaw);
+    else await Storage.removeItem(TABLE_FILTER_STORAGE_KEY);
+  }
 });
 
 

@@ -2,6 +2,7 @@ import { signal, Storage, type Point } from "nsh";
 import type { DockAreaLayout, DockNode, DockRegion } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { hydrateTableFilters } from "../features/table-viewer/filterStore";
 import { animatePanelLayout } from "../theme/motion";
 
 /** Brings an already-open secondary window to the front and focuses it. */
@@ -505,7 +506,10 @@ export async function hydrateWorkspace(): Promise<void> {
   if (workspaceHydrated) return;
   workspaceHydrated = true;
   try {
-    const raw = await Storage.getItem(WORKSPACE_STORAGE_KEY);
+    const [raw] = await Promise.all([
+      Storage.getItem(WORKSPACE_STORAGE_KEY),
+      hydrateTableFilters(),
+    ]);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
     const restoredTabs: Record<string, WorkspaceTab> = {};
