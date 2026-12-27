@@ -341,7 +341,11 @@ fn bridge_wire_format_contracts_match_typescript() {
         "table": "users",
         "page": 1,
         "pageSize": 100,
-        "filters": [{ "column": "email", "operator": "startsWith", "value": "a@" }],
+        "filters": [
+            { "column": "email", "operator": "startsWith", "value": "a@" },
+            { "column": "role", "operator": "notIn", "value": "guest, banned" },
+            { "column": "", "operator": "rawSql", "value": "age >= 18" }
+        ],
         "filterCombinator": "and",
         "sorts": [{ "column": "id", "direction": "desc" }]
     });
@@ -349,6 +353,8 @@ fn bridge_wire_format_contracts_match_typescript() {
         serde_json::from_value(ts_read_req).expect("deserialize TableReadRequest");
     assert_eq!(read_req.filter_combinator, FilterCombinator::And);
     assert_eq!(read_req.filters[0].operator, FilterOperator::StartsWith);
+    assert_eq!(read_req.filters[1].operator, FilterOperator::NotIn);
+    assert_eq!(read_req.filters[2].operator, FilterOperator::RawSql);
     assert_eq!(read_req.sorts[0].direction, SortDirection::Desc);
 
     let row_change = RowChange::Update {

@@ -343,11 +343,19 @@ pub enum FilterOperator {
     Lt,
     Lte,
     Contains,
+    NotContains,
+    ContainsCi,
+    NotContainsCi,
     StartsWith,
     EndsWith,
+    Like,
+    NotLike,
     IsNull,
     IsNotNull,
     In,
+    NotIn,
+    Between,
+    RawSql,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -74,7 +74,7 @@ pub fn format_cell_sql(dialect: Dialect, value: &CellValue) -> String {
     }
 }
 
-/// Combines optional raw `WHERE` input and structured Filter Wizard conditions.
+/// Combines optional raw `WHERE` input and structured / row-level Raw SQL filter conditions.
 pub fn build_where_clause(
     dialect: Dialect,
     raw_where: Option<&str>,
@@ -93,44 +93,7 @@ pub fn build_where_clause(
         };
         let rendered: Vec<String> = filters
             .iter()
-            .filter(|f| !f.column.trim().is_empty())
-            .map(|f| {
-                let col = quote_ident(dialect, &f.column);
-                let val = f.value.as_deref().unwrap_or("");
-                match f.operator {
-                    FilterOperator::Eq => format!("{col} = {}", quote_string(val)),
-                    FilterOperator::Neq => format!("{col} <> {}", quote_string(val)),
-                    FilterOperator::Gt => format!("{col} > {}", quote_string(val)),
-                    FilterOperator::Gte => format!("{col} >= {}", quote_string(val)),
-                    FilterOperator::Lt => format!("{col} < {}", quote_string(val)),
-                    FilterOperator::Lte => format!("{col} <= {}", quote_string(val)),
-                    FilterOperator::Contains => {
-                        format!("{col} LIKE {}", quote_string(&format!("%{val}%")))
-                    }
-                    FilterOperator::StartsWith => {
-                        format!("{col} LIKE {}", quote_string(&format!("{val}%")))
-                    }
-                    FilterOperator::EndsWith => {
-                        format!("{col} LIKE {}", quote_string(&format!("%{val}")))
-                    }
-                    FilterOperator::IsNull => format!("{col} IS NULL"),
-                    FilterOperator::IsNotNull => format!("{col} IS NOT NULL"),
-                    FilterOperator::In => {
-                        let items = val
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(quote_string)
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        if items.is_empty() {
-                            format!("{col} IN (NULL)")
-                        } else {
-                            format!("{col} IN ({items})")
-                        }
-                    }
-                }
-            })
+            .filter_map(|f| render_filter_condition(dialect, f))
             .collect();
         if !rendered.is_empty() {
             parts.push(format!("({})", rendered.join(joiner)));
@@ -142,6 +105,133 @@ pub fn build_where_clause(
     } else {
         Some(parts.join(" AND "))
     }
+}
+
+fn render_filter_condition(dialect: Dialect, f: &FilterCondition) -> Option<String> {
+    let val = f.value.as_deref().unwrap_or("");
+    if f.operator == FilterOperator::RawSql {
+        let trimmed = val.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        return Some(format!("({trimmed})"));
+    }
+
+    if f.column.trim().is_empty() {
+        return None;
+    }
+
+    let col = quote_ident(dialect, &f.column);
+    let text_col = match dialect {
+        Dialect::Postgres => format!("CAST({col} AS TEXT)"),
+        _ => col.clone(),
+    };
+
+    let sql = match f.operator {
+        FilterOperator::Eq => format!("{col} = {}", quote_string(val)),
+        FilterOperator::Neq => format!("{col} <> {}", quote_string(val)),
+        FilterOperator::Gt => format!("{col} > {}", quote_string(val)),
+        FilterOperator::Gte => format!("{col} >= {}", quote_string(val)),
+        FilterOperator::Lt => format!("{col} < {}", quote_string(val)),
+        FilterOperator::Lte => format!("{col} <= {}", quote_string(val)),
+        FilterOperator::Contains => {
+            format!("{text_col} LIKE {}", quote_string(&format!("%{val}%")))
+        }
+        FilterOperator::NotContains => {
+            format!("{text_col} NOT LIKE {}", quote_string(&format!("%{val}%")))
+        }
+        FilterOperator::ContainsCi => match dialect {
+            Dialect::Postgres => format!("{text_col} ILIKE {}", quote_string(&format!("%{val}%"))),
+            Dialect::MySql | Dialect::MariaDb => {
+                format!("LOWER({col}) LIKE LOWER({})", quote_string(&format!("%{val}%")))
+            }
+            Dialect::Sqlite | Dialect::Redis => format!(
+                "LOWER(CAST({col} AS TEXT)) LIKE LOWER({})",
+                quote_string(&format!("%{val}%"))
+            ),
+        },
+        FilterOperator::NotContainsCi => match dialect {
+            Dialect::Postgres => {
+                format!("{text_col} NOT ILIKE {}", quote_string(&format!("%{val}%")))
+            }
+            Dialect::MySql | Dialect::MariaDb => format!(
+                "LOWER({col}) NOT LIKE LOWER({})",
+                quote_string(&format!("%{val}%"))
+            ),
+            Dialect::Sqlite | Dialect::Redis => format!(
+                "LOWER(CAST({col} AS TEXT)) NOT LIKE LOWER({})",
+                quote_string(&format!("%{val}%"))
+            ),
+        },
+        FilterOperator::StartsWith => {
+            format!("{text_col} LIKE {}", quote_string(&format!("{val}%")))
+        }
+        FilterOperator::EndsWith => {
+            format!("{text_col} LIKE {}", quote_string(&format!("%{val}")))
+        }
+        FilterOperator::Like => format!("{text_col} LIKE {}", quote_string(val)),
+        FilterOperator::NotLike => format!("{text_col} NOT LIKE {}", quote_string(val)),
+        FilterOperator::IsNull => format!("{col} IS NULL"),
+        FilterOperator::IsNotNull => format!("{col} IS NOT NULL"),
+        FilterOperator::In => {
+            let items = split_csv_items(val);
+            if items.is_empty() {
+                format!("{col} IN (NULL)")
+            } else {
+                format!("{col} IN ({items})")
+            }
+        }
+        FilterOperator::NotIn => {
+            let items = split_csv_items(val);
+            if items.is_empty() {
+                return None;
+            }
+            format!("{col} NOT IN ({items})")
+        }
+        FilterOperator::Between => {
+            let (low, high) = parse_between_bounds(val)?;
+            format!("{col} BETWEEN {} AND {}", quote_string(low), quote_string(high))
+        }
+        FilterOperator::RawSql => unreachable!("handled above"),
+    };
+    Some(sql)
+}
+
+fn split_csv_items(val: &str) -> String {
+    val.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(quote_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn parse_between_bounds(val: &str) -> Option<(&str, &str)> {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((a, b)) = trimmed.split_once(',') {
+        let a = a.trim();
+        let b = b.trim();
+        if !a.is_empty() && !b.is_empty() {
+            return Some((a, b));
+        }
+        if !a.is_empty() {
+            return Some((a, a));
+        }
+        return None;
+    }
+    // Also accept `a AND b` (case-insensitive) for users accustomed to SQL BETWEEN syntax.
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(pos) = lower.find(" and ") {
+        let a = trimmed[..pos].trim();
+        let b = trimmed[pos + 5..].trim();
+        if !a.is_empty() && !b.is_empty() {
+            return Some((a, b));
+        }
+    }
+    Some((trimmed, trimmed))
 }
 
 /// Builds an `ORDER BY ...` fragment from multi-column sort specs.
@@ -281,6 +371,122 @@ mod tests {
         assert_eq!(
             where_clause,
             "(active = 1) AND (`email` LIKE '%@navidog.dev%')"
+        );
+    }
+
+    #[test]
+    fn builds_tableplus_operators_and_row_level_raw_sql() {
+        let pg_where = build_where_clause(
+            Dialect::Postgres,
+            None,
+            &[
+                FilterCondition {
+                    column: "relname".into(),
+                    operator: FilterOperator::Contains,
+                    value: Some("stats".into()),
+                },
+                FilterCondition {
+                    column: "relnamespace".into(),
+                    operator: FilterOperator::Eq,
+                    value: Some("11".into()),
+                },
+                FilterCondition {
+                    column: "relkind".into(),
+                    operator: FilterOperator::NotIn,
+                    value: Some("i, t".into()),
+                },
+                FilterCondition {
+                    column: "relpages".into(),
+                    operator: FilterOperator::Between,
+                    value: Some("10, 50".into()),
+                },
+                FilterCondition {
+                    column: "".into(),
+                    operator: FilterOperator::RawSql,
+                    value: Some("reltuples > 0".into()),
+                },
+                FilterCondition {
+                    column: "".into(),
+                    operator: FilterOperator::RawSql,
+                    value: Some("   ".into()),
+                },
+            ],
+            FilterCombinator::And,
+        )
+        .unwrap();
+        assert_eq!(
+            pg_where,
+            "(CAST(\"relname\" AS TEXT) LIKE '%stats%' AND \"relnamespace\" = '11' AND \"relkind\" NOT IN ('i', 't') AND \"relpages\" BETWEEN '10' AND '50' AND (reltuples > 0))"
+        );
+
+        let pg_ci = build_where_clause(
+            Dialect::Postgres,
+            None,
+            &[
+                FilterCondition {
+                    column: "name".into(),
+                    operator: FilterOperator::ContainsCi,
+                    value: Some("Alice".into()),
+                },
+                FilterCondition {
+                    column: "note".into(),
+                    operator: FilterOperator::NotContainsCi,
+                    value: Some("spam".into()),
+                },
+            ],
+            FilterCombinator::Or,
+        )
+        .unwrap();
+        assert_eq!(
+            pg_ci,
+            "(CAST(\"name\" AS TEXT) ILIKE '%Alice%' OR CAST(\"note\" AS TEXT) NOT ILIKE '%spam%')"
+        );
+
+        let sqlite_where = build_where_clause(
+            Dialect::Sqlite,
+            None,
+            &[
+                FilterCondition {
+                    column: "title".into(),
+                    operator: FilterOperator::ContainsCi,
+                    value: Some("Doc".into()),
+                },
+                FilterCondition {
+                    column: "code".into(),
+                    operator: FilterOperator::Like,
+                    value: Some("A_%".into()),
+                },
+                FilterCondition {
+                    column: "code".into(),
+                    operator: FilterOperator::NotLike,
+                    value: Some("Z%".into()),
+                },
+                FilterCondition {
+                    column: "created_at".into(),
+                    operator: FilterOperator::Between,
+                    value: Some("2026-01-01 AND 2026-12-31".into()),
+                },
+            ],
+            FilterCombinator::And,
+        )
+        .unwrap();
+        assert_eq!(
+            sqlite_where,
+            "(LOWER(CAST(\"title\" AS TEXT)) LIKE LOWER('%Doc%') AND \"code\" LIKE 'A_%' AND \"code\" NOT LIKE 'Z%' AND \"created_at\" BETWEEN '2026-01-01' AND '2026-12-31')"
+        );
+
+        assert_eq!(
+            build_where_clause(
+                Dialect::Sqlite,
+                None,
+                &[FilterCondition {
+                    column: "".into(),
+                    operator: FilterOperator::RawSql,
+                    value: Some("   ".into()),
+                }],
+                FilterCombinator::And,
+            ),
+            None
         );
     }
 }
