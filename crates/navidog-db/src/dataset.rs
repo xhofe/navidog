@@ -406,6 +406,9 @@ impl GridDataset {
     }
 
     /// Formats the selected `(rows, cols)` sub-matrix directly in Rust memory.
+    ///
+    /// Supports `"tsv"` (clipboard-friendly), `"tsv_export"` (file export with reversible
+    /// escaping for tabs/newlines/backslashes), `"csv"`, `"json"`, and `"insert"`.
     pub fn format_selection(
         &self,
         format: &str,
@@ -426,7 +429,7 @@ impl GridDataset {
                     .unwrap_or("")
             })
             .collect();
-        let include_header = rows.len() > 1 || cols.len() > 1;
+        let include_header = format == "tsv_export" || rows.len() > 1 || cols.len() > 1;
 
         match format {
             "tsv" => {
@@ -443,11 +446,48 @@ impl GridDataset {
                         if j > 0 {
                             out.push('\t');
                         }
-                        let (txt, _, _) = self.cell_display(r, c);
+                        let txt = self.cell_export_text(r, c);
                         if txt.contains(['\t', '\n']) {
                             out.push_str(&txt.replace(['\t', '\n'], " "));
                         } else {
                             out.push_str(&txt);
+                        }
+                    }
+                }
+                out
+            }
+            "tsv_export" => {
+                let escape_tsv = |s: &str, out: &mut String| {
+                    for ch in s.chars() {
+                        match ch {
+                            '\\' => out.push_str("\\\\"),
+                            '\t' => out.push_str("\\t"),
+                            '\n' => out.push_str("\\n"),
+                            '\r' => out.push_str("\\r"),
+                            _ => out.push(ch),
+                        }
+                    }
+                };
+                let mut out = String::new();
+                for (j, name) in col_names.iter().enumerate() {
+                    if j > 0 {
+                        out.push('\t');
+                    }
+                    escape_tsv(name, &mut out);
+                }
+                out.push('\n');
+                for (i, &r) in rows.iter().enumerate() {
+                    if i > 0 {
+                        out.push('\n');
+                    }
+                    for (j, &c) in cols.iter().enumerate() {
+                        if j > 0 {
+                            out.push('\t');
+                        }
+                        if let Some(cell) = self.cell(r, c)
+                            && !cell.is_null()
+                        {
+                            escape_tsv(&cell_lossless_text(cell), &mut out);
                         }
                     }
                 }
@@ -481,9 +521,10 @@ impl GridDataset {
                         if j > 0 {
                             out.push(',');
                         }
-                        let (txt, is_null, _) = self.cell_display(r, c);
-                        if !is_null {
-                            escape(&txt, &mut out);
+                        if let Some(cell) = self.cell(r, c)
+                            && !cell.is_null()
+                        {
+                            escape(&cell_lossless_text(cell), &mut out);
                         }
                     }
                 }
@@ -497,7 +538,9 @@ impl GridDataset {
                         for (&c, &name) in cols.iter().zip(col_names.iter()) {
                             let val = match self.cell(r, c) {
                                 None | Some(CellValue::Null) => serde_json::Value::Null,
-                                Some(cell) => serde_json::Value::String(cell.display_text()),
+                                Some(cell) => {
+                                    serde_json::Value::String(cell_lossless_text(cell).into_owned())
+                                }
                             };
                             obj.insert(name.to_owned(), val);
                         }
@@ -507,16 +550,18 @@ impl GridDataset {
                 serde_json::to_string_pretty(&objects).unwrap_or_else(|_| "[]".to_owned())
             }
             "insert" => {
-                let quote_id = |id: &str| match dialect.to_ascii_lowercase().as_str() {
-                    "mysql" | "mariadb" => format!("`{}`", id.replace('`', "``")),
-                    _ => format!("\"{}\"", id.replace('"', "\"\"")),
+                let parsed_dialect = match dialect.to_ascii_lowercase().as_str() {
+                    "mysql" => navidog_core::Dialect::MySql,
+                    "mariadb" => navidog_core::Dialect::MariaDb,
+                    "postgres" | "postgresql" => navidog_core::Dialect::Postgres,
+                    _ => navidog_core::Dialect::Sqlite,
                 };
                 let cols_sql = col_names
                     .iter()
-                    .map(|c| quote_id(c))
+                    .map(|c| crate::sql_helpers::quote_ident(parsed_dialect, c))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let tbl_sql = quote_id(table);
+                let tbl_sql = crate::sql_helpers::quote_ident(parsed_dialect, table);
                 let mut out = String::new();
                 for (i, &r) in rows.iter().enumerate() {
                     if i > 0 {
@@ -531,13 +576,14 @@ impl GridDataset {
                         if j > 0 {
                             out.push_str(", ");
                         }
-                        let (txt, is_null, _) = self.cell_display(r, c);
-                        if is_null {
-                            out.push_str("NULL");
-                        } else {
-                            out.push('\'');
-                            out.push_str(&txt.replace('\'', "''"));
-                            out.push('\'');
+                        match self.cell(r, c) {
+                            None => out.push_str("NULL"),
+                            Some(cell) => {
+                                out.push_str(&crate::sql_helpers::format_cell_sql(
+                                    parsed_dialect,
+                                    cell,
+                                ));
+                            }
                         }
                     }
                     out.push_str(");");
@@ -545,6 +591,13 @@ impl GridDataset {
                 out
             }
             _ => String::new(),
+        }
+    }
+
+    fn cell_export_text(&self, row: usize, col: usize) -> Cow<'_, str> {
+        match self.cell(row, col) {
+            Some(cell) => cell_lossless_text(cell),
+            None => Cow::Borrowed("NULL"),
         }
     }
 
@@ -779,6 +832,22 @@ pub fn remove_dataset(id: u64) -> bool {
         .write()
         .ok()
         .is_some_and(|mut map| map.remove(&id).is_some())
+}
+
+/// Formats a [`CellValue`] losslessly for export without truncating binary payloads.
+fn cell_lossless_text(cell: &CellValue) -> Cow<'_, str> {
+    match cell {
+        CellValue::Bytes(bytes) => {
+            use std::fmt::Write as _;
+            let mut out = String::with_capacity(2 + bytes.len() * 2);
+            out.push_str("0x");
+            for &b in bytes {
+                let _ = write!(out, "{b:02X}");
+            }
+            Cow::Owned(out)
+        }
+        _ => cell.display_cow(),
+    }
 }
 
 #[cfg(test)]
@@ -1032,5 +1101,56 @@ mod tests {
 
         assert!(ds.set_cell_value(0, 1, CellValue::Null));
         assert_eq!(ds.cell_flags(0, 1), (true, false));
+    }
+
+    #[test]
+    fn format_selection_preserves_full_binary_and_tsv_escapes() {
+        let cols = vec![
+            ResultColumn {
+                name: "note".into(),
+                data_type: "TEXT".into(),
+                primary_key: false,
+                foreign_key: false,
+                nullable: true,
+                comment: None,
+            },
+            ResultColumn {
+                name: "blob".into(),
+                data_type: "BLOB".into(),
+                primary_key: false,
+                foreign_key: false,
+                nullable: true,
+                comment: None,
+            },
+        ];
+        // 32 bytes (> 24-byte display preview cutoff)
+        let bytes: Vec<u8> = (0u8..32).collect();
+        let expected_hex: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+        let ds = GridDataset::new(
+            cols,
+            vec![vec![
+                CellValue::Text("first\tsecond\nthird\\end".into()),
+                CellValue::Bytes(bytes),
+            ]],
+        );
+
+        let csv = ds.format_selection("csv", &[0], &[0, 1], "postgres", "items");
+        assert!(csv.contains(&format!("0x{expected_hex}")));
+        assert!(!csv.contains("…"));
+
+        let json = ds.format_selection("json", &[0], &[0, 1], "postgres", "items");
+        assert!(json.contains(&format!("0x{expected_hex}")));
+
+        let pg_insert = ds.format_selection("insert", &[0], &[0, 1], "postgres", "items");
+        assert!(pg_insert.contains(&format!("'\\x{expected_hex}'::bytea")));
+
+        let sqlite_insert = ds.format_selection("insert", &[0], &[0, 1], "sqlite", "items");
+        assert!(sqlite_insert.contains(&format!("X'{expected_hex}'")));
+
+        let tsv_export = ds.format_selection("tsv_export", &[0], &[0, 1], "sqlite", "items");
+        assert_eq!(
+            tsv_export,
+            format!("note\tblob\nfirst\\tsecond\\nthird\\\\end\t0x{expected_hex}")
+        );
     }
 }
