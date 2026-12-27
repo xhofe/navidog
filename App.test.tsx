@@ -35,15 +35,20 @@ import {
 } from "./src/features/redis/redisUtils";
 import {
   createFilterRow,
+  decodeColumnOption,
+  encodeColumnOption,
+  encodeRealColumnOption,
   insertRowAfter,
   isRawSqlRow,
   isUnaryOperator,
-  RAW_SQL_COLUMN,
+  RAW_SQL_OPTION_VALUE,
   removeRowById,
   rowsToNativeConditions,
   rowToNativeCondition,
   stepActiveRowId,
   TABLEPLUS_OPERATORS,
+  validateFilterRow,
+  validateFilterRows,
 } from "./src/features/table-viewer/filterModel";
 
 function assert(cond: unknown, msg: string): void {
@@ -1205,24 +1210,87 @@ test("parents password prompt to detached window when triggered from a detached 
   }
 });
 
-test("TablePlus filter model supports Raw SQL rows, extended operators, and row navigation", () => {
+test("TablePlus filter model supports default Raw SQL, extended operators, validation, and safe column names", () => {
   assert(
-    TABLEPLUS_OPERATORS.some((o) => o.value === "containsCi") &&
+    TABLEPLUS_OPERATORS.some((o) => o.value === "containsCi" && o.labelKey === "grid.op_contains_ci") &&
       TABLEPLUS_OPERATORS.some((o) => o.value === "notIn") &&
       TABLEPLUS_OPERATORS.some((o) => o.value === "between"),
-    "operator list should expose TablePlus operators",
+    "operator list should expose localized TablePlus operators",
   );
   assert(isUnaryOperator("isNull") && isUnaryOperator("isNotNull"), "null checks must be unary");
   assert(!isUnaryOperator("contains"), "contains must take a value");
 
-  const r1 = createFilterRow("relname", "contains", "stats", true);
-  const r2 = createFilterRow("relnamespace", "eq", "11", true);
-  const r3 = createFilterRow(RAW_SQL_COLUMN, "eq", "reltuples > 0", true);
-  const r4 = createFilterRow(RAW_SQL_COLUMN, "eq", "   ", true);
-  const r5 = createFilterRow("relacl", "isNull", "ignored", true);
-  const r6 = createFilterRow("disabled_col", "eq", "x", false);
+  // Default row must start in Raw SQL mode
+  const defaultRow = createFilterRow();
+  assert(isRawSqlRow(defaultRow), "default filter row should be Raw SQL mode");
+  assert(encodeColumnOption(defaultRow) === RAW_SQL_OPTION_VALUE, "Raw SQL option encoding mismatch");
 
-  assert(isRawSqlRow(r3), "RAW_SQL_COLUMN should be detected as Raw SQL mode");
+  // A real column named `__raw_sql__` must remain a normal column filter, never Raw SQL
+  const realCollisionCol = createFilterRow({
+    mode: "column",
+    column: "__raw_sql__",
+    operator: "eq",
+    value: "abc",
+  });
+  assert(!isRawSqlRow(realCollisionCol), "real __raw_sql__ column must not be treated as Raw SQL");
+  assert(
+    encodeColumnOption(realCollisionCol) === encodeRealColumnOption("__raw_sql__") &&
+      decodeColumnOption(encodeRealColumnOption("__raw_sql__")).mode === "column",
+    "column encoding should distinguish real __raw_sql__ column from Raw SQL mode",
+  );
+  assert(
+    rowToNativeCondition(realCollisionCol)?.column === "__raw_sql__" &&
+      rowToNativeCondition(realCollisionCol)?.operator === "eq",
+    "real __raw_sql__ column should produce a structured eq condition",
+  );
+
+  // Leading/trailing whitespace in column names must be preserved verbatim
+  const spacedCol = createFilterRow({
+    mode: "column",
+    column: " code ",
+    operator: "eq",
+    value: "42",
+  });
+  assert(
+    rowToNativeCondition(spacedCol)?.column === " code ",
+    "column names with leading/trailing spaces must be preserved verbatim",
+  );
+
+  // BETWEEN validation rejects incomplete bounds instead of silently dropping the filter
+  assert(
+    validateFilterRow(createFilterRow({ mode: "column", column: "id", operator: "between", value: ", 5" })) ===
+      "invalid_between",
+    "leading-comma BETWEEN should fail validation",
+  );
+  assert(
+    validateFilterRow(createFilterRow({ mode: "column", column: "id", operator: "between", value: "5, " })) ===
+      "invalid_between",
+    "trailing-comma BETWEEN should fail validation",
+  );
+  assert(
+    validateFilterRow(createFilterRow({ mode: "column", column: "id", operator: "between", value: "1, 5" })) === null,
+    "valid comma BETWEEN should pass validation",
+  );
+  assert(
+    validateFilterRow(
+      createFilterRow({ mode: "column", column: "id", operator: "between", value: "1 AND 5" }),
+    ) === null,
+    "valid AND BETWEEN should pass validation",
+  );
+  assert(
+    validateFilterRows([
+      createFilterRow({ mode: "column", column: "id", operator: "between", value: ", 5", enabled: false }),
+    ]) === null,
+    "disabled rows should not block validation",
+  );
+
+  const r1 = createFilterRow({ mode: "column", column: "relname", operator: "contains", value: "stats" });
+  const r2 = createFilterRow({ mode: "column", column: "relnamespace", operator: "eq", value: "11" });
+  const r3 = createFilterRow({ mode: "rawSql", value: "reltuples > 0" });
+  const r4 = createFilterRow({ mode: "rawSql", value: "   " });
+  const r5 = createFilterRow({ mode: "column", column: "relacl", operator: "isNull", value: "ignored" });
+  const r6 = createFilterRow({ mode: "column", column: "disabled_col", operator: "eq", value: "x", enabled: false });
+
   assert(rowToNativeCondition(r4) === null, "blank Raw SQL row should be omitted");
   assert(
     rowToNativeCondition(r5)?.value === null && rowToNativeCondition(r5)?.operator === "isNull",
@@ -1248,13 +1316,16 @@ test("TablePlus filter model supports Raw SQL rows, extended operators, and row 
     "should insert directly after anchor row with default column",
   );
 
-  // Removing rows and resetting the last remaining row
-  const remMid = removeRowById(insCol.rows, insCol.inserted.id, "relname");
+  // Removing rows and resetting the last remaining row back to Raw SQL
+  const remMid = removeRowById(insCol.rows, insCol.inserted.id);
   assert(remMid.rows.length === 2 && !remMid.wasResetLast, "removing middle row should shrink list");
-  const remLast = removeRowById([r1], r1.id, "relname");
+  const remLast = removeRowById([r1], r1.id);
   assert(
-    remLast.rows.length === 1 && remLast.wasResetLast && remLast.rows[0]?.value === "",
-    "removing last row should reset to a clean empty row",
+    remLast.rows.length === 1 &&
+      remLast.wasResetLast &&
+      isRawSqlRow(remLast.rows[0]!) &&
+      remLast.rows[0]?.value === "",
+    "removing last row should reset to a clean empty Raw SQL row",
   );
 
   // Up / Down navigation clamps cleanly
