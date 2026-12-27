@@ -58,6 +58,7 @@ import {
   Server,
   Settings,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Sun,
@@ -90,6 +91,7 @@ export type IconName =
   | "chevrons-down-up"
   | "search"
   | "filter"
+  | "sliders"
   | "play"
   | "square"
   | "refresh"
@@ -164,6 +166,7 @@ const LUCIDE_MAP: Record<IconName, string> = {
   "chevrons-down-up": ChevronsDownUp,
   search: Search,
   filter: Funnel,
+  sliders: SlidersHorizontal,
   play: Play,
   square: Square,
   refresh: RefreshCw,

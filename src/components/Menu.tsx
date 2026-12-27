@@ -37,6 +37,9 @@ export function DropdownMenuItem(props: AppMenuItemProps) {
             />
           )}
         </If>
+        <If when={!props.icon && Boolean(props.checked)}>
+          <Icon name="check" size={13} tone="primary" />
+        </If>
         <Text
           class={`text-xs ${
             props.destructive ? "text-destructive" : "text-popover-foreground"

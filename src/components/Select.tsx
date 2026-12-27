@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import { Select as BaseSelect, type SelectItem } from "nsh/base";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { AppTooltip } from "./Overlay";
 
 export interface SelectOption {
@@ -14,13 +14,18 @@ export interface AppSelectProps {
   value: string | null;
   options: SelectOption[];
   onChange: (value: string | null) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   placeholder?: string;
   accessibilityLabel: string;
   searchable?: boolean;
   disabled?: boolean;
   size?: "xs" | "sm";
+  /** Icon shown on the right edge of the trigger (defaults to `chevron-down`). */
+  triggerIcon?: IconName;
   /** Translucent fill for a field sitting on vibrancy instead of an opaque card. */
   glass?: boolean;
+  testID?: string;
   class?: string;
 }
 
@@ -42,7 +47,10 @@ export function Select(props: AppSelectProps) {
 
   return (
     <BaseSelect
+      testID={props.testID}
       value={props.value}
+      open={props.open}
+      onOpenChange={({ open }) => props.onOpenChange?.(open)}
       items={items()}
       searchable={props.searchable}
       disabled={props.disabled}
@@ -69,7 +77,11 @@ export function Select(props: AppSelectProps) {
             {currentLabel()}
           </Text>
           <View class="shrink-0">
-            <Icon name="chevron-down" size={isXs() ? 11 : 12} tone="muted-foreground" />
+            <Icon
+              name={props.triggerIcon ?? "chevron-down"}
+              size={isXs() ? 11 : 12}
+              tone="muted-foreground"
+            />
           </View>
         </View>
       }

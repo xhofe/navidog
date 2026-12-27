@@ -36,6 +36,7 @@ export function Switch(props: AppSwitchProps) {
 }
 
 export interface AppCheckboxProps {
+  testID?: string;
   checked: boolean;
   indeterminate?: boolean;
   onChange: (checked: boolean) => void;
@@ -49,6 +50,7 @@ export interface AppCheckboxProps {
 export function Checkbox(props: AppCheckboxProps) {
   return (
     <BaseCheckbox
+      testID={props.testID}
       checked={props.checked}
       indeterminate={props.indeterminate}
       disabled={props.disabled}
