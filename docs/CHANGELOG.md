@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### ✨ New Features
+
+- Redesign the table viewer filter bar to match TablePlus with multi-row enable/disable toggles, row-level Raw SQL mode, extended dialect-safe operators (`Not Contains`, `Contains (CI)`, `LIKE`/`NOT LIKE`, `NOT IN`, `BETWEEN`), per-row `Apply` and `Apply All` (`AND`/`OR`) actions, full keyboard shortcut navigation, filtered result export, and SQL query preview.
+
 ### ⚡ Improvements
 
 - Build against Native Shell 0.11.1 and sync `navidog-data-table` with upstream `nsh-base` 0.11.1 improvements (proportional scrollbar projection, single-line break folding, Shift-wheel horizontal scrolling, column-update cell refreshes, and focus handling).
