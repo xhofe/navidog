@@ -367,10 +367,49 @@ inspector:
 
 grid:
   where_placeholder: "WHERE clause (e.g. status = 'active' AND id > 10)"
+  filter: Filter
   filter_wizard: Filter Wizard
+  filter_raw_sql: Raw SQL
+  filter_pattern_placeholder: Pattern
+  filter_value_placeholder: Value
+  filter_in_placeholder: "value1, value2"
+  filter_between_placeholder: "min, max"
+  filter_column_placeholder: Column
+  filter_operator_placeholder: Operator
+  filter_toggle_row: Enable or disable filter row
+  filter_remove_row: Remove filter row
+  filter_insert_row: Insert filter row
+  filter_options: Filter options
+  filter_combinator: Filter combinator
+  filter_sql_button: SQL
+  filter_hint_show: Show
+  filter_hint_insert: Insert
+  filter_hint_remove: Remove
+  filter_hint_apply_all: Apply All
+  filter_hint_up: Up
+  filter_hint_down: Down
+  filter_hint_columns: Columns
+  filter_hint_operators: Operators
+  filter_hint_toggle: On/Off
+  filter_hint_exit: Exit
   add_condition: Add Condition
   apply_filter: Apply
+  apply_all: Apply All
   clear_filter: Clear
+  match_all_and: Match ALL (AND)
+  match_any_or: Match ANY (OR)
+  enable_all_filters: Enable All Rows
+  disable_all_filters: Disable All Rows
+  hide_filter_bar: Hide Filter Bar
+  export: Export
+  export_csv: Export as CSV…
+  export_json: Export as JSON…
+  export_sql: Export as SQL INSERT…
+  export_tsv: Export as TSV…
+  export_current_page_hint: "Current page (%{current} of %{total} rows)"
+  sql_preview_title: Filter SQL Query
+  copy_sql: Copy SQL
+  open_in_query: Open in Query
   add_row: Add Row
   delete_rows: Delete Selected
   set_null: Set NULL

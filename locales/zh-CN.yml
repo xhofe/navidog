@@ -367,10 +367,49 @@ inspector:
 
 grid:
   where_placeholder: "WHERE 条件（如 status = 'active' AND id > 10）"
+  filter: 筛选
   filter_wizard: 可视化筛选
+  filter_raw_sql: Raw SQL
+  filter_pattern_placeholder: 表达式
+  filter_value_placeholder: 值
+  filter_in_placeholder: "值1, 值2"
+  filter_between_placeholder: "起始值, 结束值"
+  filter_column_placeholder: 列
+  filter_operator_placeholder: 运算符
+  filter_toggle_row: 启用或停用当前筛选行
+  filter_remove_row: 删除当前筛选行
+  filter_insert_row: 插入新筛选行
+  filter_options: 筛选选项
+  filter_combinator: 筛选组合方式
+  filter_sql_button: SQL
+  filter_hint_show: 显示
+  filter_hint_insert: 新增
+  filter_hint_remove: 删除
+  filter_hint_apply_all: 全部应用
+  filter_hint_up: 上移
+  filter_hint_down: 下移
+  filter_hint_columns: 列
+  filter_hint_operators: 运算符
+  filter_hint_toggle: 开关
+  filter_hint_exit: 退出
   add_condition: 添加条件
-  apply_filter: 应用筛选
+  apply_filter: 应用
+  apply_all: 全部应用
   clear_filter: 清除
+  match_all_and: 满足全部条件 (AND)
+  match_any_or: 满足任一条件 (OR)
+  enable_all_filters: 启用全部条件
+  disable_all_filters: 停用全部条件
+  hide_filter_bar: 隐藏筛选栏
+  export: 导出
+  export_csv: 导出为 CSV…
+  export_json: 导出为 JSON…
+  export_sql: 导出为 SQL INSERT…
+  export_tsv: 导出为 TSV…
+  export_current_page_hint: "当前页（%{current} / 共 %{total} 行）"
+  sql_preview_title: 筛选 SQL 查询
+  copy_sql: 复制 SQL
+  open_in_query: 在查询标签页中打开
   add_row: 新增行
   delete_rows: 删除选中行
   set_null: 设为 NULL

@@ -1,4 +1,6 @@
-import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
+import { writeFile } from "fs/promises";
+import { cleanup, Clipboard, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { FileDialog, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
   AppTooltip,
@@ -10,6 +12,7 @@ import {
   Icon,
   LoadingIndicator,
   Popover,
+  type CopyFormat,
   type DatasetMutationSummary,
 } from "../../components";
 import {
@@ -29,9 +32,19 @@ import {
   updateWorkspaceTab,
   type WorkspaceTab,
 } from "../../stores/workspace";
+import {
+  createFilterRow,
+  insertRowAfter,
+  isRawSqlRow,
+  removeRowById,
+  rowsToNativeConditions,
+  rowToNativeCondition,
+  stepActiveRowId,
+  type FilterRowDraft,
+} from "./filterModel";
 import { TableBottomBar } from "./TableBottomBar";
 import { TableDialogs } from "./TableDialogs";
-import { TableFilterBar } from "./TableFilterBar";
+import { TableFilterBar, type ActiveFilterPopup } from "./TableFilterBar";
 
 function bytesToHexDump(bytes: Uint8Array | number[]): string {
   const lines: string[] = [];
@@ -96,15 +109,19 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const conn = () => connections().find((c) => c.id === props.tab.connectionId);
   const tableName = () => props.tab.objectName ?? props.tab.title;
 
+  const initialFilterRow = createFilterRow("", "eq", "", true);
   const page = signal(1);
   const pageSize = signal(settings().pageSize || 1000);
   const sorts = signal<SortSpec[]>([]);
-  const rawWhere = signal("");
-  const appliedRawWhere = signal("");
-  const wizardOpen = signal(false);
+  const filterOpen = signal(true);
+  const filterRows = signal<FilterRowDraft[]>([initialFilterRow]);
+  const activeFilterRowId = signal<string | null>(initialFilterRow.id);
+  const openFilterPopup = signal<ActiveFilterPopup | null>(null);
   const filterCombinator = signal<"and" | "or">("and");
-  const filterDrafts = signal<FilterCondition[]>([]);
+  const appliedCombinator = signal<"and" | "or">("and");
   const appliedFilters = signal<FilterCondition[]>([]);
+  const filterApplyNonce = signal(0);
+  const filterInputRefs = new Map<string, InputRef>();
 
   const pageData = signal<PageResult | null>(null);
   const datasetRev = signal(0);
@@ -161,6 +178,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   cleanup(() => {
     closed = true;
     loadSeq++;
+    filterInputRefs.clear();
     disposeActiveDataset();
   });
 
@@ -169,6 +187,7 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   const hiddenColumns = signal<Set<string>>(new Set());
   const previewOpen = signal(false);
   const previewSqlLines = signal<string[]>([]);
+  const sqlPreviewOpen = signal(false);
   const applying = signal(false);
 
   // Side Value Drawer (reads 1 cell on demand from Rust)
@@ -205,9 +224,9 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         table: tableName(),
         page: Math.max(0, page() - 1),
         pageSize: pageSize(),
-        rawWhere: appliedRawWhere().trim() || null,
-        filters: appliedFilters().filter((f) => f.column.trim().length > 0),
-        filterCombinator: filterCombinator(),
+        rawWhere: null,
+        filters: appliedFilters(),
+        filterCombinator: appliedCombinator(),
         sorts: sorts(),
       });
       if (closed || reqSeq !== loadSeq) {
@@ -220,6 +239,18 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
       lastPageMeta = res;
       needsLoad = false;
       pageData.set(res);
+      // Pre-select the first column on the pristine default filter row once schema loads.
+      if (res.columns.length > 0) {
+        const currentRows = filterRows();
+        if (
+          currentRows.length === 1 &&
+          currentRows[0]!.column === "" &&
+          currentRows[0]!.value === ""
+        ) {
+          const firstCol = res.columns[0]!.name;
+          filterRows.set([{ ...currentRows[0]!, column: firstCol }]);
+        }
+      }
       datasetRev.set(1);
       currentRowCount.set(res.rowCount);
       pendingChangeCount.set(0);
@@ -253,16 +284,16 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     const p = page();
     const ps = pageSize();
     const s = sorts();
-    const rw = appliedRawWhere();
     const af = appliedFilters();
-    const fc = filterCombinator();
+    const fc = appliedCombinator();
+    const nonce = filterApplyNonce();
     if (!connected) {
       loadSeq++;
       loading.set(false);
       needsLoad = true;
       return;
     }
-    const sig = `${resolvedDb ?? ""}:${p}:${ps}:${rw}:${fc}:${JSON.stringify(s)}:${JSON.stringify(af)}`;
+    const sig = `${resolvedDb ?? ""}:${p}:${ps}:${fc}:${nonce}:${JSON.stringify(s)}:${JSON.stringify(af)}`;
     const dbDivergedWithPending =
       activeDatasetId !== null && pendingChangeCount() > 0 && loadedDatabase !== resolvedDb;
     if (sig !== lastQuerySig) {
@@ -405,7 +436,103 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     }
   };
 
-  // Register Cmd+S / Cmd+R when this tab is active
+  const defaultFilterColumn = () => pageData()?.columns[0]?.name ?? "";
+
+  const focusFilterRow = (rowId: string | null) => {
+    if (!rowId) return;
+    activeFilterRowId.set(rowId);
+    queueMicrotask(() => {
+      filterInputRefs.get(rowId)?.focus();
+    });
+  };
+
+  const toggleFilterBar = () => {
+    openFilterPopup.set(null);
+    const nextOpen = !filterOpen();
+    filterOpen.set(nextOpen);
+    if (nextOpen) {
+      const targetId = activeFilterRowId() ?? filterRows()[0]?.id ?? null;
+      focusFilterRow(targetId);
+    }
+  };
+
+  const updateFilterRow = (rowId: string, patch: Partial<FilterRowDraft>) => {
+    filterRows.update((list) =>
+      list.map((row) => (row.id === rowId ? { ...row, ...patch } : row)),
+    );
+  };
+
+  const handleInsertFilterRow = (afterId: string | null) => {
+    const { rows, inserted } = insertRowAfter(
+      filterRows(),
+      afterId ?? activeFilterRowId(),
+      defaultFilterColumn(),
+    );
+    openFilterPopup.set(null);
+    filterRows.set(rows);
+    focusFilterRow(inserted.id);
+  };
+
+  const handleRemoveFilterRow = (rowId: string | null) => {
+    const targetId = rowId ?? activeFilterRowId() ?? filterRows()[0]?.id;
+    if (!targetId) return;
+    filterInputRefs.delete(targetId);
+    const { rows, nextActiveId, wasResetLast } = removeRowById(
+      filterRows(),
+      targetId,
+      defaultFilterColumn(),
+    );
+    openFilterPopup.set(null);
+    filterRows.set(rows);
+    focusFilterRow(nextActiveId);
+    if (wasResetLast && appliedFilters().length > 0) {
+      page.set(1);
+      appliedFilters.set([]);
+      filterApplyNonce.update((v) => v + 1);
+    }
+  };
+
+  const applySingleFilterRow = (rowId: string) => {
+    const target = filterRows().find((r) => r.id === rowId);
+    if (!target) return;
+    if (!target.enabled) {
+      updateFilterRow(rowId, { enabled: true });
+    }
+    const cond = rowToNativeCondition(target);
+    openFilterPopup.set(null);
+    page.set(1);
+    appliedCombinator.set(filterCombinator());
+    appliedFilters.set(cond ? [cond] : []);
+    filterApplyNonce.update((v) => v + 1);
+  };
+
+  const applyAllFilters = (nextCombinator?: "and" | "or") => {
+    const comb = nextCombinator ?? filterCombinator();
+    if (nextCombinator) filterCombinator.set(nextCombinator);
+    openFilterPopup.set(null);
+    page.set(1);
+    appliedCombinator.set(comb);
+    appliedFilters.set(rowsToNativeConditions(filterRows()));
+    filterApplyNonce.update((v) => v + 1);
+  };
+
+  const clearFilters = () => {
+    const fresh = createFilterRow(defaultFilterColumn(), "eq", "", true);
+    filterInputRefs.clear();
+    openFilterPopup.set(null);
+    filterRows.set([fresh]);
+    activeFilterRowId.set(fresh.id);
+    page.set(1);
+    appliedFilters.set([]);
+    filterApplyNonce.update((v) => v + 1);
+    focusFilterRow(fresh.id);
+  };
+
+  const setAllFiltersEnabled = (enabled: boolean) => {
+    filterRows.update((list) => list.map((row) => ({ ...row, enabled })));
+  };
+
+  // Register Cmd+S / Cmd+R / Cmd+Enter when this tab is active
   effect(() => {
     if (activeTabId() !== props.tab.id) return;
     registerGlobalActionHandlers({
@@ -413,7 +540,82 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         if (pendingChangeCount() > 0) void applyStagedChanges();
       },
       onRefresh: () => void loadPage(),
+      onApplyFilters: () => {
+        if (filterOpen()) applyAllFilters();
+      },
     });
+  });
+
+  // Table-tab Cmd+F toggles/focuses the TablePlus filter panel without hijacking SQL editors.
+  effect(() => {
+    if (activeTabId() !== props.tab.id || !isWorkspaceTabVisible(props.tab.id)) return;
+    return keymap.bind("mod+f", () => toggleFilterBar(), { when: "always", overFocused: true });
+  });
+
+  // TablePlus filter panel keyboard navigation & row shortcuts while the panel is open.
+  effect(() => {
+    if (
+      activeTabId() !== props.tab.id ||
+      !isWorkspaceTabVisible(props.tab.id) ||
+      !filterOpen()
+    ) {
+      return;
+    }
+    const resolveActiveRow = () => {
+      const rows = filterRows();
+      const id = activeFilterRowId();
+      return rows.find((r) => r.id === id) ?? rows[0] ?? null;
+    };
+    const unbindPrimary = keymap.bind(
+      {
+        "mod+i": () => handleInsertFilterRow(activeFilterRowId()),
+        "mod+shift+i": () => handleRemoveFilterRow(activeFilterRowId()),
+        "mod+enter": () => applyAllFilters(),
+        "mod+up": () => {
+          openFilterPopup.set(null);
+          focusFilterRow(stepActiveRowId(filterRows(), activeFilterRowId(), -1));
+        },
+        "mod+down": () => {
+          openFilterPopup.set(null);
+          focusFilterRow(stepActiveRowId(filterRows(), activeFilterRowId(), 1));
+        },
+        "mod+left": () => {
+          const row = resolveActiveRow();
+          if (!row) return;
+          activeFilterRowId.set(row.id);
+          openFilterPopup.set({ rowId: row.id, kind: "column" });
+        },
+        "mod+right": () => {
+          const row = resolveActiveRow();
+          if (!row || isRawSqlRow(row)) return;
+          activeFilterRowId.set(row.id);
+          openFilterPopup.set({ rowId: row.id, kind: "operator" });
+        },
+        "mod+b": () => {
+          const row = resolveActiveRow();
+          if (!row) return;
+          updateFilterRow(row.id, { enabled: !row.enabled });
+        },
+      },
+      { when: "always", overFocused: true },
+    );
+    // Bind Escape without `overFocused` so open modals, select popups, and grid inline editors keep first dibs.
+    const unbindEsc = keymap.bind(
+      "escape",
+      () => {
+        if (openFilterPopup()) {
+          openFilterPopup.set(null);
+          return;
+        }
+        if (previewOpen() || sqlPreviewOpen() || drawerCell() !== null) return;
+        filterOpen.set(false);
+      },
+      { when: "always" },
+    );
+    return () => {
+      unbindPrimary();
+      unbindEsc();
+    };
   });
 
   const openValueDrawer = (row: number, col: number) => {
@@ -457,25 +659,6 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
     drawerCell.set(null);
   };
 
-  const addFilterDraft = () => {
-    const firstCol = pageData()?.columns[0]?.name ?? "";
-    filterDrafts.update((list) => [...list, { column: firstCol, operator: "eq", value: "" }]);
-  };
-
-  const applyFilters = () => {
-    page.set(1);
-    appliedRawWhere.set(rawWhere());
-    appliedFilters.set(filterDrafts().map((f) => ({ ...f })));
-  };
-
-  const clearFilters = () => {
-    rawWhere.set("");
-    filterDrafts.set([]);
-    page.set(1);
-    appliedRawWhere.set("");
-    appliedFilters.set([]);
-  };
-
   const totalRows = () => pageData()?.totalRows ?? null;
   const fromRow = () => (currentRowCount() === 0 ? 0 : (page() - 1) * pageSize() + 1);
   const toRow = () => (page() - 1) * pageSize() + (pageData()?.rowCount ?? 0);
@@ -486,11 +669,88 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
   };
 
   const liveSqlPreview = () => {
+    const executed = pageData()?.executedSql?.trim();
+    if (executed) return executed;
     const scope = props.tab.schema || props.tab.database;
     const qualified = scope ? `"${scope}"."${tableName()}"` : `"${tableName()}"`;
-    const where = appliedRawWhere().trim() ? ` WHERE ${appliedRawWhere().trim()}` : "";
     const offset = Math.max(0, (page() - 1) * pageSize());
-    return `SELECT * FROM ${qualified}${where} LIMIT ${offset}, ${pageSize()}`;
+    return `SELECT * FROM ${qualified} LIMIT ${pageSize()} OFFSET ${offset}`;
+  };
+
+  const copySqlPreview = () => {
+    void Clipboard.writeText(liveSqlPreview());
+  };
+
+  const openSqlInQueryTab = () => {
+    const sql = liveSqlPreview();
+    sqlPreviewOpen.set(false);
+    openWorkspaceTab({
+      id: `query:table-filter:${Date.now()}`,
+      kind: "query",
+      title: `${tableName()}.sql`,
+      connectionId: props.tab.connectionId,
+      database: props.tab.database ?? conn()?.database ?? undefined,
+      schema: props.tab.schema,
+      initialSql: sql,
+    });
+  };
+
+  const exportFilteredRows = async (format: CopyFormat) => {
+    const dsId = pageData()?.datasetId;
+    const rowsLen = currentRowCount();
+    const cols = allColumns();
+    if (dsId == null || rowsLen === 0 || cols.length === 0) return;
+    const hidden = hiddenColumns();
+    const colIndices: number[] = [];
+    for (let i = 0; i < cols.length; i++) {
+      if (!hidden.has(cols[i]!.name)) colIndices.push(i);
+    }
+    if (colIndices.length === 0) return;
+    const rowIndices: number[] = [];
+    for (let r = 0; r < rowsLen; r++) rowIndices.push(r);
+
+    const content = nativeApi.formatDatasetSelection(
+      dsId,
+      format,
+      rowIndices,
+      colIndices,
+      conn()?.dialect ?? "sqlite",
+      tableName(),
+    );
+
+    if (!desktopAvailable) {
+      await Clipboard.writeText(content);
+      return;
+    }
+
+    const meta: Record<CopyFormat, { ext: string; name: string }> = {
+      csv: { ext: "csv", name: "CSV" },
+      json: { ext: "json", name: "JSON" },
+      insert: { ext: "sql", name: "SQL" },
+      tsv: { ext: "tsv", name: "TSV" },
+    };
+    const { ext, name } = meta[format];
+    try {
+      const targetPath = await FileDialog.saveFile({
+        fileName: `${tableName()}.${ext}`,
+        filters: [{ name, extensions: [ext] }],
+        title: t("grid.export"),
+        buttonLabel: t("grid.export"),
+      });
+      if (!targetPath) return;
+      await writeFile(targetPath, content);
+    } catch (err) {
+      errorMsg.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const exportScopeHint = () => {
+    const total = totalRows();
+    const current = currentRowCount();
+    if (total != null && total > current) {
+      return t("grid.export_current_page_hint", { current, total });
+    }
+    return null;
   };
 
   const allColumns = () => pageData()?.columns ?? [];
@@ -597,14 +857,16 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
             </Popover>
           </If>
           <Button
+            testID="table-filter-toggle-btn"
             size="xs"
-            variant={wizardOpen() ? "secondary" : "ghost"}
+            variant={filterOpen() || appliedFilters().length > 0 ? "secondary" : "ghost"}
             icon="filter"
-            label={t("grid.filter_wizard")}
-            onPress={() => {
-              wizardOpen.update((v) => !v);
-              if (wizardOpen() && filterDrafts().length === 0) addFilterDraft();
-            }}
+            label={
+              appliedFilters().length > 0
+                ? `${t("grid.filter")} (${appliedFilters().length})`
+                : t("grid.filter")
+            }
+            onPress={toggleFilterBar}
           />
           <If when={!isView()}>
             <Button
@@ -630,21 +892,34 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
       </View>
 
       <TableFilterBar
-        rawWhere={rawWhere()}
-        onRawWhereChange={(v) => rawWhere.set(v)}
-        hasActiveFilter={Boolean(appliedRawWhere() || appliedFilters().length > 0 || rawWhere())}
-        wizardOpen={wizardOpen()}
+        open={filterOpen()}
+        rows={filterRows()}
+        activeRowId={activeFilterRowId()}
+        openPopup={openFilterPopup()}
         combinator={filterCombinator()}
-        onCombinatorChange={(v) => filterCombinator.set(v)}
-        drafts={filterDrafts()}
         columns={pageData()?.columns ?? []}
-        onAddDraft={addFilterDraft}
-        onUpdateDraft={(idx, patch) =>
-          filterDrafts.update((list) => list.map((it, i) => (i === idx ? { ...it, ...patch } : it)))
-        }
-        onRemoveDraft={(idx) => filterDrafts.update((list) => list.filter((_, i) => i !== idx))}
-        onApply={applyFilters}
+        canExport={pageData()?.datasetId != null && currentRowCount() > 0}
+        exportScopeHint={exportScopeHint()}
+        onActiveRowChange={(id) => activeFilterRowId.set(id)}
+        onOpenPopupChange={(popup) => openFilterPopup.set(popup)}
+        onRegisterInputRef={(rowId, ref) => {
+          if (ref) filterInputRefs.set(rowId, ref);
+          else filterInputRefs.delete(rowId);
+        }}
+        onUpdateRow={updateFilterRow}
+        onInsertRowAfter={(afterId) => handleInsertFilterRow(afterId)}
+        onRemoveRow={(rowId) => handleRemoveFilterRow(rowId)}
+        onApplyRow={applySingleFilterRow}
+        onApplyAll={() => applyAllFilters()}
         onClear={clearFilters}
+        onCombinatorChange={(next, applyNow) => {
+          filterCombinator.set(next);
+          if (applyNow) applyAllFilters(next);
+        }}
+        onSetAllEnabled={setAllFiltersEnabled}
+        onHide={() => filterOpen.set(false)}
+        onExport={(fmt) => void exportFilteredRows(fmt)}
+        onOpenSqlPreview={() => sqlPreviewOpen.set(true)}
       />
 
       {/* Warnings / Errors */}
@@ -724,6 +999,11 @@ export function TableViewer(props: { tab: WorkspaceTab }) {
         previewSqlLines={previewSqlLines()}
         applying={applying()}
         onApplyStaged={() => void applyStagedChanges()}
+        sqlPreviewOpen={sqlPreviewOpen()}
+        onCloseSqlPreview={() => sqlPreviewOpen.set(false)}
+        sqlPreviewText={liveSqlPreview()}
+        onCopySqlPreview={copySqlPreview}
+        onOpenSqlInQuery={openSqlInQueryTab}
         drawerOpen={drawerCell() !== null}
         onCloseDrawer={() => drawerCell.set(null)}
         drawerTitle={

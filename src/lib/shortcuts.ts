@@ -51,6 +51,7 @@ export interface GlobalActionHandlers {
   onRunAll?: () => void;
   onSaveOrApply?: () => void;
   onRefresh?: () => void;
+  onApplyFilters?: () => void;
 }
 
 let activeHandlers: GlobalActionHandlers = {};
@@ -65,6 +66,17 @@ function triggerPrimaryAction(): void {
   const tab = id ? tabsById()[id] : undefined;
   if (tab?.kind === "table") {
     activeHandlers.onRefresh?.();
+    return;
+  }
+  activeHandlers.onRunQuery?.();
+}
+
+/** Command+Enter: apply active table filters on table tabs, otherwise run the active query. */
+function triggerSecondaryRunOrApply(): void {
+  const id = activeTabId();
+  const tab = id ? tabsById()[id] : undefined;
+  if (tab?.kind === "table") {
+    activeHandlers.onApplyFilters?.();
     return;
   }
   activeHandlers.onRunQuery?.();
@@ -103,7 +115,7 @@ export function bindGlobalShortcuts(): () => void {
       [SHORTCUTS.prevTab]: () => cycleWorkspaceTab(-1),
       [SHORTCUTS.nextTab]: () => cycleWorkspaceTab(1),
       [SHORTCUTS.runQuery]: () => triggerPrimaryAction(),
-      [SHORTCUTS.runQueryAlt]: () => activeHandlers.onRunQuery?.(),
+      [SHORTCUTS.runQueryAlt]: () => triggerSecondaryRunOrApply(),
       [SHORTCUTS.runAll]: () => activeHandlers.onRunAll?.(),
       [SHORTCUTS.saveOrApply]: () => activeHandlers.onSaveOrApply?.(),
     },

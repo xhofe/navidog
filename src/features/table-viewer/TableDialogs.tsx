@@ -8,6 +8,11 @@ export interface TableDialogsProps {
   previewSqlLines: string[];
   applying: boolean;
   onApplyStaged: () => void;
+  sqlPreviewOpen: boolean;
+  onCloseSqlPreview: () => void;
+  sqlPreviewText: string;
+  onCopySqlPreview: () => void;
+  onOpenSqlInQuery: () => void;
   drawerTitle: string;
   drawerOpen: boolean;
   onCloseDrawer: () => void;
@@ -20,7 +25,7 @@ export interface TableDialogsProps {
   onSaveDrawer: () => void;
 }
 
-/** Staged SQL Preview modal and rich Cell Value Drawer (Text / JSON / Hex) for TableViewer. */
+/** Staged SQL Preview modal, Filter SQL modal, and rich Cell Value Drawer for TableViewer. */
 export function TableDialogs(props: TableDialogsProps) {
   return (
     <>
@@ -51,6 +56,34 @@ export function TableDialogs(props: TableDialogsProps) {
             language="sql"
             readOnly
           />
+        </View>
+      </ModalDialog>
+
+      <ModalDialog
+        open={props.sqlPreviewOpen}
+        onClose={props.onCloseSqlPreview}
+        title={t("grid.sql_preview_title")}
+        size="lg"
+        footer={
+          <View class="flex-row items-center justify-end gap-2">
+            <Button variant="ghost" label={t("common.close")} onPress={props.onCloseSqlPreview} />
+            <Button
+              variant="secondary"
+              icon="copy"
+              label={t("grid.copy_sql")}
+              onPress={props.onCopySqlPreview}
+            />
+            <Button
+              variant="primary"
+              icon="code"
+              label={t("grid.open_in_query")}
+              onPress={props.onOpenSqlInQuery}
+            />
+          </View>
+        }
+      >
+        <View class="h-56 overflow-hidden rounded-md border border-border">
+          <CodeEditor value={props.sqlPreviewText} language="sql" readOnly />
         </View>
       </ModalDialog>
 
