@@ -33,6 +33,18 @@ import {
   parseRedisDbIndex,
   type RedisKeyTreeMeta,
 } from "./src/features/redis/redisUtils";
+import {
+  createFilterRow,
+  insertRowAfter,
+  isRawSqlRow,
+  isUnaryOperator,
+  RAW_SQL_COLUMN,
+  removeRowById,
+  rowsToNativeConditions,
+  rowToNativeCondition,
+  stepActiveRowId,
+  TABLEPLUS_OPERATORS,
+} from "./src/features/table-viewer/filterModel";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -1192,6 +1204,66 @@ test("parents password prompt to detached window when triggered from a detached 
     lastFocusedWindowId.set(prevFocused);
   }
 });
+
+test("TablePlus filter model supports Raw SQL rows, extended operators, and row navigation", () => {
+  assert(
+    TABLEPLUS_OPERATORS.some((o) => o.value === "containsCi") &&
+      TABLEPLUS_OPERATORS.some((o) => o.value === "notIn") &&
+      TABLEPLUS_OPERATORS.some((o) => o.value === "between"),
+    "operator list should expose TablePlus operators",
+  );
+  assert(isUnaryOperator("isNull") && isUnaryOperator("isNotNull"), "null checks must be unary");
+  assert(!isUnaryOperator("contains"), "contains must take a value");
+
+  const r1 = createFilterRow("relname", "contains", "stats", true);
+  const r2 = createFilterRow("relnamespace", "eq", "11", true);
+  const r3 = createFilterRow(RAW_SQL_COLUMN, "eq", "reltuples > 0", true);
+  const r4 = createFilterRow(RAW_SQL_COLUMN, "eq", "   ", true);
+  const r5 = createFilterRow("relacl", "isNull", "ignored", true);
+  const r6 = createFilterRow("disabled_col", "eq", "x", false);
+
+  assert(isRawSqlRow(r3), "RAW_SQL_COLUMN should be detected as Raw SQL mode");
+  assert(rowToNativeCondition(r4) === null, "blank Raw SQL row should be omitted");
+  assert(
+    rowToNativeCondition(r5)?.value === null && rowToNativeCondition(r5)?.operator === "isNull",
+    "unary operator should drop value",
+  );
+
+  const native = rowsToNativeConditions([r1, r2, r3, r4, r5, r6]);
+  assert(native.length === 4, `expected 4 active conditions, got ${native.length}`);
+  assert(native[0]?.column === "relname" && native[0]?.operator === "contains", "row 1 mismatch");
+  assert(native[1]?.column === "relnamespace" && native[1]?.value === "11", "row 2 mismatch");
+  assert(
+    native[2]?.operator === "rawSql" && native[2]?.value === "reltuples > 0",
+    "Raw SQL row should map to rawSql operator",
+  );
+  assert(native[3]?.operator === "isNull" && native[3]?.value === null, "IS NULL row mismatch");
+
+  // Inserting after a Raw SQL row inherits Raw SQL mode; inserting after a column picks defaultColumn
+  const insRaw = insertRowAfter([r1, r3], r3.id, "relname");
+  assert(insRaw.rows.length === 3 && isRawSqlRow(insRaw.inserted), "should inherit Raw SQL mode");
+  const insCol = insertRowAfter([r1, r3], r1.id, "relnamespace");
+  assert(
+    insCol.rows[1]?.id === insCol.inserted.id && insCol.inserted.column === "relnamespace",
+    "should insert directly after anchor row with default column",
+  );
+
+  // Removing rows and resetting the last remaining row
+  const remMid = removeRowById(insCol.rows, insCol.inserted.id, "relname");
+  assert(remMid.rows.length === 2 && !remMid.wasResetLast, "removing middle row should shrink list");
+  const remLast = removeRowById([r1], r1.id, "relname");
+  assert(
+    remLast.rows.length === 1 && remLast.wasResetLast && remLast.rows[0]?.value === "",
+    "removing last row should reset to a clean empty row",
+  );
+
+  // Up / Down navigation clamps cleanly
+  assert(stepActiveRowId([r1, r2, r3], r2.id, -1) === r1.id, "step up should move to previous row");
+  assert(stepActiveRowId([r1, r2, r3], r1.id, -1) === r1.id, "step up should clamp at top");
+  assert(stepActiveRowId([r1, r2, r3], r2.id, 1) === r3.id, "step down should move to next row");
+  assert(stepActiveRowId([r1, r2, r3], r3.id, 1) === r3.id, "step down should clamp at bottom");
+});
+
 
 
 
