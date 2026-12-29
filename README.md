@@ -204,7 +204,7 @@ cargo build --release -p navidog-cli
 # Full verification suite (Rust unit tests, typecheck, headless UI tests, bundle)
 cargo test --workspace
 nsh check
-nsh test App.test.tsx
+nsh test -j 1
 nsh build
 ```
 
@@ -248,6 +248,7 @@ navidog/
 │   ├── features/           # Navigator, Table Viewer, Query Workbench, Designers, AI, Settings
 │   ├── stores/             # Reactive signals (connections, workspace, settings, ai, updater)
 │   └── theme/              # Semantic tokens & accent presets
+├── tests/                  # Headless UI and unit tests (`nsh test -j 1`)
 ├── locales/                # i18n translations (en.yml, zh-CN.yml)
 └── docs/                   # CLI, MCP, Design System, Roadmap, and Changelog
 ```

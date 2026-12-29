@@ -277,6 +277,12 @@ export async function restoreInProcessReloadState(): Promise<boolean> {
     } catch {
       // Ignore storage write errors in restricted environments.
     }
+    // `mainWindowOpen` starts true when a native snapshot exists so a matching
+    // Cmd+R reload does not flash the Connection Manager. A leftover snapshot
+    // without this engine's token is a cold launch and must close that window.
+    if (desktopAvailable) {
+      mainWindowOpen.set(false);
+    }
     reloadSyncReady.set(true);
     return false;
   }

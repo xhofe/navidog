@@ -116,8 +116,9 @@ A practical log of Native Shell (`nsh` v0.9.x) pitfalls encountered while buildi
 ## 9. Testing & Locale Differences
 
 - **Headless vs real macOS locale**: `nsh test` (headless) always runs in `en`, whereas `nsh test --target macos` inherits the host OS locale (e.g. `zh-CN`). Assert against `testID` (`id:...`) or locale-agnostic checks in cross-target tests.
-- **Driver process boundary**: `--target macos` test files execute in the test driver process and cannot import `navidog-native` directly; exercise native code through `open("./App.tsx")` and UI interactions.
-- **Persistent storage isolation**: Tests running against the real app on `--target macos` share the user's on-disk app data directory unless isolated; prefer seeding in-memory `open("./App.tsx", { storage: { ... } })` over creating real connections on disk.
+- **Driver process boundary**: `--target macos` test files execute in the test driver process and cannot import `navidog-native` directly; exercise native code through `open("../App.tsx")` and UI interactions.
+- **Persistent storage isolation**: Tests running against the real app on `--target macos` share the user's on-disk app data directory unless isolated; prefer seeding in-memory `open("../App.tsx", { storage: { ... } })` over creating real connections on disk.
+- **Parallel headless test files share `connections.json`**: `nsh test` runs `*.test.tsx` files concurrently (`-j` defaults to CPU count). Native `saveConnection` / `deleteConnection` read-modify-write the same `connections.json` (and its `.connections.json.tmp`), so parallel files can drop connections or leave `Extra data` parse errors. Run headless UI tests with `nsh test -j 1`. `--target` and `--trace` already run files one at a time.
 - **`CARGO_TARGET_DIR`**: If a sandbox or shell sets a custom `CARGO_TARGET_DIR` without write permissions (e.g. for `libsqlite3-sys` build scripts), run `unset CARGO_TARGET_DIR` before invoking `cargo` or `nsh`.
 
 ---

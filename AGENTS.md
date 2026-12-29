@@ -16,6 +16,7 @@ Navidog is a Navicat-style cross-platform database workbench built with **NSH** 
 - `crates/navidog-db`, `navidog-mysql`, `navidog-postgres`, `navidog-sqlite`, `navidog-redis`, `navidog-schema`, `navidog-sql`: database drivers, schema diffing/rebuilds, dialect-aware SQL lexer/splitter/formatter/completion. Pure Rust, zero UI coupling.
 - `ext/navidog-native`: NSH native bridge exposing Rust commands to JS. Domain types derive `nsh_core::prelude::JsObject` / `PropEnum` behind each crate's opt-in `nsh` Cargo feature (enabled only by `navidog-native`, keeping pure Rust crates UI-free by default), so `nsh` automatically generates complete `.nsh/types/navidog-native.d.ts` declarations (re-exported by `src/lib/native.ts`, verified by `cargo test -p navidog-native`). Mirror exported command wrappers in `src/lib/native.ts`.
 - `ext/navidog-data-table`: custom Rust virtualized data grid (multi-cell/row selection, multi-column sort badges, TSV/CSV/SQL/JSON clipboard, inline cell editing). Active inline editors live in `cell_editor_overlay` **above** `hit_layer` so clicking inside an active editor moves the caret instead of firing `onBlur`.
+- Headless UI and unit tests live under `tests/` (`nsh test -j 1`). Parallel files share one on-disk `connections.json`, so keep `-j 1`.
 - `src/components/`: single styled wrapper layer over `nsh/base` (`Button`, `DataGrid`, `CodeEditor`, `Spinner`, `RefreshButton`, `ModalDialog`, etc.). Features under `src/features/` import UI primitives from `src/components/`. Keep feature files cohesive and modular (<450 lines).
 - `src/stores/`: reactive signals for connections/objects/saved queries (`connections.ts`), tabs/dialogs/status (`workspace.ts`), and persisted settings (`settings.ts`).
 
@@ -28,7 +29,7 @@ Navidog is a Navicat-style cross-platform database workbench built with **NSH** 
 - **SQL highlighting & completion**: `nsh/base` `<Editor>` supports built-in highlighting and app-supplied `decorations` (`EditorToken`) + `completion` (`onCompletionRequest` → `presentCompletions`). Use `navidog-sql` via `nativeApi` for dialect-accurate SQL tokenization and completions.
 - **Drag & drop / pointer gestures**: check `.nsh/types/nsh/` before assuming DOM drag APIs—NSH uses `pan` / `onMouseEnter` / `onMouseMove` / `onMouseUp` rather than HTML5 `draggable`.
 - **i18n**: every user-visible string belongs in both `locales/en.yml` and `locales/zh-CN.yml`. Note that headless `nsh test` runs in `en`, while `nsh test --target macos` inherits the host OS locale.
-- **macOS test runner boundary**: `--target macos` test files run in the driver process and cannot import `navidog-native` directly; drive UI flows through `open("./App.tsx")`.
+- **macOS test runner boundary**: `--target macos` test files run in the driver process and cannot import `navidog-native` directly; drive UI flows through `open("../App.tsx")`.
 
 ## Changelog
 
@@ -43,7 +44,7 @@ User-visible changes get one English bullet in `docs/CHANGELOG.md`, grouped unde
 
 - Run the full check before concluding substantive work:
   ```bash
-  cargo test --workspace && nsh check && nsh test App.test.tsx && nsh build
+  cargo test --workspace && nsh check && nsh test -j 1 && nsh build
   ```
 - For visual or macOS-specific changes, verify on real macOS with `nsh test --target macos` and inspect captured screenshots before removing throwaway test files.
 - Write all code comments in English and commit with English Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs: ...`, `refactor(scope): ...`, `ci: ...`).

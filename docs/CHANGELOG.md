@@ -21,6 +21,7 @@
 
 ### 🐛 Bug Fixes
 
+- Close the workspace window on a cold launch when a leftover in-process reload snapshot has no matching storage token, so the Connection Manager is the only startup window.
 - Preserve live workspace windows, connected sessions, and open tabs across in-process JS reloads (`Cmd+R` in dev hosts) instead of falling back to the Connection Manager, and scope `Cmd+R` refresh/run dispatch to the focused workspace window even when a grid or editor holds focus.
 - Fix cell value drawer corruption when toggling between Text, JSON, and Hex tabs by deriving UTF-8 hex dumps non-destructively without overwriting the canonical cell text.
 - Fix reconnecting from the Connection Info popover failing to reload sidebar tables for non-PostgreSQL connections (MySQL, MariaDB, SQLite) and preserve opened databases and workspace tabs across reconnects.

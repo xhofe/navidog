@@ -67,7 +67,7 @@ jobs:
         run: |
           nsh check
           nsh build
-          nsh test
+          nsh test -j 1
 
   integration-db:
     name: real-db integration (MySQL / MariaDB / PostgreSQL / Redis)

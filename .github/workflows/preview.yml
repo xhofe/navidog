@@ -6,6 +6,7 @@ on:
     paths:
       - "App.tsx"
       - "src/**"
+      - "tests/**"
       - "crates/**"
       - "ext/**"
       - "locales/**"

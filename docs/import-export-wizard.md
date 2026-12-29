@@ -272,7 +272,7 @@ flowchart TD
 
 6. **PR 6：导入向导 UI + 端到端测试与视觉验收**
    - 实现导入向导 6 步 UI（文件探测、目标表/新建表、字段映射、冲突与事务选项、Dry-Run 预览、流式进度与错误报告）。
-   - 补充 `App.test.tsx` / 向导交互测试，并在 macOS 上运行 `nsh test --target macos` 验证亮/暗色 Liquid Glass 外观及大文件流式取消场景。
+   - 补充 `tests/` 下的向导交互测试，并在 macOS 上运行 `nsh test --target macos` 验证亮/暗色 Liquid Glass 外观及大文件流式取消场景。
 
 ---
 
