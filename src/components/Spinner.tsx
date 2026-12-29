@@ -91,6 +91,7 @@ export interface RefreshButtonProps {
   variant?: "ghost" | "outline" | "secondary";
   /** Disables the button only when truly unavailable (never while merely spinning). */
   disabled?: boolean;
+  testID?: string;
   class?: string;
 }
 
@@ -189,6 +190,7 @@ export function RefreshButton(props: RefreshButtonProps) {
 
   return (
     <BaseButton
+      testID={props.testID}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onPress={() => {

@@ -1,0 +1,495 @@
+import { Scroll, Text, View, batch, cleanup, computed, effect, platform, signal, untracked } from "nsh";
+import { TitleBar } from "nsh/base";
+import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
+import { t } from "nsh/i18n";
+import {
+  Badge,
+  Button,
+  CopyErrorButton,
+  ErrorBanner,
+  Icon,
+  ModalDialog,
+  Tabs,
+  TextInput,
+} from "../../../components";
+import {
+  type ConnectionConfig,
+  type Dialect,
+  nativeApi,
+} from "../../../lib/native";
+import {
+  connectToConnection,
+  createDefaultConnection,
+  getConnectionById,
+  groups,
+  masterUnlockPrompt,
+  openConnectionInSession,
+  saveConnectionConfig,
+} from "../../../stores/connections";
+import {
+  closeConnectionManager,
+  closeConnectionDialog,
+  connectionDialogState,
+  markWindowFocused,
+} from "../../../stores/workspace";
+import { settings } from "../../../stores/settings";
+import {
+  allocateWorkspaceForConnectionManagerWithMeta,
+  closeExtraWorkspaceSession,
+  getWorkspaceSession,
+} from "../../../stores/workspaceSessions";
+import { ConnectionFormTabs, type ConnectionTab } from "./ConnectionFormTabs";
+import { DIALECTS, DialectPickerStep } from "./DialectPickerStep";
+
+export { MasterUnlockDialog, PasswordPromptDialog } from "./AuthDialogs";
+
+type WizardStep = "pick" | "form";
+
+/**
+ * Navicat-style 2-step New Connection wizard (Step 1: pick database engine, Step 2: form)
+ * and direct edit window for existing connections.
+ */
+export function ConnectionDialog() {
+  const step = signal<WizardStep>("pick");
+  const tab = signal<ConnectionTab>("general");
+  const draft = signal<ConnectionConfig>(createDefaultConnection("postgres"));
+  const dbPassword = signal("");
+  const sshSecret = signal("");
+  const uriInput = signal("");
+  const testing = signal(false);
+  const saving = signal(false);
+  const testResult = signal<{ ok: boolean; message: string } | null>(null);
+  const formError = signal<string | null>(null);
+
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+  });
+
+  effect(() => {
+    const state = connectionDialogState();
+    if (!state.open) return;
+    queueMicrotask(() => {
+      if (disposed || connectionDialogState() !== state) return;
+      batch(() => {
+        testResult.set(null);
+        formError.set(null);
+        uriInput.set("");
+        tab.set("general");
+        dbPassword.set("");
+        sshSecret.set("");
+        if (state.editId) {
+          const existing = untracked(() => getConnectionById(state.editId));
+          if (existing) {
+            draft.set({
+              ...existing,
+              ssl: { ...existing.ssl },
+              ssh: { ...existing.ssh },
+              redis: existing.redis
+                ? { ...existing.redis, nodes: [...(existing.redis.nodes ?? [])] }
+                : { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+              extraParams: { ...(existing.extraParams ?? {}) },
+            });
+            step.set("form");
+            return;
+          }
+        }
+        draft.set(createDefaultConnection("postgres"));
+        step.set("pick");
+      });
+    });
+  });
+
+  const patch = (partial: Partial<ConnectionConfig>) => {
+    draft.update((cur) => ({ ...cur, ...partial }));
+  };
+
+  const selectDialect = (d: Dialect) => {
+    const meta = DIALECTS.find((x) => x.value === d)!;
+    draft.update((cur) => ({
+      ...cur,
+      dialect: d,
+      port: meta.defaultPort,
+      host: d === "sqlite" ? "" : cur.host || "127.0.0.1",
+      username:
+        d === "sqlite" || d === "redis"
+          ? ""
+          : cur.username || meta.defaultUser,
+      database:
+        d === "postgres"
+          ? cur.dialect === "redis" || !cur.database
+            ? "postgres"
+            : cur.database
+          : d === "redis"
+            ? String(cur.redis?.db ?? 0)
+            : d === "sqlite"
+              ? null
+              : cur.dialect === "redis" || cur.database === "postgres"
+                ? null
+                : cur.database,
+      sqlitePath: d === "sqlite" ? cur.sqlitePath || ":memory:" : cur.sqlitePath,
+      redis:
+        cur.redis ?? {
+          mode: "standalone",
+          db: 0,
+          sentinelMasterName: null,
+          nodes: [],
+          keySeparator: ":",
+        },
+    }));
+    if (d === "sqlite" && (tab() === "ssl" || tab() === "ssh")) {
+      tab.set("general");
+    }
+  };
+
+  const handleImportUri = () => {
+    const raw = uriInput().trim();
+    if (!raw) return;
+    try {
+      const parsed = nativeApi.parseUri(raw);
+      const prev = draft();
+      draft.set({
+        ...parsed.config,
+        id: prev.id,
+        aiPolicy: prev.aiPolicy,
+        aiRules: prev.aiRules,
+        readOnly: prev.readOnly,
+        isProduction: prev.isProduction,
+        safeMode: prev.safeMode,
+      });
+      if (parsed.password) dbPassword.set(parsed.password);
+      formError.set(null);
+    } catch (err) {
+      formError.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleTest = async () => {
+    testing.set(true);
+    testResult.set(null);
+    formError.set(null);
+    try {
+      const res = await nativeApi.testConnection(
+        draft(),
+        dbPassword() || null,
+        sshSecret() || null,
+      );
+      testResult.set({
+        ok: true,
+        message: t("connection.test_success", { version: res.version, ms: res.latencyMs }),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes("locked")) {
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "connection-editor",
+          onUnlocked: () => {
+            void handleTest();
+          },
+        });
+        return;
+      }
+      testResult.set({
+        ok: false,
+        message: t("connection.test_failed", { error: msg }),
+      });
+    } finally {
+      testing.set(false);
+    }
+  };
+
+  const handleSave = async () => {
+    const cur = { ...draft() };
+    if (!cur.name.trim()) {
+      cur.name =
+        cur.dialect === "sqlite"
+          ? cur.sqlitePath || "SQLite"
+          : `${cur.dialect}@${cur.host}:${cur.port}`;
+    }
+    saving.set(true);
+    try {
+      const dialogState = connectionDialogState();
+      const isEditing = Boolean(dialogState.editId);
+      const targetSessionId = dialogState.targetSessionId ?? null;
+      const saved = saveConnectionConfig(cur, dbPassword() || null, sshSecret() || null);
+      closeConnectionDialog();
+      if (!isEditing && (saved.dialect === "sqlite" || saved.savePassword)) {
+        if (settings().uiStyle === "navicat") {
+          void connectToConnection(
+            saved.id,
+            dbPassword() || null,
+            sshSecret() || null,
+            { updateActive: true },
+          );
+        } else if (targetSessionId) {
+          const targetSession = getWorkspaceSession(targetSessionId);
+          void openConnectionInSession(
+            targetSession,
+            saved.id,
+            dbPassword() || null,
+            sshSecret() || null,
+          );
+        } else {
+          const { session, createdExtra } = allocateWorkspaceForConnectionManagerWithMeta();
+          void openConnectionInSession(
+            session,
+            saved.id,
+            dbPassword() || null,
+            sshSecret() || null,
+          ).then((ok) => {
+            if (ok) {
+              closeConnectionManager();
+            } else if (createdExtra) {
+              closeExtraWorkspaceSession(session.windowId);
+            }
+          });
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes("locked")) {
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "connection-editor",
+          onUnlocked: () => {
+            void handleSave();
+          },
+        });
+        return;
+      }
+      formError.set(msg);
+    } finally {
+      saving.set(false);
+    }
+  };
+
+  const isEditing = computed(() => Boolean(connectionDialogState().editId));
+  const isSqlite = computed(() => draft().dialect === "sqlite");
+  const selectedMeta = computed(
+    () => DIALECTS.find((d) => d.value === draft().dialect) ?? DIALECTS[0],
+  );
+  const windowTitle = computed(() => {
+    const base = isEditing() ? t("connection.title_edit") : t("connection.title_new");
+    return step() === "form" ? `${base} — ${selectedMeta().label}` : base;
+  });
+
+  const formTabs = () =>
+    isSqlite()
+      ? [
+          { id: "general", label: t("connection.tab_general") },
+          { id: "advanced", label: t("connection.tab_advanced") },
+        ]
+      : [
+          { id: "general", label: t("connection.tab_general") },
+          { id: "ssl", label: t("connection.tab_ssl") },
+          { id: "ssh", label: t("connection.tab_ssh") },
+          { id: "advanced", label: t("connection.tab_advanced") },
+        ];
+
+  const FormBody = () => (
+    <View class="gap-3.5">
+      <If when={step() === "pick"}>
+        <DialectPickerStep
+          selected={draft().dialect}
+          onSelect={selectDialect}
+          onConfirm={(d) => {
+            selectDialect(d);
+            step.set("form");
+          }}
+        />
+      </If>
+
+      <If when={step() === "form"}>
+        <>
+          {/* Quick URI import (for server dialects) */}
+          <If when={!isSqlite()}>
+            <View class="flex-row items-center gap-2">
+              <TextInput
+                value={uriInput()}
+                onChange={(v: string) => uriInput.set(v)}
+                placeholder={t("connection.uri_placeholder")}
+                monospace
+                class="flex-1"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                label={t("connection.parse_uri")}
+                onPress={handleImportUri}
+              />
+            </View>
+          </If>
+
+          <Tabs
+            value={tab()}
+            onChange={(v: string) => tab.set(v as ConnectionTab)}
+            items={formTabs()}
+          />
+
+          <ConnectionFormTabs
+            tab={tab()}
+            draft={draft()}
+            groups={groups()}
+            isSqlite={isSqlite()}
+            dbPassword={dbPassword()}
+            onDbPasswordChange={(v) => dbPassword.set(v)}
+            sshSecret={sshSecret()}
+            onSshSecretChange={(v) => sshSecret.set(v)}
+            patch={patch}
+          />
+
+          <If when={testResult()}>
+            {(res) => (
+              <View
+                class="flex-row items-center gap-2 border border-border bg-card px-3 py-2"
+                style={{ borderRadius: 8, borderCurve: "continuous" }}
+              >
+                <Badge
+                  label={res().ok ? "OK" : "ERR"}
+                  tone={res().ok ? "success" : "danger"}
+                />
+                <Text class="flex-1 text-xs text-foreground">{res().message}</Text>
+                <If when={!res().ok}>
+                  <CopyErrorButton text={res().message} />
+                </If>
+              </View>
+            )}
+          </If>
+
+          <If when={formError()}>
+            {(err) => <ErrorBanner message={err()} variant="box" />}
+          </If>
+        </>
+      </If>
+    </View>
+  );
+
+  const ActionFooter = () => (
+    <View class="flex-1 flex-row items-center justify-between">
+      <View class="flex-row items-center gap-2">
+        <If when={step() === "form" && !isEditing()}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="arrow-left"
+            label={t("common.back")}
+            onPress={() => {
+              testResult.set(null);
+              formError.set(null);
+              step.set("pick");
+            }}
+          />
+        </If>
+        <If when={step() === "form"}>
+          <Button
+            variant="outline"
+            size="sm"
+            busy={testing()}
+            label={testing() ? t("connection.testing") : t("connection.test_connection")}
+            onPress={() => void handleTest()}
+          />
+        </If>
+      </View>
+
+      <View class="flex-row items-center gap-2">
+        <Button variant="outline" size="sm" label={t("common.cancel")} onPress={closeConnectionDialog} />
+        <If when={step() === "pick"}>
+          <Button
+            variant="primary"
+            size="sm"
+            iconRight="arrow-right"
+            label={t("common.next")}
+            onPress={() => step.set("form")}
+          />
+        </If>
+        <If when={step() === "form"}>
+          <Button
+            variant="primary"
+            size="sm"
+            busy={saving()}
+            label={t("common.save")}
+            onPress={() => void handleSave()}
+          />
+        </If>
+      </View>
+    </View>
+  );
+
+  const ConnectionWindowBody = () => {
+    const isMac = platform.os === "macos";
+    return (
+      <View
+        testID="connection-dialog"
+        class={`flex-1 ${isMac ? "bg-transparent" : "bg-background"}`}
+      >
+        <View
+          macos={
+            isMac
+              ? { backdrop: { material: "titlebar", blending: "withinWindow", state: "followsWindowActiveState" } }
+              : undefined
+          }
+          class={`shrink-0 border-b border-hairline ${isMac ? "bg-transparent" : "bg-sidebar"}`}
+        >
+          <TitleBar class="min-h-[44px] flex-row items-center justify-between">
+            <View class="flex-row items-center gap-2 px-3">
+              <Icon name={step() === "form" ? selectedMeta().icon : "database"} size={14} tone="primary" />
+              <Text class="text-[13px] font-semibold text-foreground">{windowTitle()}</Text>
+            </View>
+          </TitleBar>
+        </View>
+
+        <Scroll class="flex-1 bg-background" contentClass="p-5">
+          <FormBody />
+        </Scroll>
+
+        <View class="shrink-0 flex-row items-center border-t border-hairline bg-surface-subtle px-5 py-3">
+          <ActionFooter />
+        </View>
+      </View>
+    );
+  };
+
+  if (desktopAvailable) {
+    const isMac = platform.os === "macos";
+    return (
+      <Window
+        id="connection-editor"
+        kind="normal"
+        open={connectionDialogState().open}
+        onOpenChange={({ open }) => {
+          if (!open) closeConnectionDialog();
+        }}
+        onFocusChange={({ focused }) => {
+          if (focused) markWindowFocused("connection-editor");
+        }}
+        title={windowTitle()}
+        defaultSize={{ width: 660, height: 560 }}
+        minSize={{ width: 560, height: 460 }}
+        defaultPosition="center"
+        titleBar={
+          isMac
+            ? { style: "hidden", height: 44, controlsOffset: { x: 16, y: 15 } }
+            : { style: "default" }
+        }
+        backdrop={isMac ? "sidebar" : "none"}
+        closeOnEscape
+      >
+        <ConnectionWindowBody />
+      </Window>
+    );
+  }
+
+  return (
+    <ModalDialog
+      testID="connection-dialog"
+      open={connectionDialogState().open}
+      onClose={closeConnectionDialog}
+      title={windowTitle()}
+      size="lg"
+      footer={<ActionFooter />}
+    >
+      <FormBody />
+    </ModalDialog>
+  );
+}

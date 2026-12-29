@@ -93,13 +93,18 @@ impl Driver for MySqlDriver {
         let opts = build_mysql_opts(config, secrets, host, port);
 
         let pool = Pool::new(opts);
-        // Verify connectivity eagerly so test-connection reports errors immediately.
+        // Verify connectivity eagerly and detect MariaDB so metadata queries can use server-specific joins.
         let mut conn = pool.get_conn().await.context("MySQL connection failed")?;
-        let _: Option<i64> = conn.query_first("SELECT 1").await?;
+        let ver: Option<String> = conn.query_first("SELECT VERSION()").await?;
+        let is_mariadb = dialect == Dialect::MariaDb
+            || ver
+                .as_deref()
+                .is_some_and(|v| v.to_ascii_lowercase().contains("mariadb"));
         drop(conn);
 
         Ok(Box::new(MySqlSession {
             dialect,
+            is_mariadb,
             pool,
             default_database: config.database.clone(),
             pinned_tx_conn: Arc::new(Mutex::new(None)),
@@ -110,10 +115,34 @@ impl Driver for MySqlDriver {
 
 pub struct MySqlSession {
     dialect: Dialect,
+    is_mariadb: bool,
     pool: Pool,
     default_database: Option<String>,
     pinned_tx_conn: Arc<Mutex<Option<Conn>>>,
     _tunnel: Option<SshTunnel>,
+}
+
+fn check_constraints_query(is_mariadb: bool) -> &'static str {
+    if is_mariadb {
+        // MariaDB allows identical CHECK names on different tables and exposes cc.TABLE_NAME.
+        "SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE \
+         FROM information_schema.TABLE_CONSTRAINTS tc \
+         JOIN information_schema.CHECK_CONSTRAINTS cc \
+           ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA \
+          AND tc.TABLE_NAME = cc.TABLE_NAME \
+          AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME \
+         WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'CHECK' \
+         ORDER BY tc.CONSTRAINT_NAME"
+    } else {
+        // MySQL 8.0.16+ scopes CHECK names per schema and omits TABLE_NAME from CHECK_CONSTRAINTS.
+        "SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE \
+         FROM information_schema.TABLE_CONSTRAINTS tc \
+         JOIN information_schema.CHECK_CONSTRAINTS cc \
+           ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA \
+          AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME \
+         WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'CHECK' \
+         ORDER BY tc.CONSTRAINT_NAME"
+    }
 }
 
 impl MySqlSession {
@@ -553,10 +582,12 @@ impl Session for MySqlSession {
             String,
             Option<String>,
             u32,
+            Option<String>,
+            Option<String>,
         )> = guard
             .conn_mut()
             .exec(
-                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, ORDINAL_POSITION \
+                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, ORDINAL_POSITION, CHARACTER_SET_NAME, COLLATION_NAME \
                  FROM information_schema.COLUMNS \
                  WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
                 (&db, table),
@@ -566,9 +597,10 @@ impl Session for MySqlSession {
         let columns: Vec<ColumnInfo> = col_rows
             .into_iter()
             .map(
-                |(name, data_type, nullable, key, default_value, extra, comment, ordinal)| {
+                |(name, data_type, nullable, key, default_value, extra, comment, ordinal, character_set, collation)| {
                     let (type_base, type_length, type_scale, type_suffix) =
                         navidog_db::split_type_args(&data_type);
+                    let extra_trimmed = extra.trim().to_owned();
                     ColumnInfo {
                         name,
                         data_type,
@@ -578,9 +610,16 @@ impl Session for MySqlSession {
                         type_scale,
                         type_suffix,
                         identity_kind: None,
+                        character_set: character_set.filter(|s| !s.is_empty()),
+                        collation: collation.filter(|s| !s.is_empty()),
+                        extra: if extra_trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(extra_trimmed.clone())
+                        },
                         nullable: nullable.eq_ignore_ascii_case("YES"),
                         primary_key: key.eq_ignore_ascii_case("PRI"),
-                        auto_increment: extra.to_ascii_lowercase().contains("auto_increment"),
+                        auto_increment: extra_trimmed.to_ascii_lowercase().contains("auto_increment"),
                         default_value,
                         comment: comment.filter(|c| !c.is_empty()),
                         ordinal,
@@ -657,10 +696,10 @@ impl Session for MySqlSession {
             entry.ref_columns.push(ref_col);
         }
 
-        let trig_rows: Vec<(String, String, String, String)> = guard
+        let trig_rows: Vec<(String, String, String, String, Option<String>)> = guard
             .conn_mut()
             .exec(
-                "SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT \
+                "SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT, CAST(CREATED AS CHAR) \
                  FROM information_schema.TRIGGERS \
                  WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY TRIGGER_NAME",
                 (&db, table),
@@ -669,12 +708,23 @@ impl Session for MySqlSession {
 
         let triggers = trig_rows
             .into_iter()
-            .map(|(name, timing, event, body)| TriggerInfo {
+            .map(|(name, timing, event, body, created)| TriggerInfo {
                 name,
                 timing,
                 event,
                 body,
+                created: created.filter(|s| !s.is_empty()),
             })
+            .collect();
+
+        // MySQL 8.0.16+ / MariaDB 10.2+ expose CHECK_CONSTRAINTS; gracefully fall back on older servers.
+        let checks: Vec<CheckConstraintInfo> = guard
+            .conn_mut()
+            .exec::<(String, String), _, _>(check_constraints_query(self.is_mariadb), (&db, table))
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, expression)| CheckConstraintInfo { name, expression })
             .collect();
 
         let (engine, collation, comment) = tbl_row.unwrap_or((None, None, None));
@@ -696,7 +746,7 @@ impl Session for MySqlSession {
             columns,
             indexes: idx_map.into_values().collect(),
             foreign_keys: fk_map.into_values().collect(),
-            checks: Vec::<CheckConstraintInfo>::new(),
+            checks,
             triggers,
         })
     }
@@ -1333,5 +1383,13 @@ mod tests {
         assert!(session.ping().await.is_ok());
         let dbs = session.list_databases().await.unwrap();
         assert!(dbs.iter().any(|d| d.name == "navidog_test"));
+    }
+
+    #[test]
+    fn check_constraints_query_scopes_table_name_only_for_mariadb() {
+        let mariadb_sql = check_constraints_query(true);
+        assert!(mariadb_sql.contains("tc.TABLE_NAME = cc.TABLE_NAME"));
+        let mysql_sql = check_constraints_query(false);
+        assert!(!mysql_sql.contains("cc.TABLE_NAME"));
     }
 }

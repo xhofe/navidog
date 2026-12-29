@@ -30,9 +30,11 @@ export {
   DropdownMenu,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownSubmenu,
   type AppMenuItemProps,
   type ContextMenuProps,
   type DropdownMenuProps,
+  type DropdownSubmenuProps,
 } from "./Menu";
 export {
   AppTooltip,
@@ -63,6 +65,12 @@ export {
   type RefreshButtonProps,
   type SpinnerProps,
 } from "./Spinner";
+export {
+  MIN_SWEEP_MS,
+  SWEEP_CYCLE_MS,
+  StatusPillSweep,
+  type StatusPillSweepProps,
+} from "./StatusPillSweep";
 export { NavTree, type NavTreeProps } from "./Tree";
 export { CodeEditor, type CodeEditorProps } from "./CodeEditor";
 export { DockWorkspace, type DockWorkspaceProps } from "./DockWorkspace";
@@ -78,6 +86,7 @@ export {
   DataGrid,
   type CopyFormat,
   type DataGridProps,
+  type DataGridToolbarSlotContext,
   type DatasetMutationSummary,
 } from "./DataGrid";
 export {

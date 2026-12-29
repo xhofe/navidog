@@ -2,7 +2,13 @@ import { signal, Storage, type Point } from "nsh";
 import type { DockAreaLayout, DockNode, DockRegion } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { hydrateTableFilters } from "../features/table-viewer/filterStore";
+import { nativeApi } from "../lib/native";
+import { hydrateTableFilters } from "../features/shared/table-viewer/filterStore";
+import {
+  hydrateDefaultQuerySqls,
+  pushClosedQueryTab,
+} from "../features/shared/query/queryDraftStore";
+import { settings } from "./settings";
 import { animatePanelLayout } from "../theme/motion";
 
 /** Brings an already-open secondary window to the front and focuses it. */
@@ -17,6 +23,26 @@ function raiseOpenWindow(id: string): void {
 /** Brings the main workspace window to the front and focuses it. */
 export function raiseMainWindow(): void {
   raiseOpenWindow("main");
+}
+
+export const mainWindowOpen = signal<boolean>(!desktopAvailable || nativeApi.hasReloadSnapshot());
+export const connectionManagerOpen = signal<boolean>(false);
+
+/** Opens (if closed) and focuses the main workspace window. */
+export function openMainWindow(): void {
+  mainWindowOpen.set(true);
+  raiseMainWindow();
+}
+
+/** Opens (if closed) and focuses the standalone Connection Manager window. */
+export function openConnectionManager(): void {
+  connectionManagerOpen.set(true);
+  raiseOpenWindow("connection-manager");
+}
+
+/** Hides/closes the standalone Connection Manager window. */
+export function closeConnectionManager(): void {
+  connectionManagerOpen.set(false);
 }
 
 export type WorkspaceTabKind =
@@ -50,10 +76,14 @@ export interface WorkspaceTab {
   objectName?: string;
   objectKind?: ObjectCategoryKind;
   dirty?: boolean;
+  /** Unpinned VS Code-style preview tab (italic title; replaced by next preview open). */
+  preview?: boolean;
   /** Saved `.sql` file name under `profiles/<conn>/<db>[/<schema>]/<name>.sql` for query tabs. */
   savedQueryName?: string | null;
   /** SQL last written to that file. The draft in `initialSql` can diverge while the tab is dirty. */
   savedSql?: string;
+  /** True for the primary scratchpad SQL tab that persists its SQL per connection/database. */
+  isDefaultQuery?: boolean;
   /** Optional initial or draft SQL for query tabs or object designer tabs. */
   initialSql?: string;
   /** Transient flag: auto-run once on mount if the SQL is classified read-only. */
@@ -99,6 +129,8 @@ export const INSPECTOR_PANEL_ID = "__inspector__";
 export const AI_PANEL_ID = "__ai__";
 /** Pinned Navicat-style Objects home tab in the center workspace. */
 export const OBJECTS_HOME_TAB_ID = "__objects__";
+/** Active category shown inside the Navicat Objects home tab and TitleBar switcher. */
+export const activeObjectCategory = signal<ObjectCategoryKind>("table");
 
 export const DOCK_UTILITY_PANEL_IDS = new Set<string>([
   NAVIGATOR_PANEL_ID,
@@ -116,7 +148,7 @@ export function createDefaultDockLayout(): DockAreaLayout {
   return {
     left: {
       layout: { type: "tabs", id: 10, panels: [NAVIGATOR_PANEL_ID], activeIndex: 0 },
-      size: 244,
+      size: 324,
       open: true,
       collapsible: true,
     },
@@ -124,7 +156,7 @@ export function createDefaultDockLayout(): DockAreaLayout {
       type: "split",
       id: 1,
       axis: "horizontal",
-      children: [{ type: "tabs", id: 2, panels: [OBJECTS_HOME_TAB_ID], activeIndex: 0 }],
+      children: [{ type: "tabs", id: 2, panels: [], activeIndex: 0 }],
     },
     right: {
       layout: {
@@ -149,14 +181,14 @@ export interface DetachedTabWindow {
   position?: Point | null;
 }
 
-/** Reserve window slots for main, settings, and connection-editor under `nsh.json` max=16. */
+/** Reserve window slots for main, connection-manager, settings, and connection-editor under `nsh.json` max=16. */
 export const MAX_DETACHED_TAB_WINDOWS = 12;
 
 export const dockLayout = signal<DockAreaLayout>(createDefaultDockLayout());
 export const tabsById = signal<Record<string, WorkspaceTab>>({});
 export const detachedWindows = signal<DetachedTabWindow[]>([]);
 export const lastFocusedWindowId = signal<string>("main");
-export const activeTabId = signal<string | null>(OBJECTS_HOME_TAB_ID);
+export const activeTabId = signal<string | null>(null);
 
 /** Records the most recently focused non-modal app window for modal dialog parenting. */
 export function markWindowFocused(windowId: string): void {
@@ -178,6 +210,9 @@ export function resolveActiveParentWindowId(explicitParent?: string): string {
     if (connectionDialogState().open && Window.get("connection-editor")?.state()?.focused) {
       return "connection-editor";
     }
+    if (connectionManagerOpen() && Window.get("connection-manager")?.state()?.focused) {
+      return "connection-manager";
+    }
     if (settingsOpen() && Window.get("settings")?.state()?.focused) {
       return "settings";
     }
@@ -187,14 +222,15 @@ export function resolveActiveParentWindowId(explicitParent?: string): string {
   }
   const last = lastFocusedWindowId();
   if (last === "connection-editor" && connectionDialogState().open) return last;
+  if (last === "connection-manager" && connectionManagerOpen()) return last;
   if (last === "settings" && settingsOpen()) return last;
   if (detachedWindows().some((w) => w.windowId === last)) return last;
-  if (last === "main") return "main";
+  if (last === "main" && mainWindowOpen()) return "main";
   if (connectionDialogState().open) return "connection-editor";
+  if (connectionManagerOpen()) return "connection-manager";
   if (settingsOpen()) return "settings";
   return "main";
 }
-export const activeObjectCategory = signal<ObjectCategoryKind>("table");
 export const inspectorTarget = signal<InspectorTarget | null>(null);
 export const statusInfo = signal<StatusInfo>({});
 
@@ -204,19 +240,43 @@ export const settingsInitialTab = signal<SettingsTabId>("general");
 export const settingsRequestNonce = signal(0);
 export const commandPaletteOpen = signal(false);
 export const quickOpenOpen = signal(false);
-export const connectionDialogState = signal<{ open: boolean; editId?: string | null }>({
+export const commandLoggerOpen = signal(false);
+export const connectionDialogState = signal<{
+  open: boolean;
+  editId?: string | null;
+  /** Originating workspace window ID when launched from a workspace's Open Connection picker. */
+  targetSessionId?: string | null;
+}>({
   open: false,
   editId: null,
+  targetSessionId: null,
 });
 
 /** Tabs a close command will drop once the user discards unsaved edits. */
 export interface PendingTabClose {
   ids: string[];
+  /** Optional display titles for tabs living in extra workspaces or background DB snapshots. */
+  titles?: Record<string, string>;
   /** Panel to focus after the close, when the command asked for one. */
   focusId?: string;
+  /** Optional custom confirm callback for extra-session tabs, windows, rail DB closes, or moves. */
+  onConfirm?: () => void;
 }
 
 export const pendingTabClose = signal<PendingTabClose | null>(null);
+
+export interface ExtraSessionWorkspaceBridge {
+  updateTab: (tabId: string, patch: Partial<WorkspaceTab>) => boolean;
+  isTabVisible: (tabId: string) => boolean;
+  getFocusedActiveTabId: () => string | null;
+}
+
+let extraSessionBridge: ExtraSessionWorkspaceBridge | null = null;
+
+/** Registered once by `workspaceSessions.ts` to avoid circular imports while keeping tab helpers multi-window aware. */
+export function registerExtraSessionWorkspaceBridge(bridge: ExtraSessionWorkspaceBridge): void {
+  extraSessionBridge = bridge;
+}
 
 /** Tabs closed by `closeWorkspaceTab` during this turn. Nested dock echoes must not prompt. */
 let forcedTabCloses: Set<string> | null = null;
@@ -226,7 +286,6 @@ interface PersistedWorkspace {
   tabs: Record<string, WorkspaceTab>;
   detachedTabIds?: string[];
   activeTabId: string | null;
-  activeObjectCategory: ObjectCategoryKind;
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -242,7 +301,6 @@ export function scheduleWorkspacePersist(): void {
       tabs: tabsById(),
       detachedTabIds: detachedWindows().map((w) => w.tabId),
       activeTabId: activeTabId(),
-      activeObjectCategory: activeObjectCategory(),
     };
     void Storage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(payload));
   }, 200);
@@ -258,7 +316,7 @@ function sanitizeNode(node: DockNode, validIds: Set<string>, seen: Set<string>):
     const panels: string[] = [];
     for (const id of node.panels) {
       if (seen.has(id)) continue;
-      if (id === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(id) || validIds.has(id)) {
+      if (isDockUtilityPanel(id) || validIds.has(id)) {
         seen.add(id);
         panels.push(id);
       }
@@ -321,6 +379,31 @@ function focusExistingPanel(node: DockNode, panelId: string): { node: DockNode; 
   return { node: { ...node, children }, found };
 }
 
+function replacePanelInNode(
+  node: DockNode,
+  oldPanelId: string,
+  newPanelId: string,
+  activate = true,
+): { node: DockNode; replaced: boolean } {
+  if (node.type === "tabs") {
+    const idx = node.panels.indexOf(oldPanelId);
+    if (idx < 0) return { node, replaced: false };
+    const panels = node.panels.map((id, i) => (i === idx ? newPanelId : id));
+    return {
+      node: { ...node, panels, activeIndex: activate ? idx : (node.activeIndex ?? 0) },
+      replaced: true,
+    };
+  }
+  let replaced = false;
+  const children = node.children.map((child) => {
+    if (replaced) return child;
+    const res = replacePanelInNode(child, oldPanelId, newPanelId, activate);
+    if (res.replaced) replaced = true;
+    return res.node;
+  });
+  return { node: { ...node, children }, replaced };
+}
+
 function removePanelFromNode(node: DockNode, panelId: string): DockNode {
   if (node.type === "tabs") {
     const idx = node.panels.indexOf(panelId);
@@ -339,26 +422,6 @@ function removePanelFromNode(node: DockNode, panelId: string): DockNode {
     return { ...rest, children };
   }
   return { ...node, children };
-}
-
-function ensureObjectsTabInCenter(node: DockNode): DockNode {
-  const existing = collectPanelIds(node);
-  if (existing.includes(OBJECTS_HOME_TAB_ID)) return node;
-  if (node.type === "tabs") {
-    return { ...node, panels: [OBJECTS_HOME_TAB_ID, ...node.panels], activeIndex: 0 };
-  }
-  if (node.children.length === 0) {
-    return {
-      ...node,
-      children: [{ type: "tabs", id: 2, panels: [OBJECTS_HOME_TAB_ID], activeIndex: 0 }],
-    };
-  }
-  return {
-    ...node,
-    children: node.children.map((child, idx) =>
-      idx === 0 ? ensureObjectsTabInCenter(child) : child,
-    ),
-  };
 }
 
 function findTabsNodeContaining(node: DockNode, panelId: string): Extract<DockNode, { type: "tabs" }> | null {
@@ -402,7 +465,7 @@ export function syncActiveTabToMainDock(): void {
   if (centerActive && !isDockUtilityPanel(centerActive)) {
     activeTabId.set(centerActive);
   } else {
-    activeTabId.set(OBJECTS_HOME_TAB_ID);
+    activeTabId.set(null);
   }
 }
 
@@ -453,7 +516,7 @@ export function isPanelInSideDock(layout: DockAreaLayout, panelId: string): bool
 
 function sanitizeLayout(raw: DockAreaLayout, validIds: Set<string>): DockAreaLayout {
   const seen = new Set<string>();
-  const center = ensureObjectsTabInCenter(sanitizeNode(raw.center, validIds, seen));
+  const center = sanitizeNode(raw.center, validIds, seen);
   let left: DockRegion | null | undefined = raw.left
     ? { ...raw.left, layout: sanitizeNode(raw.left.layout, validIds, seen) }
     : null;
@@ -491,11 +554,18 @@ function sanitizeLayout(raw: DockAreaLayout, validIds: Set<string>): DockAreaLay
 
 /** Query drafts survive restart. Grid and designer edits do not, so only queries stay dirty. */
 function restoredTab(tab: WorkspaceTab): WorkspaceTab {
-  if (tab.kind !== "query") return { ...tab, dirty: false };
+  if (tab.kind !== "query") {
+    if (tab.kind === "table" && tab.objectName) {
+      return { ...tab, title: tab.objectName, dirty: false };
+    }
+    return { ...tab, dirty: false };
+  }
+  if (!tab.savedQueryName) {
+    return { ...tab, dirty: false };
+  }
   const draft = tab.initialSql ?? "";
-  const dirty = !tab.savedQueryName
-    ? draft.trim().length > 0
-    : typeof tab.savedSql === "string"
+  const dirty =
+    typeof tab.savedSql === "string"
       ? draft !== tab.savedSql
       : Boolean(tab.dirty);
   return { ...tab, dirty };
@@ -509,13 +579,20 @@ export async function hydrateWorkspace(): Promise<void> {
     const [raw] = await Promise.all([
       Storage.getItem(WORKSPACE_STORAGE_KEY),
       hydrateTableFilters(),
+      hydrateDefaultQuerySqls(),
     ]);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
     const restoredTabs: Record<string, WorkspaceTab> = {};
     if (parsed.tabs && typeof parsed.tabs === "object") {
       for (const [id, tab] of Object.entries(parsed.tabs)) {
-        if (tab && typeof tab === "object" && typeof tab.id === "string" && typeof tab.kind === "string") {
+        if (
+          tab &&
+          typeof tab === "object" &&
+          typeof tab.id === "string" &&
+          typeof tab.kind === "string" &&
+          (tab.kind as string) !== "objects"
+        ) {
           restoredTabs[id] = restoredTab(tab);
         }
       }
@@ -524,10 +601,9 @@ export async function hydrateWorkspace(): Promise<void> {
     tabsById.set(restoredTabs);
 
     const restoredActiveId =
-      parsed.activeTabId &&
-      (parsed.activeTabId === OBJECTS_HOME_TAB_ID || validIds.has(parsed.activeTabId))
+      parsed.activeTabId && validIds.has(parsed.activeTabId)
         ? parsed.activeTabId
-        : OBJECTS_HOME_TAB_ID;
+        : (Object.keys(restoredTabs)[0] ?? null);
 
     if (parsed.layout && parsed.layout.center) {
       let sanitized = sanitizeLayout(parsed.layout, validIds);
@@ -543,14 +619,13 @@ export async function hydrateWorkspace(): Promise<void> {
         }
       }
       // Keep the dock's activeIndex consistent with the restored activeTabId.
-      const focused = focusExistingPanel(sanitized.center, restoredActiveId);
-      if (focused.found) {
-        sanitized = { ...sanitized, center: focused.node };
+      if (restoredActiveId) {
+        const focused = focusExistingPanel(sanitized.center, restoredActiveId);
+        if (focused.found) {
+          sanitized = { ...sanitized, center: focused.node };
+        }
       }
       dockLayout.set(sanitized);
-    }
-    if (parsed.activeObjectCategory) {
-      activeObjectCategory.set(parsed.activeObjectCategory);
     }
     activeTabId.set(restoredActiveId);
   } catch {
@@ -574,11 +649,63 @@ export function isTabDetached(tabId: string): boolean {
   return detachedWindows().some((w) => w.tabId === tabId);
 }
 
-/** Returns true if `tabId` is currently visible in any split tab group, detached window, or active. */
+/** Returns true if `tabId` is currently visible in any split tab group, extra workspace, detached window, or active. */
 export function isWorkspaceTabVisible(tabId: string): boolean {
   if (activeTabId() === tabId) return true;
   if (isTabDetached(tabId)) return true;
-  return isPanelActiveInNode(dockLayout().center, tabId);
+  if (isPanelActiveInNode(dockLayout().center, tabId)) return true;
+  return extraSessionBridge?.isTabVisible(tabId) ?? false;
+}
+
+function ensureObjectsTabInCenter(node: DockNode): DockNode {
+  const existing = collectPanelIds(node);
+  if (existing.includes(OBJECTS_HOME_TAB_ID)) return node;
+  if (node.type === "tabs") {
+    const hasPanels = node.panels.length > 0;
+    const prevActive = node.activeIndex ?? 0;
+    return {
+      ...node,
+      panels: [OBJECTS_HOME_TAB_ID, ...node.panels],
+      activeIndex: hasPanels ? prevActive + 1 : 0,
+    };
+  }
+  if (node.children.length === 0) {
+    return {
+      ...node,
+      children: [{ type: "tabs", id: 2, panels: [OBJECTS_HOME_TAB_ID], activeIndex: 0 }],
+    };
+  }
+  return {
+    ...node,
+    children: [ensureObjectsTabInCenter(node.children[0]), ...node.children.slice(1)],
+  };
+}
+
+/** Ensures the pinned Navicat Objects home tab exists in the main workspace dock center. */
+export function ensureObjectsHomeTabInMain(): void {
+  dockLayout.update((layout) => ({
+    ...layout,
+    center: ensureObjectsTabInCenter(layout.center),
+  }));
+  if (!activeTabId()) {
+    activeTabId.set(OBJECTS_HOME_TAB_ID);
+  }
+  scheduleWorkspacePersist();
+}
+
+/** Removes the Navicat Objects home tab from the main workspace dock center (used in TablePlus mode). */
+export function removeObjectsHomeTabFromMain(): void {
+  dockLayout.update((layout) => ({
+    ...layout,
+    center: removePanelFromNode(layout.center, OBJECTS_HOME_TAB_ID),
+  }));
+  if (activeTabId() === OBJECTS_HOME_TAB_ID) {
+    const remaining = collectPanelIds(dockLayout().center).filter(
+      (id) => id !== OBJECTS_HOME_TAB_ID && !isDockUtilityPanel(id),
+    );
+    activeTabId.set(remaining[remaining.length - 1] ?? null);
+  }
+  scheduleWorkspacePersist();
 }
 
 /** Focuses the pinned Navicat-style Objects home tab and optionally switches its category. */
@@ -593,16 +720,73 @@ export function focusObjectsTab(category?: ObjectCategoryKind): void {
   scheduleWorkspacePersist();
 }
 
+/** Promotes an unpinned preview tab to a fixed tab. */
+export function pinWorkspaceTab(tabId: string): void {
+  const existing = tabsById()[tabId];
+  if (!existing || !existing.preview) return;
+  updateWorkspaceTab(tabId, { preview: false });
+}
+
+function findCleanPreviewPanelId(
+  center: DockNode,
+  tabs: Record<string, WorkspaceTab>,
+  excludeId?: string,
+): string | null {
+  for (const id of collectPanelIds(center)) {
+    if (
+      id === excludeId ||
+      id === OBJECTS_HOME_TAB_ID ||
+      isDockUtilityPanel(id) ||
+      isTabDetached(id)
+    ) {
+      continue;
+    }
+    const existing = tabs[id];
+    if (existing?.preview && !existing.dirty) return id;
+  }
+  return null;
+}
+
 /** Opens a workspace tab (focuses its dock tab or detached window if it already exists). */
 export function openWorkspaceTab(tab: WorkspaceTab): void {
-  tabsById.update((map) => ({ ...map, [tab.id]: tab }));
+  const existing = tabsById()[tab.id];
+  const nextTab: WorkspaceTab = existing
+    ? { ...existing, ...tab, preview: existing.preview ? Boolean(tab.preview) : false }
+    : { ...tab, preview: Boolean(tab.preview) };
+
   const detached = detachedWindows().find((w) => w.tabId === tab.id);
   if (detached) {
+    tabsById.update((map) => ({ ...map, [tab.id]: { ...nextTab, preview: false } }));
     activeTabId.set(tab.id);
     raiseOpenWindow(detached.windowId);
     scheduleWorkspacePersist();
     return;
   }
+
+  const previewToReplace =
+    !existing && nextTab.preview
+      ? findCleanPreviewPanelId(dockLayout().center, tabsById(), tab.id)
+      : null;
+
+  if (previewToReplace) {
+    withForcedTabClose(previewToReplace, () => {
+      tabsById.update((map) => {
+        const next = { ...map, [tab.id]: nextTab };
+        delete next[previewToReplace];
+        return next;
+      });
+      dockLayout.update((layout) => {
+        const replaced = replacePanelInNode(layout.center, previewToReplace, tab.id, true);
+        if (replaced.replaced) return { ...layout, center: replaced.node };
+        return { ...layout, center: insertPanelIntoNode(layout.center, tab.id, true).node };
+      });
+    });
+    activeTabId.set(tab.id);
+    scheduleWorkspacePersist();
+    return;
+  }
+
+  tabsById.update((map) => ({ ...map, [tab.id]: nextTab }));
   dockLayout.update((layout) => {
     const focused = focusExistingPanel(layout.center, tab.id);
     if (focused.found) {
@@ -669,6 +853,7 @@ export function detachWorkspaceTab(tabId: string, screenPoint?: Point | null): b
   }
 
   flushQueryDraftForTab(tabId);
+  pinWorkspaceTab(tabId);
 
   const windowId = makeDetachedWindowId(tabId);
   // Register as detached BEFORE updating dockLayout so any synchronous onPanelRemove ignores it.
@@ -681,7 +866,7 @@ export function detachWorkspaceTab(tabId: string, screenPoint?: Point | null): b
   withForcedTabClose(tabId, () => {
     dockLayout.update((layout) => ({
       ...layout,
-      center: ensureObjectsTabInCenter(removePanelFromNode(layout.center, tabId)),
+      center: removePanelFromNode(layout.center, tabId),
       left: layout.left ? { ...layout.left, layout: removePanelFromNode(layout.left.layout, tabId) } : null,
       right: layout.right ? { ...layout.right, layout: removePanelFromNode(layout.right.layout, tabId) } : null,
       bottom: layout.bottom ? { ...layout.bottom, layout: removePanelFromNode(layout.bottom.layout, tabId) } : null,
@@ -722,22 +907,29 @@ export function reattachWorkspaceTab(tabId: string): boolean {
   return true;
 }
 
-/** Updates fields of an existing workspace tab (no-op if unchanged, preventing reactive churn). */
+/** Updates fields of an existing workspace tab across main or extra workspace sessions (no-op guarded). */
 export function updateWorkspaceTab(tabId: string, patch: Partial<WorkspaceTab>): void {
+  let foundInMain = false;
   let changed = false;
   tabsById.update((map) => {
     const existing = map[tabId];
     if (!existing) return map;
-    for (const key of Object.keys(patch) as Array<keyof WorkspaceTab>) {
-      if (existing[key] !== patch[key]) {
+    foundInMain = true;
+    const effectivePatch = patch.dirty && existing.preview ? { ...patch, preview: false } : patch;
+    for (const key of Object.keys(effectivePatch) as Array<keyof WorkspaceTab>) {
+      if (existing[key] !== effectivePatch[key]) {
         changed = true;
         break;
       }
     }
     if (!changed) return map;
-    return { ...map, [tabId]: { ...existing, ...patch } };
+    return { ...map, [tabId]: { ...existing, ...effectivePatch } };
   });
-  if (changed) scheduleWorkspacePersist();
+  if (foundInMain) {
+    if (changed) scheduleWorkspacePersist();
+    return;
+  }
+  extraSessionBridge?.updateTab(tabId, patch);
 }
 
 function isTabCloseForced(tabId: string): boolean {
@@ -802,10 +994,6 @@ function queueDirtyTabClose(
 }
 
 function focusWorkspacePanel(focusId: string): void {
-  if (focusId === OBJECTS_HOME_TAB_ID) {
-    focusObjectsTab();
-    return;
-  }
   const focused = focusExistingPanel(dockLayout().center, focusId);
   if (!focused.found) return;
   dockLayout.update((layout) => ({
@@ -848,10 +1036,38 @@ export function requestCloseWorkspaceTab(tabId: string): void {
   promptOrClose([tabId]);
 }
 
+/**
+ * Runs `onProceed` immediately when `dirtyTabs` is empty; otherwise opens the
+ * shared unsaved-changes confirmation dialog and runs `onProceed` only if confirmed.
+ */
+export function requestGuardedDirtyAction(
+  dirtyTabs: WorkspaceTab[],
+  onProceed: () => void,
+): void {
+  if (dirtyTabs.length === 0) {
+    onProceed();
+    return;
+  }
+  const ids: string[] = [];
+  const titles: Record<string, string> = {};
+  for (const tab of dirtyTabs) {
+    if (!ids.includes(tab.id)) {
+      ids.push(tab.id);
+      titles[tab.id] = tab.title;
+    }
+  }
+  openMainWindow();
+  pendingTabClose.set({ ids, titles, onConfirm: onProceed });
+}
+
 export function confirmPendingTabClose(): void {
   const pending = pendingTabClose();
   if (!pending) return;
   pendingTabClose.set(null);
+  if (pending.onConfirm) {
+    pending.onConfirm();
+    return;
+  }
   for (const id of pending.ids) closeWorkspaceTab(id);
   if (pending.focusId) focusWorkspacePanel(pending.focusId);
 }
@@ -874,6 +1090,22 @@ export function handleWorkspacePanelRemoved(panelId: string): void {
 
 export function closeWorkspaceTab(tabId: string): void {
   if (tabId === OBJECTS_HOME_TAB_ID || isDockUtilityPanel(tabId)) return;
+  flushQueryDraftForTab(tabId);
+  const closingTab = tabsById()[tabId];
+  if (
+    closingTab &&
+    closingTab.kind === "query" &&
+    !closingTab.savedQueryName &&
+    !closingTab.isDefaultQuery &&
+    (closingTab.initialSql ?? "").trim().length > 0
+  ) {
+    pushClosedQueryTab({
+      connectionId: closingTab.connectionId,
+      database: closingTab.database,
+      schema: closingTab.schema,
+      sql: closingTab.initialSql ?? "",
+    });
+  }
   withForcedTabClose(tabId, () => {
     const closingWindow = detachedWindows().find((w) => w.tabId === tabId);
     detachedWindows.update((list) =>
@@ -884,7 +1116,7 @@ export function closeWorkspaceTab(tabId: string): void {
     }
     dockLayout.update((layout) => ({
       ...layout,
-      center: ensureObjectsTabInCenter(removePanelFromNode(layout.center, tabId)),
+      center: removePanelFromNode(layout.center, tabId),
       left: layout.left ? { ...layout.left, layout: removePanelFromNode(layout.left.layout, tabId) } : null,
       right: layout.right ? { ...layout.right, layout: removePanelFromNode(layout.right.layout, tabId) } : null,
       bottom: layout.bottom ? { ...layout.bottom, layout: removePanelFromNode(layout.bottom.layout, tabId) } : null,
@@ -897,7 +1129,7 @@ export function closeWorkspaceTab(tabId: string): void {
     });
     const remaining = collectPanelIds(dockLayout().center).filter((id) => !isDockUtilityPanel(id));
     if (activeTabId() === tabId) {
-      activeTabId.set(remaining.length > 0 ? remaining[remaining.length - 1] : OBJECTS_HOME_TAB_ID);
+      activeTabId.set(remaining.length > 0 ? remaining[remaining.length - 1] : null);
     }
     scheduleWorkspacePersist();
   });
@@ -911,17 +1143,21 @@ export function closeOtherWorkspaceTabs(keepId: string): void {
 }
 
 export function closeAllWorkspaceTabs(): void {
-  promptOrClose(documentTabIds(), OBJECTS_HOME_TAB_ID);
+  promptOrClose(documentTabIds(), undefined);
 }
 
 export function duplicateWorkspaceTab(tabId: string): void {
   const src = tabsById()[tabId];
   if (!src) return;
+  flushQueryDraftForTab(tabId);
+  const latest = tabsById()[tabId] ?? src;
   openWorkspaceTab({
-    ...src,
-    id: `${src.kind}:${Date.now()}`,
+    ...latest,
+    id: `${latest.kind}:${Date.now()}`,
+    preview: false,
+    isDefaultQuery: false,
     // Table and designer dirtiness lives in the view, which the copy does not share.
-    dirty: src.kind === "query" ? src.dirty : false,
+    dirty: latest.kind === "query" && Boolean(latest.savedQueryName) ? latest.dirty : false,
   });
 }
 
@@ -1081,14 +1317,15 @@ export function resetDockLayout(): void {
   animatePanelLayout();
   const detachedIds = new Set(detachedWindows().map((w) => w.tabId));
   const openTabIds = Object.keys(tabsById()).filter((id) => !detachedIds.has(id));
-  const centerPanels = [OBJECTS_HOME_TAB_ID, ...openTabIds];
+  const isNavicat = settings().uiStyle === "navicat";
+  const centerPanels = isNavicat ? [OBJECTS_HOME_TAB_ID, ...openTabIds] : [...openTabIds];
   const curActive = activeTabId();
   const activeIdx = curActive ? Math.max(0, centerPanels.indexOf(curActive)) : 0;
 
   dockLayout.set({
     left: {
       layout: { type: "tabs", id: 10, panels: [NAVIGATOR_PANEL_ID], activeIndex: 0 },
-      size: 244,
+      size: isNavicat ? 244 : 324,
       open: true,
       collapsible: true,
     },
@@ -1139,24 +1376,38 @@ export function flushQueryDraftForTab(tabId: string): void {
   queryBridges.get(tabId)?.flushDraft?.();
 }
 
+export function flushAllQueryDrafts(): void {
+  for (const bridge of queryBridges.values()) {
+    bridge.flushDraft?.();
+  }
+}
+
+export function getQueryBridge(tabId: string): ActiveQueryBridge | null {
+  return queryBridges.get(tabId) ?? null;
+}
+
 export function getActiveQueryBridge(): ActiveQueryBridge | null {
-  const curId = activeTabId();
+  const curId = extraSessionBridge?.getFocusedActiveTabId() ?? activeTabId();
   if (curId && queryBridges.has(curId)) {
     return queryBridges.get(curId)!;
   }
   return null;
 }
 
-export function openNewConnectionDialog(): void {
-  connectionDialogState.set({ open: true, editId: null });
+export function openNewConnectionDialog(targetSessionId?: string | null): void {
+  connectionDialogState.set({
+    open: true,
+    editId: null,
+    targetSessionId: targetSessionId ?? null,
+  });
   raiseOpenWindow("connection-editor");
 }
 
 export function openEditConnectionDialog(id: string): void {
-  connectionDialogState.set({ open: true, editId: id });
+  connectionDialogState.set({ open: true, editId: id, targetSessionId: null });
   raiseOpenWindow("connection-editor");
 }
 
 export function closeConnectionDialog(): void {
-  connectionDialogState.set({ open: false, editId: null });
+  connectionDialogState.set({ open: false, editId: null, targetSessionId: null });
 }

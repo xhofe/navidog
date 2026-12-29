@@ -119,6 +119,9 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
                 type_scale,
                 type_suffix,
                 identity_kind: None,
+                character_set: None,
+                collation: None,
+                extra: None,
                 nullable: notnull == 0 && pk == 0,
                 primary_key: pk > 0,
                 auto_increment: false,
@@ -144,6 +147,7 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
             for col in &mut columns {
                 if col.primary_key && col.data_type.eq_ignore_ascii_case("INTEGER") {
                     col.auto_increment = true;
+                    col.extra = Some("AUTOINCREMENT".to_owned());
                 }
             }
         }
@@ -217,6 +221,7 @@ fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> 
                 timing: String::new(),
                 event: String::new(),
                 body,
+                created: None,
             });
         }
     }
@@ -379,7 +384,32 @@ impl Session for SqliteSession {
                 [obj_type, &name],
                 |r| r.get(0),
             )?;
-            Ok(sql.unwrap_or_default())
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(stmt) = sql.filter(|s| !s.trim().is_empty()) {
+                let trimmed = stmt.trim_end();
+                parts.push(if trimmed.ends_with(';') {
+                    trimmed.to_owned()
+                } else {
+                    format!("{trimmed};")
+                });
+            }
+            if kind == ObjectKind::Table {
+                let mut idx_stmt = conn.prepare(&format!(
+                    "SELECT sql FROM {sc_q}.sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name"
+                ))?;
+                let idx_rows = idx_stmt.query_map([&name], |r| r.get::<_, String>(0))?;
+                for idx_sql in idx_rows.flatten() {
+                    let trimmed = idx_sql.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(if trimmed.ends_with(';') {
+                            trimmed.to_owned()
+                        } else {
+                            format!("{trimmed};")
+                        });
+                    }
+                }
+            }
+            Ok(parts.join("\n\n"))
         })
         .await
     }

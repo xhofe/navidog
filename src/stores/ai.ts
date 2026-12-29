@@ -1093,11 +1093,13 @@ export function applyAiSqlToQuery(sql: string): void {
   openWorkspaceTab({
     id: `query:ai:${Date.now()}`,
     kind: "query",
-    title: t("query.untitled"),
+    title: t("query.tab_title"),
     connectionId: target.connectionId,
     database: target.database,
     schema: target.schema,
     initialSql: trimmed,
+    isDefaultQuery: false,
+    dirty: false,
   });
 }
 
@@ -1119,11 +1121,13 @@ export function runAiSqlInNewTab(sql: string): void {
   openWorkspaceTab({
     id: `query:ai-run:${Date.now()}`,
     kind: "query",
-    title: t("query.untitled"),
+    title: t("query.tab_title"),
     connectionId: target.connectionId,
     database: target.database,
     schema: target.schema,
     initialSql: trimmed,
     autoRunReadOnly: isReadOnly,
+    isDefaultQuery: false,
+    dirty: false,
   });
 }

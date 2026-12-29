@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, effect, signal, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import {
   DataGridOps,
@@ -16,20 +16,16 @@ import {
 } from "../../lib/native";
 import {
   clearRowDetailForTab,
-  inspectorActiveTab,
   isRowDetailOwner,
   openRowDetail,
-  rowDetailTarget,
   updateRowDetailIfOwner,
   type RowDetailTarget,
 } from "../../stores/connections";
 import { settings } from "../../stores/settings";
-import { isInspectorOpen } from "../../stores/workspace";
 import { LoadingOverlay } from "../Badge";
 import { Icon } from "../Icon";
 import { AppTooltip } from "../Overlay";
 import { showColumnHeaderContextMenu, showGridContextMenu } from "./gridContextMenu";
-import { GridToolbar } from "./GridToolbar";
 import {
   classifyColumnType,
   estimateColumnWidth,
@@ -45,6 +41,25 @@ export interface DatasetMutationSummary {
   rev: number;
   rowCount: number;
   pendingChanges: number;
+}
+
+export interface DataGridToolbarSlotContext {
+  rowCount: number;
+  columnCount: number;
+  columns: ResultColumn[];
+  selection: DataTableSelection | null;
+  singleSelectedRow: number | null;
+  rowDetailActive: boolean;
+  editingCell: { row: number; col: number } | null;
+  editable: boolean;
+  canInspect: boolean;
+  canPaste: boolean;
+  onSetNull: (row: number, col: number) => void;
+  onCancelEdit: () => void;
+  onInspect: (row: number, col: number) => void;
+  onOpenRowDetails: (row: number) => void;
+  onPaste: () => void;
+  onCopy: (format: CopyFormat) => void;
 }
 
 export interface DataGridProps {
@@ -75,6 +90,10 @@ export interface DataGridProps {
   /** Optional controlled hidden column names (when omitted, DataGrid manages locally). */
   hiddenColumns?: ReadonlySet<string>;
   onHiddenColumnsChange?: (next: Set<string>) => void;
+  /** Optional imperative cell focus trigger (e.g. from query result search). */
+  focusCell?: { row: number; col: number; seq: number } | null;
+  /** Optional toolbar rendered above the grid (used by Navicat style). */
+  renderToolbar?: (ctx: DataGridToolbarSlotContext) => JSX.Element;
   class?: string;
 }
 
@@ -116,7 +135,7 @@ export function DataGrid(props: DataGridProps) {
   const multiRows = signal<number[]>([]);
   const editingCell = signal<{ row: number; col: number } | null>(null);
 
-  // GPUI-aligned column presentation state: type/comment header lines, freeze, hide, custom order
+  // Column presentation state: type/comment header lines, freeze, hide, custom order
   const showType = signal(true);
   const showComment = signal(true);
   const frozenCols = signal<Set<string>>(new Set());
@@ -450,10 +469,16 @@ export function DataGrid(props: DataGridProps) {
     openRowDetail(detail);
   };
 
-  const isRowDetailActive = () =>
-    isInspectorOpen() &&
-    inspectorActiveTab() === "row" &&
-    rowDetailTarget()?.tabId === scopeId;
+  let lastFocusSeq = 0;
+  effect(() => {
+    const target = props.focusCell;
+    if (!target || target.seq === lastFocusSeq) return;
+    lastFocusSeq = target.seq;
+    const model = modelColumns();
+    const defCol = model.findIndex((entry) => entry.origIdx === target.col);
+    if (defCol < 0) return;
+    tableRef?.select({ row: target.row, column: defCol });
+  });
 
   // Keep the Inspector Row Details tab live-synced while this grid owns it,
   // skipping duplicate snapshot fetches when `selection` and `multiRows` both fire in one click.
@@ -490,27 +515,31 @@ export function DataGrid(props: DataGridProps) {
     clearRowDetailForTab(scopeId);
   });
 
+  const hasAnyVisibleType = () =>
+    showType() && displayColumns().some((entry) => Boolean(entry.col.dataType?.trim()));
+  const hasAnyVisibleComment = () =>
+    showComment() && displayColumns().some((entry) => Boolean(entry.col.comment?.trim()));
+
   return (
     <View class={`flex-1 bg-background ${props.class ?? ""}`}>
-      <GridToolbar
-        rowCount={props.rowCount}
-        columnCount={displayColumns().length}
-        columns={modelColumns().map((d) => d.col)}
-        selection={selection()}
-        singleSelectedRow={singleSelectedRowIndex()}
-        rowDetailActive={isRowDetailActive()}
-        editingCell={editingCell()}
-        editable={Boolean(props.editable)}
-        canInspect={Boolean(props.onInspectCell)}
-        canPaste={Boolean(props.editable && props.datasetId != null)}
-        onSetNull={(r, c) => tableRef?.setCellNull(r, c)}
-        onCancelEdit={() => tableRef?.cancelEdit()}
-        onInspect={(r, c) => props.onInspectCell?.(r, origColIndex(c))}
-        onOpenRowDetails={openRowDetailsForRow}
-        onPaste={() => void pasteMatrixFromClipboard()}
-        onCopy={copySelection}
-      />
-
+      {props.renderToolbar?.({
+        rowCount: props.rowCount,
+        columnCount: displayColumns().length,
+        columns: modelColumns().map((d) => d.col),
+        selection: selection(),
+        singleSelectedRow: singleSelectedRowIndex(),
+        rowDetailActive: rowDetailLinked(),
+        editingCell: editingCell(),
+        editable: Boolean(props.editable),
+        canInspect: Boolean(props.onInspectCell),
+        canPaste: Boolean(props.editable && props.datasetId != null),
+        onSetNull: (r, c) => tableRef?.setCellNull(r, c),
+        onCancelEdit: () => tableRef?.cancelEdit(),
+        onInspect: (r, c) => props.onInspectCell?.(r, origColIndex(c)),
+        onOpenRowDetails: openRowDetailsForRow,
+        onPaste: () => void pasteMatrixFromClipboard(),
+        onCopy: copySelection,
+      })}
       <DataTable
         ref={(r) => {
           tableRef = r;
@@ -521,7 +550,7 @@ export function DataGrid(props: DataGridProps) {
         datasetRev={props.datasetRev ?? 0}
         editable={Boolean(props.editable && props.datasetId != null)}
         rowHeight={26}
-        headerHeight={38}
+        headerHeight={hasAnyVisibleType() || hasAnyVisibleComment() ? 38 : 28}
         fontSize={fontSize()}
         stripe
         rowHeader
@@ -569,14 +598,12 @@ export function DataGrid(props: DataGridProps) {
           const sortInfo = sortLookup().get(header.key);
           const typeVis = classifyColumnType(col?.dataType ?? "");
           const commentText = col?.comment?.trim() || "";
-          const titleLine =
-            !showType() && showComment() && commentText
-              ? `${header.title}  ${commentText}`
-              : header.title;
-          const typeLine = (() => {
-            const ty = col?.dataType ?? "";
-            if (!showComment() || !commentText) return ty;
-            return ty ? `${ty}  ${commentText}` : commentText;
+          const typeText = col?.dataType?.trim() || "";
+          const secondaryText = (() => {
+            if (showType() && typeText) {
+              return showComment() && commentText ? `${typeText}  ${commentText}` : typeText;
+            }
+            return showComment() && commentText ? commentText : "";
           })();
           const flags = [
             col?.primaryKey ? "PK" : null,
@@ -629,7 +656,7 @@ export function DataGrid(props: DataGridProps) {
                       header.selected ? "text-primary" : "text-foreground"
                     }`}
                   >
-                    {titleLine}
+                    {header.title}
                   </Text>
                 </View>
                 <If when={sortInfo && (props.sorts?.length ?? 0) > 1 ? sortInfo : null}>
@@ -643,17 +670,22 @@ export function DataGrid(props: DataGridProps) {
                   )}
                 </If>
               </View>
-              <If when={showType() && Boolean(typeLine)}>
-                <View class="flex-row items-center gap-1 overflow-hidden">
-                  <Icon
-                    name={typeVis.icon}
-                    size={10}
-                    class={typeVis.textClass}
-                  />
-                  <Text class={`truncate font-mono text-[10px] ${typeVis.textClass}`}>
-                    {typeLine}
-                  </Text>
-                </View>
+              <If when={Boolean(secondaryText)}>
+                <If
+                  when={showType() && Boolean(typeText)}
+                  else={
+                    <Text class="truncate text-[10px] font-normal text-muted-foreground">
+                      {secondaryText}
+                    </Text>
+                  }
+                >
+                  <View class="flex-row items-center gap-1 overflow-hidden">
+                    <Icon name={typeVis.icon} size={10} class={typeVis.textClass} />
+                    <Text class={`truncate font-mono text-[10px] ${typeVis.textClass}`}>
+                      {secondaryText}
+                    </Text>
+                  </View>
+                </If>
               </If>
             </View>
           );
@@ -822,6 +854,7 @@ export function DataGrid(props: DataGridProps) {
             onInspectCell: props.onInspectCell
               ? (r, c) => props.onInspectCell?.(r, c)
               : undefined,
+            onOpenRowDetails: openRowDetailsForRow,
             onCopy: copySelection,
             onPaste: () => void pasteMatrixFromClipboard(),
             onInsertRow: props.onInsertRow,

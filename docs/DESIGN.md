@@ -16,7 +16,7 @@ Navidog pairs Navicat's proven database workbench mental model (navigation tree,
 3. **Zero Redundant Single-Panel Chrome.**
    - Never wrap single-panel sidebars (left Connections navigator, right Inspector) in a `DockArea` dock that forces a redundant single-tab header ("连接" / "信息"). Use a native `<ResizablePanelGroup axis="horizontal">` for the 3-pane split and reserve `DockWorkspace` strictly for the multi-tab/drag-split center document area.
 4. **Snug Document Tabs & Continuous Geometry.**
-   - Never reserve oversized fixed truncation widths (`max-w-44`) on document tabs that leave awkward empty gaps before the close icon; truncate text cleanly (`formatTabLabel`) with a compact `size-4` close button tucked directly beside the label inside a `34px` tab bar (`26px` tab pill).
+   - Never reserve oversized fixed truncation widths (`max-w-44`) on document tabs that leave awkward empty gaps before the close icon; truncate text cleanly (`formatTabLabel`) with a compact close button tucked directly beside the label inside a `40px` tab bar (`30px` tab pill) aligned horizontally with the `40px` left sidebar header strip.
    - Use `borderCurve: "continuous"` on cards, pills, dialogs, and toolbar clusters.
 5. **Translucent Hairlines & Calibrated Neutrals.**
    - Prefer low-opacity RGBA hairlines (`hairline`: `rgba(0,0,0,0.075)` light / `rgba(255,255,255,0.08)` dark) and translucency-aware washes (`secondary`, `muted`, `accent`, `sidebar-accent`) over heavy opaque hex borders.
@@ -57,6 +57,7 @@ Every screen's state transitions are verified in both light and dark appearance:
 
 - **AppShell & TitleBar**:
   - Liquid Glass pill cluster hover/active wash (`120ms`).
+  - Connection status pill left-to-right marquee light sweep & luminous bottom comet rail (`StatusPillSweep`, `1150ms` cycle with `850ms` minimum visible sweep, `140ms` fade-in / `240ms` fade-out, static tinted highlight under `reduceMotion()`) while connecting or refreshing metadata.
   - Sidebar (`Cmd+1`) & Inspector (`Cmd+2`) split-pane toggle (`180ms`).
   - Tab active highlight and snug close button hover (`120ms`).
   - Unsaved-tab close confirmation reuses the dialog fade (`160ms`). Cancel leaves the tab; Discard removes it with the existing tab-close layout change.

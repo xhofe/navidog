@@ -136,6 +136,15 @@ pub struct ColumnInfo {
     /// (`"always"` / `"by default"`); `None` for non-identity columns.
     #[serde(default)]
     pub identity_kind: Option<String>,
+    /// Column character set (MySQL/MariaDB), if distinct/applicable.
+    #[serde(default)]
+    pub character_set: Option<String>,
+    /// Column collation (MySQL/MariaDB/PostgreSQL), if applicable.
+    #[serde(default)]
+    pub collation: Option<String>,
+    /// Raw dialect extra modifiers (e.g. `auto_increment`, `on update CURRENT_TIMESTAMP`).
+    #[serde(default)]
+    pub extra: Option<String>,
     pub nullable: bool,
     pub primary_key: bool,
     pub auto_increment: bool,
@@ -288,6 +297,8 @@ pub struct TriggerInfo {
     pub timing: String,
     pub event: String,
     pub body: String,
+    #[serde(default)]
+    pub created: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

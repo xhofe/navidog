@@ -169,6 +169,27 @@ pub enum AiConnectionPolicy {
     Disabled,
 }
 
+/// TablePlus-style interactive query protection level for desktop UI operations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::PropEnum))]
+#[serde(rename_all = "lowercase")]
+pub enum SafeMode {
+    /// Silent Mode — send queries to the server without any warnings.
+    #[default]
+    #[serde(alias = "off")]
+    Silent,
+    /// Alert Mode 1 — warn before sending any query to the server.
+    Alert1,
+    /// Alert Mode 2 — warn before sending queries except SELECT/EXPLAIN/SHOW.
+    #[serde(alias = "confirm")]
+    Alert2,
+    /// Safe Mode 1 — require explicit confirmation before sending any query.
+    Safe1,
+    /// Safe Mode 2 — require explicit confirmation except SELECT/EXPLAIN/SHOW.
+    #[serde(alias = "strict")]
+    Safe2,
+}
+
 /// Saved connection metadata (secrets live in OS keyring, never in JSON).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
@@ -208,6 +229,10 @@ pub struct ConnectionConfig {
     #[serde(default)]
     #[cfg_attr(feature = "nsh", prop(default))]
     pub is_production: bool,
+    /// Interactive write confirmation level in the desktop workbench (TablePlus Safe Mode).
+    #[serde(default)]
+    #[cfg_attr(feature = "nsh", prop(default))]
+    pub safe_mode: SafeMode,
     /// Redis-specific topology, database index, and key-tree options.
     #[serde(default)]
     #[cfg_attr(feature = "nsh", prop(default))]
@@ -258,6 +283,7 @@ impl ConnectionConfig {
             ai_rules: None,
             read_only: false,
             is_production: false,
+            safe_mode: SafeMode::Silent,
             redis: RedisConfig::default(),
         }
     }

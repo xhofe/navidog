@@ -1,4 +1,6 @@
-import { open, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
+import { join } from "path";
+import process from "process";
 import {
   applyLayoutChange,
   applyScrollEnd,
@@ -13,14 +15,14 @@ import {
   renderTypeText,
   tagNewColumn,
   toggleUnsignedModifier,
-} from "./src/features/designer/columnTypes";
+} from "./src/features/shared/designer/columnTypes";
 import { groupAssistantSegments } from "./src/lib/aiSegments";
 import { nativeApi } from "./src/lib/native";
 import { createSqlHighlighter, tokenizeSqlSpans } from "./src/lib/sqlHighlight";
 import {
   completeRedisCommand,
   syntaxHintForInput,
-} from "./src/features/redis/redisCommands";
+} from "./src/features/shared/redis/redisCommands";
 import {
   buildKeyPrefixTree,
   buildScanMatchPattern,
@@ -32,7 +34,7 @@ import {
   matchRedisGlob,
   parseRedisDbIndex,
   type RedisKeyTreeMeta,
-} from "./src/features/redis/redisUtils";
+} from "./src/features/shared/redis/redisUtils";
 import {
   createFilterRow,
   decodeColumnOption,
@@ -49,7 +51,7 @@ import {
   TABLEPLUS_OPERATORS,
   validateFilterRow,
   validateFilterRows,
-} from "./src/features/table-viewer/filterModel";
+} from "./src/features/shared/table-viewer/filterModel";
 import {
   buildTableFilterKey,
   deserializeFilterRows,
@@ -60,20 +62,268 @@ import {
   saveTableFilter,
   serializeFilterRows,
   TABLE_FILTER_STORAGE_KEY,
-} from "./src/features/table-viewer/filterStore";
+} from "./src/features/shared/table-viewer/filterStore";
+import {
+  buildDrawerHexDump,
+  bytesToHexDump,
+  tryPrettyJson,
+  utf8Encode,
+} from "./src/features/shared/table-viewer/cellDrawerFormat";
+import {
+  applyQueryRowLimit,
+  beautifySql,
+  computeCursorLocation,
+  extractSelectionText,
+  matchesResultSearch,
+  replaceResultSearchValue,
+  uglifySql,
+} from "./src/features/shared/query/querySqlHelpers";
+import {
+  flushDefaultQuerySqlsPersist,
+  getDefaultQuerySql,
+  hydrateDefaultQuerySqls,
+  popClosedQueryTab,
+  pushClosedQueryTab,
+  resetQueryDraftStoreForTest,
+  saveDefaultQuerySql,
+} from "./src/features/shared/query/queryDraftStore";
+import { buildDbRailItemLabel } from "./src/features/tableplus/navigator/TablePlusNavigatorTree";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
 }
 
-test("renders Navicat-aligned shell with pinned Objects tab and opens native Settings window", async () => {
+/** Native temp path for SQLite fixtures. Windows has no `/tmp`, and Git Bash may point TMPDIR there. */
+function tempSqlitePath(fileName: string): string {
+  return join(process.cacheDir ?? process.dataDir ?? ".nsh", fileName);
+}
+
+/** Opens App.tsx and enters the main workspace window from the startup Connection Manager. */
+async function openMainWorkspace(
+  options: Parameters<typeof open>[1] = { width: 1280, height: 800, platform: "macos" },
+) {
+  const mergedOptions: Parameters<typeof open>[1] = {
+    ...options,
+    storage: {
+      "navidog.settings.v1": JSON.stringify({ startupBehavior: "restore-last-connection" }),
+      ...options?.storage,
+    },
+  };
+  const app = await open("./App.tsx", mergedOptions);
+  await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+  await app.window("connection-manager").pressClose();
+  await app.waitUntil(() => !app.windowIds().includes("connection-manager"));
+  await app.reopen();
+  await app.waitUntil(() => app.windowIds().includes("main"));
+  return app;
+}
+
+test("opens standalone Connection Manager on startup, supports Cmd+N and startup behavior setting", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
-  await app.waitFor("Objects");
+  await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+  await app.waitFor("id:connection-manager-window");
+  assert(
+    !app.windowIds().includes("main"),
+    `expected main window closed on default startup, got ${app.windowIds().join(",")}`,
+  );
+
+  // Switch between Connections and Recent tabs in the left brand rail
+  await app.press("id:conn-manager-tab-recent");
+  await app.waitFor("No recent connections");
+  await app.press("id:conn-manager-tab-connections");
+  assert(
+    app.layout("id:conn-manager-open-workspace") === null,
+    "Connection Manager left rail should not render Open Workspace button",
+  );
+  assert(
+    !app.texts().includes("Settings…"),
+    "Connection Manager left rail should not render Settings button",
+  );
+
+  // Enter the main workspace window; left sidebar no longer lists disconnected connections
+  await app.keyboard.press("meta+t");
+  await app.waitUntil(() => app.windowIds().includes("main"));
+  await app.window("connection-manager").pressClose();
+  await app.waitUntil(() => !app.windowIds().includes("connection-manager"));
+  await app.keyboard.press("meta+w");
+  await app.waitFor("id:welcome-surface");
+  await app.waitFor("id:welcome-illustration");
+  await app.waitFor("No Active Connection");
+  assert(
+    app.layout("id:welcome-open-connections") === null,
+    "WelcomeSurface should not render Open Connections CTA button",
+  );
+  assert(
+    !app.texts().includes("Welcome to Navidog"),
+    "WelcomeSurface should not render legacy welcome title",
+  );
+
+  // Cmd+N re-opens the standalone Connection Manager window
+  await app.keyboard.press("meta+n");
+  await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+  await app.waitFor("id:connection-manager-window");
+
+  // Open Settings via Cmd+, and verify Startup Behavior option
+  await app.keyboard.press("mod+,");
+  await app.waitUntil(() => app.windowIds().includes("settings"));
+  await app.waitFor("On Startup");
+  await app.waitFor("Open Connection Manager");
+});
+
+test("opens Open Connection picker from toolbar and isolates multi-window workspace sessions", async () => {
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
+
+  // Toolbar Open Connection button opens the TablePlus-style picker modal
+  await app.press("id:titlebar-open-connection-btn");
+  await app.waitFor("id:open-connection-picker");
+  await app.waitFor("Open Connection");
+  await app.press("Cancel");
+  await app.waitUntil(() => app.layout("id:open-connection-picker") === null);
+
+  // Verify workspace session isolation & rail visibility rules (hidden for <=1 DB, visible for >=2 DBs)
+  const { mainWindowOpen } = await import("./src/stores/workspace");
+  const {
+    addOpenedDatabaseToSession,
+    allocateWorkspaceForConnectionManager,
+    closeExtraWorkspaceSession,
+    closeOtherOpenedDatabasesInSession,
+    extraWorkspaceSessions,
+    mainWorkspaceSession,
+    moveOpenedDatabaseToNewWindow,
+    openedDbKey,
+    openTabInSession,
+    removeOpenedDatabaseFromSession,
+    switchActiveDatabaseInSession,
+  } = await import("./src/stores/workspaceSessions");
+
+  const prevOpened = mainWorkspaceSession.openedDatabases();
+  const prevConn = mainWorkspaceSession.activeConnectionId();
+  const prevDb = mainWorkspaceSession.activeDatabase();
+  const prevTabs = mainWorkspaceSession.tabsById();
+  const prevActiveTab = mainWorkspaceSession.activeTabId();
+  const prevLayout = mainWorkspaceSession.dockLayout();
+  const prevActiveDbKey = mainWorkspaceSession.activeDbKey;
+  const prevMainOpen = mainWindowOpen();
+  try {
+    mainWindowOpen.set(true);
+    const keyA = openedDbKey("conn-a", "app_db");
+    const keyB = openedDbKey("conn-a", "analytics_db");
+    addOpenedDatabaseToSession(mainWorkspaceSession, { connectionId: "conn-a", database: "app_db" });
+    switchActiveDatabaseInSession(mainWorkspaceSession, keyA);
+    mainWorkspaceSession.activeConnectionId.set("conn-a");
+    mainWorkspaceSession.activeDatabase.set("app_db");
+    assert(
+      mainWorkspaceSession.openedDatabases().length === 1,
+      "single opened DB should keep openedDatabases length at 1 (rail hidden)",
+    );
+
+    // Open a tab under app_db
+    openTabInSession(mainWorkspaceSession, {
+      id: "tab-app-orders",
+      kind: "table",
+      title: "orders",
+      connectionId: "conn-a",
+      database: "app_db",
+      objectName: "orders",
+    });
+    assert("tab-app-orders" in mainWorkspaceSession.tabsById(), "orders tab should exist in app_db");
+
+    // Opening another connection via Connection Manager allocates a new independent workspace window
+    const second = allocateWorkspaceForConnectionManager(true);
+    assert(second.windowId !== "main", `expected new workspace window, got ${second.windowId}`);
+    assert(
+      extraWorkspaceSessions().some((s) => s.windowId === second.windowId),
+      "new workspace session should be registered",
+    );
+    closeExtraWorkspaceSession(second.windowId);
+
+    // Adding a second DB in main enables the rail (>=2) and isolates its center tabs
+    addOpenedDatabaseToSession(mainWorkspaceSession, {
+      connectionId: "conn-a",
+      database: "analytics_db",
+    });
+    switchActiveDatabaseInSession(mainWorkspaceSession, keyB);
+    mainWorkspaceSession.activeDatabase.set("analytics_db");
+    assert(
+      mainWorkspaceSession.openedDatabases().length === 2,
+      "opening second DB should grow openedDatabases to 2 (rail visible)",
+    );
+    assert(
+      !("tab-app-orders" in mainWorkspaceSession.tabsById()),
+      "switching to analytics_db must hide app_db tabs",
+    );
+    openTabInSession(mainWorkspaceSession, {
+      id: "tab-analytics-metrics",
+      kind: "table",
+      title: "metrics",
+      connectionId: "conn-a",
+      database: "analytics_db",
+      objectName: "metrics",
+    });
+
+    // Switching back to app_db restores its orders tab and hides metrics
+    switchActiveDatabaseInSession(mainWorkspaceSession, keyA);
+    mainWorkspaceSession.activeDatabase.set("app_db");
+    assert(
+      "tab-app-orders" in mainWorkspaceSession.tabsById() &&
+        !("tab-analytics-metrics" in mainWorkspaceSession.tabsById()),
+      "switching back to app_db must restore only app_db tabs",
+    );
+
+    // Moving analytics_db to a new independent window carries its metrics tab and leaves app_db in main
+    const detachedDbSession = moveOpenedDatabaseToNewWindow(mainWorkspaceSession, keyB);
+    assert(detachedDbSession !== null, "moveOpenedDatabaseToNewWindow should create a new session");
+    assert(
+      "tab-analytics-metrics" in detachedDbSession!.tabsById(),
+      "new window should inherit analytics_db open tabs",
+    );
+    assert(
+      mainWorkspaceSession.openedDatabases().length === 1,
+      "moving second DB out should return main openedDatabases to 1 (rail hidden)",
+    );
+    assert(
+      "tab-app-orders" in mainWorkspaceSession.tabsById(),
+      "main window should retain app_db tabs",
+    );
+    closeExtraWorkspaceSession(detachedDbSession!.windowId);
+
+    // Close Other Connections keeps only the targeted DB
+    addOpenedDatabaseToSession(mainWorkspaceSession, {
+      connectionId: "conn-a",
+      database: "analytics_db",
+    });
+    closeOtherOpenedDatabasesInSession(mainWorkspaceSession, keyA);
+    assert(
+      mainWorkspaceSession.openedDatabases().length === 1 &&
+        mainWorkspaceSession.openedDatabases()[0].key === keyA,
+      "closeOtherOpenedDatabasesInSession should keep only app_db",
+    );
+    removeOpenedDatabaseFromSession(mainWorkspaceSession, keyA);
+  } finally {
+    mainWorkspaceSession.dbSnapshots.clear();
+    mainWorkspaceSession.activeDbKey = prevActiveDbKey;
+    mainWorkspaceSession.openedDatabases.set(prevOpened);
+    mainWorkspaceSession.activeConnectionId.set(prevConn);
+    mainWorkspaceSession.activeDatabase.set(prevDb);
+    mainWorkspaceSession.tabsById.set(prevTabs);
+    mainWorkspaceSession.activeTabId.set(prevActiveTab);
+    mainWorkspaceSession.dockLayout.set(prevLayout);
+    mainWindowOpen.set(prevMainOpen);
+  }
+});
+
+test("renders TablePlus-aligned shell without pinned Objects tab and opens native Settings window", async () => {
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
   assert(app.windowIds().includes("main"), `expected main window, got ${app.windowIds().join(",")}`);
+  assert(app.layout("id:titlebar-staged-cluster") !== null, "expected TablePlus staged changes cluster");
+  assert(app.layout("id:titlebar-safe-mode-btn") !== null, "expected TablePlus safe mode lock button");
+  assert(app.layout("id:titlebar-status-pill") !== null, "expected TablePlus center status pill");
 
   // Single-panel left & right sidebars must not display redundant dock title tabs
   const visibleTexts = app.texts();
+  assert(!visibleTexts.includes("Objects"), "center dock should not render a pinned Objects tab");
   assert(!visibleTexts.includes("Connections"), "left sidebar should not render a redundant Connections dock title");
   assert(!visibleTexts.includes("Info"), "right sidebar should not render a redundant Info dock title");
 
@@ -145,8 +395,8 @@ test("renders Navicat-aligned shell with pinned Objects tab and opens native Set
 });
 
 test("centers Command Palette and switches theme and language", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
 
   await app.press("label:Command Palette…");
   await app.waitFor("id:command-palette");
@@ -164,12 +414,12 @@ test("centers Command Palette and switches theme and language", async () => {
   await app.press("label:Command Palette…");
   await app.waitFor("id:command-palette");
   await app.press("Switch Language to Simplified Chinese");
-  await app.waitFor("欢迎使用 Navidog");
+  await app.waitFor("新建连接…");
 });
 
 test("translated option labels follow a live language switch", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
   await app.waitFor("New Connection…");
 
   await app.press("id:titlebar-right-dock-toggle");
@@ -188,7 +438,6 @@ test("translated option labels follow a live language switch", async () => {
   await app.press("label:Command Palette…");
   await app.waitFor("id:command-palette");
   await app.press("Switch Language to Simplified Chinese");
-  await app.waitFor("欢迎使用 Navidog");
   await app.waitFor("新建连接…");
   await app.waitFor(shown![1]);
   assert(
@@ -198,9 +447,11 @@ test("translated option labels follow a live language switch", async () => {
 });
 
 test("opens Navicat 2-step New Connection wizard in native secondary window", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
 
+  await app.press("label:Command Palette…");
+  await app.waitFor("New Connection");
   await app.press("New Connection");
   await app.waitUntil(() => app.windowIds().includes("connection-editor"));
 
@@ -259,11 +510,10 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
 
 test("keeps the new group name field focused while typing", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
-  await app.waitFor("id:navigator");
+  await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+  await app.waitFor("id:conn-manager-new-group");
 
-  await app.rightClick("label:Filter connections & objects…");
-  await app.chooseMenuItem("New Group…");
+  await app.press("id:conn-manager-new-group");
   await app.waitFor("New Group…");
 
   // The name field is focused on open, so keys land without clicking it, and stay there.
@@ -276,22 +526,31 @@ test("keeps the new group name field focused while typing", async () => {
 });
 
 test("opens SQL Query Workbench and supports saving local .sql query files", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
 
   // Click the single unified toolbar New Query button (must not freeze/throw infinite loop)
-  await app.press("New Query");
+  await app.press("id:titlebar-new-query-btn");
   await app.waitFor("id:query-workbench");
-  await app.waitFor("Run All");
-  await app.waitFor("Save");
-  await app.waitFor("Save As...");
-  await app.waitFor("Messages");
+  await app.waitFor("id:query-editor-bar");
+  await app.waitFor("id:query-bottom-bar");
+  await app.waitFor("id:query-ai-menu");
+  await app.waitFor("id:query-limit-menu");
+  await app.waitFor("id:query-beautify-btn");
+  await app.waitFor("id:query-run-btn");
+  await app.waitFor("No limit");
+  await app.waitFor("Beautify");
+  await app.waitFor("Run Current");
+  await app.waitFor("Data");
+  await app.waitFor("Message");
   await app.waitFor("Explain");
-  await app.waitFor("History");
-  await app.waitFor("Snippets");
+  await app.waitFor("Export...");
 
-  // Opening Save dialog on an untitled query prompts for the `.sql` file name
-  await app.press("Save");
+  // Opening Run dropdown -> Add to Queries on an untitled query prompts to save and convert this tab
+  await app.press("id:query-run-menu");
+  await app.waitFor("Explain");
+  await app.waitFor("Add to Queries");
+  await app.press("Add to Queries");
   await app.waitFor("Save Query");
   await app.waitFor("Query Name");
   await app.press("Cancel");
@@ -301,29 +560,77 @@ test("opens SQL Query Workbench and supports saving local .sql query files", asy
   await app.waitUntil(() => app.layout("id:query-workbench") === null);
 });
 
-test("asks before closing a query tab with unsaved SQL", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
-  await app.press("New Query");
+test("default SQL query tab uses simple title, closes without prompt, and restores last SQL on reopen", async () => {
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
+  await app.press("id:titlebar-new-query-btn");
   await app.waitFor("id:query-workbench");
+  await app.waitFor("SQL Query");
   await app.type("id:query-workbench", "select 1");
 
+  // Closing the default SQL query tab should NOT prompt for unsaved changes
   await app.press("label:Close Tab");
-  await app.waitFor("id:unsaved-tab-close");
-  await app.waitUntil(() =>
-    app.texts().some((text) => text.startsWith('Discard Changes to "') && text.endsWith('"?')),
-  );
-  await app.waitFor("Unsaved edits in this tab will be lost.");
-
-  await app.keyboard.press("escape");
-  await app.waitUntil(() => !app.shows("Unsaved edits in this tab will be lost."));
-  assert(app.layout("id:query-workbench") !== null, "cancel keeps the dirty query tab");
-
-  await app.press("label:Close Tab");
-  await app.waitFor("id:unsaved-tab-close");
-  await app.press("Discard Changes");
   await app.waitUntil(() => app.layout("id:query-workbench") === null);
-  assert(!app.shows("Unsaved edits in this tab will be lost."), "discard dialog closes with the tab");
+  assert(!app.shows("Unsaved edits in this tab will be lost."), "scratchpad query closes cleanly");
+
+  // Reopening SQL Query restores the last SQL used in the default tab
+  await app.press("id:titlebar-new-query-btn");
+  await app.waitFor("id:query-workbench");
+  await app.waitFor("SQL Query");
+  await app.waitFor("select 1");
+
+  // Opening a second SQL Query tab creates an independent extra tab
+  await app.press("id:titlebar-new-query-btn");
+  await app.waitUntil(() => app.texts().filter((txt) => txt === "SQL Query").length >= 2);
+});
+
+test("queryDraftStore persists default SQL per scope, recovers closed extra tabs, and extracts selections", async () => {
+  resetQueryDraftStoreForTest();
+  await hydrateDefaultQuerySqls();
+  saveDefaultQuerySql("conn-1", "db_a", "SELECT 1;", true);
+  saveDefaultQuerySql("conn-1", "db_b", "SELECT 2;", true);
+  await flushDefaultQuerySqlsPersist();
+  assert(getDefaultQuerySql("conn-1", "db_a") === "SELECT 1;", "restores default SQL for db_a");
+  assert(getDefaultQuerySql("conn-1", "db_b") === "SELECT 2;", "isolates default SQL per db");
+
+  pushClosedQueryTab({ connectionId: "conn-1", database: "db_a", sql: "   " });
+  assert(popClosedQueryTab() === null, "ignores empty closed extra tabs");
+  pushClosedQueryTab({ connectionId: "conn-1", database: "db_a", sql: "SELECT 99;" });
+  const popped = popClosedQueryTab();
+  assert(popped?.sql === "SELECT 99;", "recovers most recently closed extra query tab");
+  assert(popClosedQueryTab() === null, "recovery stack drains after pop");
+
+  const multiLine = "SELECT id\nFROM users\nWHERE id = 1;";
+  assert(
+    extractSelectionText(multiLine, 0, 7, 1, 10) === "id\nFROM users",
+    "extracts forward multi-line selection accurately",
+  );
+  assert(
+    extractSelectionText(multiLine, 1, 10, 0, 7) === "id\nFROM users",
+    "extracts reverse selection accurately",
+  );
+  assert(
+    extractSelectionText(multiLine, 0, 3, 0, 3) === "",
+    "returns empty string for collapsed caret",
+  );
+  resetQueryDraftStoreForTest();
+
+  assert(
+    buildDbRailItemLabel("ucircle_gti_opp", "opp", true, false) === "ucircle_gti_opp",
+    "shows database name only when only database flag is enabled",
+  );
+  assert(
+    buildDbRailItemLabel("ucircle_gti_opp", "opp", false, true) === "opp",
+    "shows connection name only when only connection flag is enabled",
+  );
+  assert(
+    buildDbRailItemLabel("ucircle_gti_opp", "opp", true, true) === "ucircle_gti_opp:opp",
+    "joins database name and connection name with colon when both flags are enabled",
+  );
+  assert(
+    buildDbRailItemLabel("ucircle_gti_opp", "opp", false, false) === "",
+    "omits label text when both flags are unchecked",
+  );
 });
 
 test("asks before closing a restored query draft that differs from the saved file", async () => {
@@ -333,8 +640,8 @@ test("asks before closing a restored query draft that differs from the saved fil
       center: {
         type: "tabs",
         id: 2,
-        panels: ["__objects__", tabId],
-        activeIndex: 1,
+        panels: [tabId],
+        activeIndex: 0,
       },
     },
     tabs: {
@@ -352,7 +659,7 @@ test("asks before closing a restored query draft that differs from the saved fil
     activeTabId: tabId,
   });
 
-  const app = await open("./App.tsx", {
+  const app = await openMainWorkspace({
     width: 1280,
     height: 800,
     platform: "macos",
@@ -374,8 +681,8 @@ test("closes restored disconnected tab from EmptyState action button", async () 
       center: {
         type: "tabs",
         id: 2,
-        panels: ["__objects__", restoredTabId],
-        activeIndex: 1,
+        panels: [restoredTabId],
+        activeIndex: 0,
       },
     },
     tabs: {
@@ -391,7 +698,7 @@ test("closes restored disconnected tab from EmptyState action button", async () 
     activeTabId: restoredTabId,
   });
 
-  const app = await open("./App.tsx", {
+  const app = await openMainWorkspace({
     width: 1280,
     height: 800,
     platform: "macos",
@@ -400,7 +707,7 @@ test("closes restored disconnected tab from EmptyState action button", async () 
 
   await app.waitFor("Connection not found");
   await app.press("id:disconnected-tab-close");
-  await app.waitFor("Welcome to Navidog");
+  await app.waitFor("id:welcome-surface");
   assert(!app.texts().includes("orders"), "expected disconnected orders tab to be closed");
 });
 
@@ -412,7 +719,7 @@ test("restored disconnected tab stays interactive across startup window sizing",
         type: "split",
         id: 1,
         axis: "horizontal",
-        children: [{ type: "tabs", id: 2, panels: ["__objects__", restoredTabId], activeIndex: 1 }],
+        children: [{ type: "tabs", id: 2, panels: [restoredTabId], activeIndex: 0 }],
       },
     },
     tabs: {
@@ -430,7 +737,7 @@ test("restored disconnected tab stays interactive across startup window sizing",
 
   // Start narrower than 1118pt (where center < 600pt would otherwise flip DockArea compact mode
   // before Window.defaultSize applies on macOS and drop button presses on reparented panels).
-  const app = await open("./App.tsx", {
+  const app = await openMainWorkspace({
     width: 1000,
     height: 700,
     platform: "macos",
@@ -520,8 +827,8 @@ test("incremental SQL highlighter matches full lexing across edits and multiline
 });
 
 test("toggles right-dock AI Assistant, opens history/mention popovers, and manages multi-model profiles", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
 
   // Titlebar keeps a single right-sidebar toggle (no duplicate AI button)
   assert(
@@ -531,7 +838,7 @@ test("toggles right-dock AI Assistant, opens history/mention popovers, and manag
 
   // Open right dock via the single right-sidebar toggle and switch to the AI tab
   await app.press("id:titlebar-right-dock-toggle");
-  await app.waitFor("Inspector");
+  await app.waitFor("Details");
   await app.press("AI");
   await app.waitFor("id:ai-assistant-panel");
   await app.waitFor("Navidog AI Assistant");
@@ -738,8 +1045,8 @@ test("table designer type helpers parse, render, and format DDL statements witho
 });
 
 test("opens Settings -> MCP & CLI, verifies single HTTP toggle, subtabs, and draft Apply/Cancel", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
 
   await app.press("label:Settings…");
   await app.waitUntil(() => app.windowIds().includes("settings"));
@@ -895,8 +1202,10 @@ test("Redis prefix tree, URI parsing, and New Connection Redis wizard work end-t
   assert(parsed.config.redis?.db === 4, "URI path /4 should set Redis db index 4");
 
   // UI wizard: New Connection -> Redis engine card -> Redis-specific fields.
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
+  await app.press("label:Command Palette…");
+  await app.waitFor("New Connection");
   await app.press("New Connection");
   await app.waitUntil(() => app.windowIds().includes("connection-editor"));
   await app.waitFor("Redis");
@@ -1026,9 +1335,9 @@ test("AutoScrollView sticks to bottom on append and toggles floating jump-to-bot
   assert(!tr.showButton && st.stickyToBottom, "clearing content hides button and re-enables sticky");
 
   // 2. Verify AutoScrollView mounts cleanly in both AI Assistant and Query Messages tabs with button hidden at rest
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
-  await app.press("New Query");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
+  await app.press("id:titlebar-new-query-btn");
   await app.waitFor("id:query-workbench");
   await app.waitFor("id:query-messages-scroll");
   assert(
@@ -1037,8 +1346,8 @@ test("AutoScrollView sticks to bottom on append and toggles floating jump-to-bot
   );
 
   await app.press("id:titlebar-right-dock-toggle");
-  await app.waitFor("Inspector");
-  await app.press("AI");
+  await app.waitFor("Details");
+  await app.press("id:dock-tab-ai");
   await app.waitFor("id:ai-message-scroll");
   assert(
     app.layout("id:ai-message-scroll-bottom-btn") === null,
@@ -1047,8 +1356,8 @@ test("AutoScrollView sticks to bottom on append and toggles floating jump-to-bot
 });
 
 test("exposes debug logging toggle, log folder button, and CLI installer controls in Settings", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
-  await app.waitFor("Welcome to Navidog");
+  const app = await openMainWorkspace();
+  await app.waitFor("id:welcome-surface");
 
   // Open Settings -> General and verify Logging & Diagnostics controls
   await app.press("label:Settings…");
@@ -1078,7 +1387,7 @@ test("exposes debug logging toggle, log folder button, and CLI installer control
     `expected non-empty CLI installDir, got ${JSON.stringify(cliStatus)}`,
   );
 
-  const { buildSafePathCommand, parentDirectory } = await import("./src/features/settings/McpCliSection");
+  const { buildSafePathCommand, parentDirectory } = await import("./src/features/shared/settings/McpCliSection");
   assert(parentDirectory("/navidog") === "/", `expected root slash, got ${parentDirectory("/navidog")}`);
   assert(
     parentDirectory("C:\\navidog.exe") === "C:\\",
@@ -1122,7 +1431,7 @@ test("detaches a query tab to a native window, reattaches it, and guards dirty d
         id: 1,
         axis: "horizontal",
         children: [
-          { type: "tabs", id: 2, panels: ["__objects__", tabId], activeIndex: 1 },
+          { type: "tabs", id: 2, panels: [tabId], activeIndex: 0 },
         ],
       },
       right: {
@@ -1138,15 +1447,16 @@ test("detaches a query tab to a native window, reattaches it, and guards dirty d
         kind: "query",
         title: "Detach Query",
         connectionId: "",
+        savedQueryName: "detach_query",
+        savedSql: "select 1",
         initialSql: "select 42",
         dirty: true,
       },
     },
     activeTabId: tabId,
-    activeObjectCategory: "table",
   });
 
-  const app = await open("./App.tsx", {
+  const app = await openMainWorkspace({
     width: 1280,
     height: 800,
     platform: "macos",
@@ -1417,6 +1727,715 @@ test("persists per-table filters across tab reopen and app restart via Storage",
     resetTableFiltersCacheForTest();
     if (prevRaw != null) await Storage.setItem(TABLE_FILTER_STORAGE_KEY, prevRaw);
     else await Storage.removeItem(TABLE_FILTER_STORAGE_KEY);
+  }
+});
+
+test("TitleBar Safe Mode lock popover opens and switches Safe Mode on an active connection", async () => {
+  const connId = `test-safemode-${Date.now()}`;
+  nativeApi.saveConnection({
+    id: connId,
+    name: "SafeMode SQLite Test",
+    dialect: "sqlite",
+    groupId: null,
+    color: "blue",
+    host: "",
+    port: 0,
+    username: "",
+    database: "main",
+    sqlitePath: ":memory:",
+    savePassword: false,
+    connectTimeoutSecs: 10,
+    readTimeoutSecs: 30,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: null, saveSecret: false },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+
+  try {
+    const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+    await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+    await app.waitFor("SafeMode SQLite Test");
+    assert(
+      app.layout(`id:conn-manager-connect-${connId}`) === null,
+      "Connection Manager row should not render inline Connect button",
+    );
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.waitUntil(() => app.windowIds().includes("main"));
+    await app.waitFor("id:titlebar-safe-mode-btn");
+
+    await app.press("id:titlebar-safe-mode-btn");
+    await app.waitFor("id:safe-mode-option-alert2");
+    await app.press("id:safe-mode-option-alert2");
+    await app.waitUntil(() => app.layout("id:safe-mode-option-alert2") === null);
+
+    await app.press("id:titlebar-status-pill");
+    await app.waitFor("id:connection-info-popover");
+    await app.waitFor("Disconnect");
+    await app.waitFor("Reconnect");
+  } finally {
+    nativeApi.deleteConnection(connId);
+  }
+});
+
+test("Structure grid supports 11 columns, arrow-key navigation, dirty highlighting, Cmd+Z undo, and DDL/Triggers popovers", async () => {
+  const { unlink } = await import("fs/promises");
+  const dbPath = tempSqlitePath(`navidog-struct-test-${Date.now()}.sqlite`);
+  const connId = `test-struct-${Date.now()}`;
+
+  nativeApi.saveConnection({
+    id: connId,
+    name: "Struct UX Test",
+    dialect: "sqlite",
+    groupId: null,
+    color: "green",
+    host: "",
+    port: 0,
+    username: "",
+    database: "main",
+    sqlitePath: dbPath,
+    savePassword: false,
+    connectTimeoutSecs: 10,
+    readTimeoutSecs: 30,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: null, saveSecret: false },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+
+  try {
+    await nativeApi.connect(connId);
+    await nativeApi.executeSql(
+      connId,
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount INTEGER DEFAULT 0); CREATE INDEX idx_orders_title ON orders (title); INSERT INTO orders (title, amount) VALUES ('Alpha', 10), ('Beta', 20);",
+      "main",
+    );
+    nativeApi.disconnect(connId);
+
+    const app = await open("./App.tsx", { width: 1400, height: 860, platform: "macos" });
+    await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+    await app.waitFor("Struct UX Test");
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.waitUntil(() => app.windowIds().includes("main"));
+    await app.waitFor("id:navigator");
+    await app.waitFor("orders");
+
+    // Open table tab and switch to Structure mode
+    await app.press("orders");
+    await app.press("orders");
+    await app.waitFor("id:table-mode-structure-btn");
+    await app.press("id:table-mode-structure-btn");
+    await app.waitFor("id:structure-columns-grid");
+    await app.waitFor("id:structure-row-0");
+    await app.waitFor("id:structure-row-1");
+    await app.waitFor("character_set");
+    await app.waitFor("foreign_key");
+
+    // Down arrow moves selection from row 0 (id) to row 1 (title) and updates Details panel
+    await app.press("id:titlebar-right-dock-toggle");
+    await app.waitFor("id:details-structure-column");
+    await app.keyboard.press("down");
+    await app.waitFor("id:structure-cell-1-name");
+    await app.waitUntil(() => app.value("label:column_name") === "title");
+
+    // Editing a column marks staged changes and Cmd+Z reverts the edit
+    await app.press("id:table-add-column-btn");
+    await app.waitFor("id:structure-row-3");
+    await app.keyboard.press("escape");
+    await app.press("id:structure-row-0");
+    await app.keyboard.press("mod+z");
+    await app.waitUntil(() => app.layout("id:structure-row-3") === null);
+
+    // DDL popover opens with full CREATE TABLE + CREATE INDEX statement
+    await app.press("id:table-ddl-btn");
+    await app.waitFor("id:table-ddl-popover");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => app.layout("id:table-ddl-popover") === null);
+
+    // Triggers popover opens with split layout and "+ Trigger" action
+    await app.press("id:table-triggers-btn");
+    await app.waitFor("id:table-triggers-popover");
+    await app.waitFor("id:triggers-popover-add-btn");
+    await app.keyboard.press("escape");
+
+    // Switch to Index mode and verify spreadsheet-style grid matching Structure
+    await app.press("id:table-mode-index-btn");
+    await app.waitFor("id:indexes-grid");
+    await app.waitFor("index_name");
+    await app.waitFor("index_algorithm");
+    await app.waitFor("is_unique");
+    await app.waitFor("column_name");
+    await app.waitFor("id:index-row-0");
+    await app.press("id:table-add-index-btn");
+    await app.waitFor("id:index-row-1");
+  } finally {
+    nativeApi.disconnect(connId);
+    nativeApi.deleteConnection(connId);
+    try {
+      await unlink(dbPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+});
+
+test("restores live workspace across in-process reload instead of opening Connection Manager", async () => {
+  const { nativeApi } = await import("./src/lib/native");
+  const { RELOAD_TOKEN_STORAGE_KEY } = await import("./src/stores/reloadState");
+  const { unlink } = await import("fs/promises");
+  const connId = `reload-sqlite-${Date.now()}`;
+  const dbPath = tempSqlitePath(`navidog-${connId}.db`);
+  const reloadToken = `tok-${Date.now()}`;
+
+  nativeApi.saveConnection({
+    id: connId,
+    name: "Reload SQLite Test",
+    dialect: "sqlite",
+    groupId: null,
+    color: null,
+    host: "",
+    port: 0,
+    username: "",
+    database: "main",
+    sqlitePath: dbPath,
+    savePassword: false,
+    connectTimeoutSecs: 10,
+    readTimeoutSecs: 30,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: null, saveSecret: false },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+
+  try {
+    const status = await nativeApi.connect(connId);
+    await nativeApi.executeSql(
+      connId,
+      "CREATE TABLE reload_items (id INTEGER PRIMARY KEY, label TEXT); INSERT INTO reload_items VALUES (1, 'kept-across-reload');",
+      "main",
+    );
+
+    const tableTabId = `table:${connId}:main::reload_items`;
+    nativeApi.saveReloadSnapshot(
+      reloadToken,
+      JSON.stringify({
+        mainWindowOpen: true,
+        connectionManagerOpen: false,
+        focusedWorkspaceId: "main",
+        connectedStatus: { [connId]: status },
+        mainSession: {
+          windowId: "main",
+          openedDatabases: [{ key: `${connId}::main`, connectionId: connId, database: "main", schema: null }],
+          activeConnectionId: connId,
+          activeDatabase: "main",
+          activeSchema: null,
+          dockLayout: {
+            center: {
+              type: "split",
+              id: 1,
+              axis: "horizontal",
+              children: [{ type: "tabs", id: 2, panels: [tableTabId], activeIndex: 0 }],
+            },
+            docks: {
+              left: { open: true, size: 256, activeIndex: 0, panels: [] },
+              right: { open: false, size: 280, activeIndex: 0, panels: [] },
+              bottom: { open: false, size: 200, activeIndex: 0, panels: [] },
+            },
+          },
+          tabsById: {
+            [tableTabId]: {
+              id: tableTabId,
+              kind: "table",
+              title: "reload_items",
+              connectionId: connId,
+              database: "main",
+              objectName: "reload_items",
+              objectKind: "table",
+            },
+          },
+          activeTabId: tableTabId,
+          activeDbKey: `${connId}::main`,
+          dbSnapshots: [],
+        },
+        extraSessions: [],
+      }),
+    );
+
+    const app = await open("./App.tsx", {
+      width: 1280,
+      height: 800,
+      platform: "macos",
+      storage: {
+        [RELOAD_TOKEN_STORAGE_KEY]: reloadToken,
+      },
+    });
+
+    await app.waitUntil(() => app.windowIds().includes("main"));
+    await app.waitFor("id:titlebar-status-pill");
+    await app.waitFor("reload_items");
+    assert(
+      !app.windowIds().includes("connection-manager"),
+      `expected reload to stay in workspace without opening Connection Manager, got ${app.windowIds().join(",")}`,
+    );
+
+    // Cmd+R in headless/release mode refreshes the active table without opening Connection Manager.
+    await app.keyboard.press("mod+r");
+    await app.waitFor("reload_items");
+    assert(
+      !app.windowIds().includes("connection-manager"),
+      `expected Cmd+R to keep main workspace open, got ${app.windowIds().join(",")}`,
+    );
+  } finally {
+    nativeApi.disconnect(connId);
+    nativeApi.deleteConnection(connId);
+    try {
+      await unlink(dbPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+});
+test("cell value drawer format switching preserves UTF-8 text and binary bytes across Text/JSON/Hex toggles", () => {
+  const chineseTitle = "美国国债 2027-01-15";
+  const utf8 = utf8Encode(chineseTitle);
+  // "美" in UTF-8 is E7 BE 8E (must never be truncated with & 0xff)
+  assert(
+    utf8[0] === 0xe7 && utf8[1] === 0xbe && utf8[2] === 0x8e,
+    `expected UTF-8 bytes for 美 (E7 BE 8E), got ${Array.from(utf8.slice(0, 3)).join(",")}`,
+  );
+
+  const hexFirst = buildDrawerHexDump(chineseTitle, null);
+  assert(hexFirst.includes("E7 BE 8E"), `expected UTF-8 hex dump, got:\n${hexFirst}`);
+
+  // Simulate repeatedly toggling text -> json -> hex -> text -> hex -> json
+  let textState = chineseTitle;
+  for (let i = 0; i < 6; i++) {
+    const pretty = tryPrettyJson(textState);
+    if (pretty.valid) textState = pretty.formatted;
+    const hex = buildDrawerHexDump(textState, null);
+    assert(hex === hexFirst, `hex dump drifted on toggle ${i}`);
+    assert(textState === chineseTitle, `canonical text corrupted on toggle ${i}: ${textState}`);
+  }
+
+  // Binary raw bytes stay exact regardless of text state
+  const raw = new Uint8Array([0x00, 0xff, 0x41, 0x42]);
+  const binHex = buildDrawerHexDump("ignored", raw);
+  assert(
+    binHex === bytesToHexDump(raw) && binHex.includes("00 FF 41 42") && binHex.includes("|..AB|"),
+    `binary hex dump mismatch: ${binHex}`,
+  );
+});
+
+test("TablePlus SQL query helpers handle cursor location, row limit injection, beautify/uglify, and result search", () => {
+  const sample = "SELECT * FROM t\nWHERE id = 1\nAND name = 'ok';";
+  const pos = computeCursorLocation(sample, 1, 5);
+  assert(
+    pos.line === 2 && pos.column === 6 && pos.location === 21,
+    `unexpected cursor position: ${JSON.stringify(pos)}`,
+  );
+
+  // Row limit applies to bare SELECT/WITH, skips existing LIMIT and DML
+  assert(
+    applyQueryRowLimit("mysql", "SELECT * FROM users;", 500) === "SELECT * FROM users LIMIT 500;",
+    "should inject LIMIT 500 before trailing semicolon",
+  );
+  assert(
+    applyQueryRowLimit("mysql", "SELECT * FROM users LIMIT 100;", 500) ===
+      "SELECT * FROM users LIMIT 100;",
+    "should preserve explicit LIMIT",
+  );
+  assert(
+    applyQueryRowLimit("mysql", "UPDATE users SET active = 1;", 500) ===
+      "UPDATE users SET active = 1;",
+    "should not modify UPDATE statements",
+  );
+
+  // Beautify indentation modes & Uglify
+  const rawSql = "select id, name from users where a = 1 and b = 'hello   world';";
+  const tabFormatted = beautifySql("mysql", rawSql, {
+    indentWith: "tab",
+    indentWidth: 4,
+    indentType: "standard",
+  });
+  assert(tabFormatted.includes("\n\tAND"), `expected tab-indented AND, got:\n${tabFormatted}`);
+
+  const tabularRight = beautifySql("mysql", rawSql, {
+    indentWith: "spaces",
+    indentWidth: 2,
+    indentType: "tabular-right",
+  });
+  assert(
+    tabularRight.includes("  FROM users") && tabularRight.includes("SELECT id"),
+    `expected right-aligned tabular clauses, got:\n${tabularRight}`,
+  );
+
+  const uglified = uglifySql("SELECT id,\n  name -- drop comment\nFROM users\nWHERE msg = 'a   b';");
+  assert(
+    uglified === "SELECT id, name FROM users WHERE msg = 'a   b';",
+    `unexpected uglified SQL: ${uglified}`,
+  );
+
+  // Result search and replace helpers
+  assert(matchesResultSearch("Hello World", "world", "contains", false), "case-insensitive contains");
+  assert(!matchesResultSearch("Hello World", "world", "contains", true), "case-sensitive contains");
+  assert(
+    replaceResultSearchValue("Hello World", "world", "Navidog", "contains", false) ===
+      "Hello Navidog",
+    "case-insensitive replace mismatch",
+  );
+});
+
+test("single-clicking sidebar tables opens a replaceable italic preview tab until pinned by double-click", async () => {
+  const { unlink } = await import("fs/promises");
+  const dbPath = tempSqlitePath(`navidog-preview-tabs-${Date.now()}.sqlite`);
+  const connId = `preview-tabs-${Date.now()}`;
+  nativeApi.saveConnection({
+    id: connId,
+    name: "Preview Tab Test",
+    dialect: "sqlite",
+    groupId: null,
+    color: "green",
+    host: "",
+    port: 0,
+    username: "",
+    database: "main",
+    sqlitePath: dbPath,
+    savePassword: false,
+    connectTimeoutSecs: 10,
+    readTimeoutSecs: 30,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: null, saveSecret: false },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+
+  const tabIdFor = (table: string) => `table:${connId}:main::${table}`;
+
+  try {
+    await nativeApi.connect(connId);
+    await nativeApi.executeSql(
+      connId,
+      "CREATE TABLE alpha (id INTEGER PRIMARY KEY); CREATE TABLE beta (id INTEGER PRIMARY KEY); CREATE TABLE gamma (id INTEGER PRIMARY KEY);",
+      "main",
+    );
+    nativeApi.disconnect(connId);
+
+    const app = await open("./App.tsx", { width: 1400, height: 860, platform: "macos" });
+    await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+    await app.waitFor("Preview Tab Test");
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.waitUntil(() => app.windowIds().includes("main"));
+    await app.waitFor("id:navigator");
+    await app.waitFor("alpha");
+
+    // Single-clicking alpha opens an unpinned italic preview tab
+    await app.press("alpha");
+    await app.waitFor(`id:dock-tab-${tabIdFor("alpha")}`);
+    expect(app.texts().some((text) => text.startsWith("alpha@"))).toBe(false);
+    expect(app.spanStyle(`id:dock-tab-${tabIdFor("alpha")} >> text:alpha`).italic).toBe(true);
+
+    // Single-clicking beta replaces the unpinned alpha preview tab
+    await app.press("beta");
+    await app.waitFor(`id:dock-tab-${tabIdFor("beta")}`);
+    expect(app.layout(`id:dock-tab-${tabIdFor("alpha")}`)).toBeNull();
+    expect(app.spanStyle(`id:dock-tab-${tabIdFor("beta")} >> text:beta`).italic).toBe(true);
+
+    // Double-clicking the tab title pins beta (removes italic)
+    await app.press(`id:dock-tab-title-${tabIdFor("beta")}`);
+    await app.press(`id:dock-tab-title-${tabIdFor("beta")}`);
+    await app.waitUntil(
+      () => app.spanStyle(`id:dock-tab-${tabIdFor("beta")} >> text:beta`).italic === false,
+    );
+
+    // Now single-clicking gamma opens a new preview tab alongside pinned beta
+    await app.press("gamma");
+    await app.waitFor(`id:dock-tab-${tabIdFor("gamma")}`);
+    expect(app.layout(`id:dock-tab-${tabIdFor("beta")}`)).not.toBeNull();
+    expect(app.spanStyle(`id:dock-tab-${tabIdFor("gamma")} >> text:gamma`).italic).toBe(true);
+
+    // Double-clicking gamma in the sidebar pins it too
+    await app.press("gamma");
+    await app.press("gamma");
+    await app.waitUntil(
+      () => app.spanStyle(`id:dock-tab-${tabIdFor("gamma")} >> text:gamma`).italic === false,
+    );
+  } finally {
+    nativeApi.disconnect(connId);
+    nativeApi.deleteConnection(connId);
+    try {
+      await unlink(dbPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+});
+
+test("TitleBar status pill shows marquee sweep on refresh and clears after settling", async () => {
+  const { unlink } = await import("fs/promises");
+  const dbPath = tempSqlitePath(`navidog-sweep-test-${Date.now()}.sqlite`);
+  const connId = `test-sweep-${Date.now()}`;
+
+  nativeApi.saveConnection({
+    id: connId,
+    name: "Sweep SQLite Test",
+    dialect: "sqlite",
+    groupId: null,
+    color: "blue",
+    host: "",
+    port: 0,
+    username: "",
+    database: "main",
+    sqlitePath: dbPath,
+    savePassword: false,
+    connectTimeoutSecs: 10,
+    readTimeoutSecs: 30,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: null, saveSecret: false },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+
+  try {
+    await nativeApi.connect(connId);
+    const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+    await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+    await app.waitFor("Sweep SQLite Test");
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.waitUntil(() => app.windowIds().includes("main"));
+    await app.waitFor("id:titlebar-status-pill");
+    await app.waitFor("id:titlebar-refresh-btn");
+
+    await app.waitUntil(() => app.layout("id:titlebar-status-sweep") === null, { timeout: 3000 });
+
+    await app.press("id:titlebar-refresh-btn");
+    await app.waitFor("id:titlebar-status-sweep");
+
+    await app.waitUntil(() => app.layout("id:titlebar-status-sweep") === null, { timeout: 3000 });
+
+    await app.press("id:titlebar-status-pill");
+    await app.waitFor("id:connection-info-popover");
+  } finally {
+    nativeApi.disconnect(connId);
+    nativeApi.deleteConnection(connId);
+    try {
+      await unlink(dbPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+});
+
+test("Reconnect reloads sidebar tables and preserves open tabs without manual refresh", async () => {
+  const { unlink } = await import("fs/promises");
+  const dbPath = tempSqlitePath(`navidog-reconnect-test-${Date.now()}.sqlite`);
+  const connId = `test-reconnect-${Date.now()}`;
+  const tabIdFor = (table: string) => `table:${connId}:main::${table}`;
+
+  nativeApi.saveConnection({
+    id: connId,
+    name: "Reconnect SQLite Test",
+    dialect: "sqlite",
+    groupId: null,
+    color: "green",
+    host: "",
+    port: 0,
+    username: "",
+    database: "main",
+    sqlitePath: dbPath,
+    savePassword: false,
+    connectTimeoutSecs: 10,
+    readTimeoutSecs: 30,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: null, saveSecret: false },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+
+  try {
+    await nativeApi.connect(connId);
+    await nativeApi.executeSql(
+      connId,
+      "CREATE TABLE orders_initial (id INTEGER PRIMARY KEY, label TEXT); INSERT INTO orders_initial VALUES (1, 'before-reconnect');",
+      "main",
+    );
+    nativeApi.disconnect(connId);
+
+    const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+    await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+    await app.waitFor("Reconnect SQLite Test");
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.waitUntil(() => app.windowIds().includes("main"));
+    await app.waitFor("id:navigator");
+    await app.waitFor("orders_initial");
+
+    // Open a table tab so we also verify reconnect preserves open workspace tabs.
+    await app.press("orders_initial");
+    await app.waitFor(`id:dock-tab-${tabIdFor("orders_initial")}`);
+
+    // Create a second table on the live SQLite DB before clicking Reconnect.
+    await nativeApi.executeSql(
+      connId,
+      "CREATE TABLE orders_after_reconnect (id INTEGER PRIMARY KEY, label TEXT);",
+      "main",
+    );
+
+    // Trigger Reconnect from the Connection Info popover without pressing Refresh.
+    await app.press("id:titlebar-status-pill");
+    await app.waitFor("id:conn-info-reconnect-btn");
+    await app.press("id:conn-info-reconnect-btn");
+    await app.waitUntil(() => app.layout("id:connection-info-popover") === null, { timeout: 5000 });
+
+    // Both the original and newly created tables must appear automatically in the sidebar,
+    // and the previously open table tab must remain open.
+    await app.waitFor("orders_initial");
+    await app.waitFor("orders_after_reconnect");
+    expect(app.layout(`id:dock-tab-${tabIdFor("orders_initial")}`)).not.toBeNull();
+  } finally {
+    nativeApi.disconnect(connId);
+    nativeApi.deleteConnection(connId);
+    try {
+      await unlink(dbPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+});
+
+test("switches between TablePlus and Navicat styles live in Settings without disconnecting", async () => {
+  const { unlink } = await import("fs/promises");
+  const dbPath = tempSqlitePath(`navidog-uistyle-test-${Date.now()}.sqlite`);
+  const connId = `test-uistyle-${Date.now()}`;
+  const tabId = `table:${connId}:main::items`;
+
+  nativeApi.saveConnection({
+    id: connId,
+    name: "Dual Style SQLite",
+    dialect: "sqlite",
+    groupId: null,
+    color: "blue",
+    host: "",
+    port: 0,
+    username: "",
+    database: "main",
+    sqlitePath: dbPath,
+    savePassword: false,
+    connectTimeoutSecs: 10,
+    readTimeoutSecs: 30,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: { enabled: false, host: "", port: 22, username: "", authMethod: "password", privateKeyPath: null, saveSecret: false },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+
+  try {
+    await nativeApi.connect(connId);
+    await nativeApi.executeSql(
+      connId,
+      "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES (1, 'alpha');",
+      "main",
+    );
+    nativeApi.disconnect(connId);
+
+    const app = await open("./App.tsx", { width: 1280, height: 800, platform: "macos" });
+    await app.waitUntil(() => app.windowIds().includes("connection-manager"));
+    await app.waitFor("Dual Style SQLite");
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.press(`id:conn-manager-row-${connId}`);
+    await app.waitUntil(() => app.windowIds().includes("main"));
+    await app.waitFor("items");
+
+    // Open table tab while in TablePlus mode.
+    await app.press("items");
+    await app.waitFor(`id:dock-tab-${tabId}`);
+    expect(app.layout("id:dock-tab-objects")).toBeNull();
+    expect(app.layout("id:navicat-status-bar")).toBeNull();
+
+    // Open Settings and verify Startup Behavior is shown in TablePlus mode.
+    await app.press("label:Settings…");
+    await app.waitUntil(() => app.windowIds().includes("settings"));
+    await app.waitFor("id:settings-ui-style-navicat");
+    expect(app.layout("id:settings-startup-behavior")).not.toBeNull();
+
+    // Hot-switch to Navicat style.
+    await app.press("id:settings-ui-style-navicat");
+    await app.waitUntil(() => app.layout("id:settings-startup-behavior") === null);
+
+    // Main window immediately switches to Navicat shell with pinned Objects tab, StatusBar,
+    // SQL Command Logger button, and NavicatTableViewer with restored GridToolbar ("1 × 2").
+    await app.waitFor("id:dock-tab-objects");
+    await app.waitFor("id:navicat-status-bar");
+    await app.waitFor("id:navicat-titlebar-command-logger");
+    await app.waitFor(`id:dock-tab-${tabId}`);
+    await app.waitFor("1 × 2");
+
+    // Hot-switch back to TablePlus style: Objects tab & StatusBar disappear, open table tab stays live.
+    await app.press("id:settings-ui-style-tableplus");
+    await app.waitFor("id:settings-startup-behavior");
+    await app.waitUntil(() => app.layout("id:dock-tab-objects") === null);
+    await app.waitUntil(() => app.layout("id:navicat-status-bar") === null);
+    expect(app.layout(`id:dock-tab-${tabId}`)).not.toBeNull();
+  } finally {
+    nativeApi.disconnect(connId);
+    nativeApi.deleteConnection(connId);
+    try {
+      await unlink(dbPath);
+    } catch {
+      // ignore cleanup error
+    }
   }
 });
 

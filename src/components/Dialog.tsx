@@ -24,6 +24,7 @@ const DIALOG_WIDTHS = {
 /** Centered macOS modal dialog wrapping `nsh/base` Dialog. */
 export function ModalDialog(props: ModalDialogProps) {
   const size = () => props.size ?? "md";
+  const hasFooter = "footer" in props;
 
   return (
     <BaseDialog
@@ -43,28 +44,40 @@ export function ModalDialog(props: ModalDialogProps) {
     >
       <View
         testID={props.testID}
-        macos={{ backdrop: { material: "popover", blending: "behindWindow", state: "active" } }}
-        class={`${DIALOG_WIDTHS[size()]} max-h-[85%] overflow-hidden border border-border bg-popover shadow-2xl`}
+        class={`${DIALOG_WIDTHS[size()]} max-h-[85%] overflow-hidden border border-border/80 bg-popover shadow-2xl`}
         style={{
           borderRadius: 14,
           borderCurve: "continuous",
           pointerEvents: "auto",
         }}
       >
-        <View class="flex-row items-center justify-between border-b border-hairline bg-surface-subtle/70 px-4 py-3">
-          <View class="gap-0.5">
-            <Text class="text-[13px] font-semibold text-card-foreground">{props.title}</Text>
+        <View class="relative flex-row items-center justify-center px-5 pt-4 pb-2.5">
+          <View class="items-center gap-0.5 px-6">
+            <Text class="text-center text-[13.5px] font-semibold text-card-foreground">
+              {props.title}
+            </Text>
             <If when={props.description}>
-              {(desc) => <Text class="text-xs text-muted-foreground">{desc()}</Text>}
+              {(desc) => (
+                <Text class="text-center text-xs text-muted-foreground">{desc()}</Text>
+              )}
             </If>
           </View>
-          <IconButton icon="x" size="xs" accessibilityLabel="Close dialog" onPress={props.onClose} />
+          {!hasFooter && (
+            <View class="absolute right-3 top-3">
+              <IconButton
+                icon="x"
+                size="xs"
+                accessibilityLabel="Close dialog"
+                onPress={props.onClose}
+              />
+            </View>
+          )}
         </View>
 
-        <View class="flex-1 p-4">{props.children}</View>
+        <View class="flex-1 px-5 py-1.5">{props.children}</View>
 
-        {"footer" in props && (
-          <View class="flex-row items-center justify-end gap-2 border-t border-hairline bg-surface-subtle/60 px-4 py-2.5">
+        {hasFooter && (
+          <View class="flex-row items-center justify-end gap-2 px-5 pt-3 pb-4">
             {props.footer}
           </View>
         )}
@@ -97,7 +110,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       size="sm"
       footer={
         <View class="flex-row items-center gap-2">
-          <Button variant="outline" label={props.cancelLabel} onPress={props.onClose} />
+          <Button variant="soft" label={props.cancelLabel} onPress={props.onClose} />
           <Button
             variant={props.destructive ? "danger" : "primary"}
             label={props.confirmLabel}

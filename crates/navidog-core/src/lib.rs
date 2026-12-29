@@ -17,7 +17,7 @@ pub use ai::{
 };
 pub use config::{
     AiConnectionPolicy, ConfigStore, ConnectionConfig, ConnectionGroup, Dialect, RedisConfig,
-    RedisConnectionMode, SshAuthMethod, SshConfig, SslConfig, SslMode, app_data_root,
+    RedisConnectionMode, SafeMode, SshAuthMethod, SshConfig, SslConfig, SslMode, app_data_root,
 };
 pub use credentials::{CredentialKind, CredentialStore, KeyringStore, SecretVault, VaultStatus};
 pub use crypto::{CryptoError, CryptoMode, Key, Secret};

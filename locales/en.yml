@@ -6,7 +6,6 @@ app:
   connecting: Connecting…
   running: Executing query…
   saving: Saving changes…
-  objects_tab: Objects
   no_connection: No connection selected
   welcome_title: Welcome to Navidog
   welcome_subtitle: Connect to MySQL, PostgreSQL, SQLite, or Redis to browse data, edit records, and run queries or commands.
@@ -21,14 +20,17 @@ menu:
   query: Query
   tools: Tools
   help: Help
+  connection_manager: Connections…
   new_connection: New Connection…
   new_query: New Query
   new_table: New Table…
   refresh: Refresh
   close_tab: Close Tab
+  keep_tab_open: Keep Open
   close_other_tabs: Close Other Tabs
   close_all_tabs: Close All Tabs
   duplicate_tab: Duplicate Tab
+  reopen_closed_query: Reopen Closed Query
   detach_tab: Move Tab to New Window
   reattach_tab: Return to Main Window
   settings: Settings…
@@ -86,7 +88,8 @@ common:
 
 shell:
   sidebar_title: Connections
-  inspector_title: Inspector
+  objects_tab: Objects
+  inspector_title: Details
   no_tabs_title: No open editors
   no_tabs_hint: Double-click a table in the sidebar, or press %{shortcut} to jump to any object.
   status_connected: Connected
@@ -115,6 +118,7 @@ command:
   group_actions: Actions
   group_appearance: Appearance
   group_objects: Objects
+  cmd_connection_manager: Open Connection Manager
   cmd_new_connection: New Connection
   cmd_new_query: New SQL Query
   cmd_toggle_sidebar: Toggle Navigation Sidebar
@@ -151,10 +155,19 @@ settings:
   accent_emerald: Emerald
   accent_crimson: Crimson
   accent_amber: Amber
+  ui_style: Workspace Style
+  ui_style_desc: Switch between TablePlus-style and classic Navicat-style workspace layout
+  ui_style_tableplus: TablePlus
+  ui_style_navicat: Navicat
   language: Language
   language_system: Follow System
   language_en: English
   language_zh: 简体中文
+  startup: Startup
+  startup_behavior: On Startup
+  startup_behavior_desc: Choose whether launching Navidog opens the Connection Manager window or automatically reconnects the last active connection.
+  startup_connection_manager: Open Connection Manager
+  startup_restore_last: Restore Last Connection
   workspace_layout: Workspace Layout
   reset_dock_layout: Reset Dock Layout
   reset_dock_layout_desc: Restore left sidebar, Inspector, and AI Assistant panels to their default dock positions without closing open tabs.
@@ -285,8 +298,12 @@ connection:
   ai_policy_disabled: Disabled for This Connection
   ai_rules: AI Rules
   ai_rules_placeholder: Optional custom rules injected into AI prompts for this connection (e.g., soft-delete filters, naming conventions)…
-  read_only_guard: Read-only protection (block all CLI & MCP writes)
-  production_guard: Production database (block all CLI & MCP writes and DDL)
+  safe_mode: Safe Mode
+  safe_mode_off: Off (Execute writes directly)
+  safe_mode_confirm: Confirm (Preview SQL before writes & DDL)
+  safe_mode_strict: Strict (Require typing connection name before writes)
+  read_only_guard: Read-only protection (block UI, CLI & MCP writes)
+  production_guard: Production database (enforce Safe Mode & block CLI/MCP writes)
   test_connection: Test Connection
   testing: Testing…
   test_success: Connection succeeded (%{version}, %{ms} ms).
@@ -300,6 +317,26 @@ connection:
 
 navigator:
   search_placeholder: Filter connections & objects…
+  search_items_placeholder: Search for item…
+  search_queries_placeholder: Search queries…
+  search_history_placeholder: Search history…
+  tab_items: Items
+  tab_queries: Queries
+  tab_history: History
+  rail_display_options: Display Options
+  rail_show_database_name: Show database name
+  rail_show_connection_name: Show connection name
+  no_active_connection_title: No Active Connection
+  no_active_connection_hint: Open the Connection Manager to connect to a database.
+  open_connections_cta: Open Connections
+  switch_connection: Switch Active Connection
+  active_connections_header: Active Connections
+  databases_header: Databases
+  no_queries_title: No saved queries
+  no_queries_hint: Save a SQL query to see it here.
+  no_history_title: No query history
+  no_history_hint: Executed SQL statements will appear here.
+  add_new_item: Add new item
   filter_all: All
   filter_active: Active
   empty_title: No connections yet
@@ -320,6 +357,8 @@ navigator:
   action_new_schema: New Schema…
   action_new_query: New Query
   action_new_table: New Table
+  action_new_view: New View
+  action_new_function: New Function/Procedure
   action_open_table: Open Table
   action_design_table: Design Table
   action_open_designer: Design Object
@@ -330,6 +369,37 @@ navigator:
   action_truncate_table: Truncate Table
   action_drop_object: Drop Object…
   action_maintain: Maintain Table…
+
+connection_manager:
+  title: Connections
+  tab_connections: Connections
+  tab_recent: Recent
+  search_placeholder: Search connections…
+  new_connection: New Connection
+  new_group: New Group
+  open_workspace: Open Workspace
+  open_in_workspace: Open in Workspace
+  connected_badge: Connected
+  ungrouped: Ungrouped
+  empty_title: No saved connections
+  empty_hint: Create a database connection or group to get started.
+  recent_empty_title: No recent connections
+  recent_empty_hint: Connections you open will appear here for quick access.
+  new_submenu: New
+  just_now: Just now
+  time_minutes_ago: "%{count}m"
+  time_hours_ago: "%{count}h"
+  time_days_ago: "%{count}d"
+  open_connection_title: Open Connection
+  open_connection_search: Search for connection…
+  open_database_title: Open Database
+  open_database_search: Search for database…
+  new_ellipsis: New…
+  remove_from_workspace: Close Database in Window
+  close_connection: Close Connection
+  close_other_connections: Close Other Connections
+  move_db_to_new_window: Move Tab to New Window
+  already_opened_badge: Open
 
 objects:
   view_list: List
@@ -430,7 +500,22 @@ grid:
   unfreeze_all: Unfreeze All
   restore_order: Restore Default Columns
   columns_picker: Columns
+  columns_short: Columns
   show_all_columns: Show All
+  invert_columns: Invert
+  search_columns: Filter columns…
+  mode_data: Data
+  mode_structure: Structure
+  mode_index: Index
+  mode_triggers: Triggers
+  mode_ddl: DDL
+  mode_checks: Checks
+  add_row_short: Row
+  add_column_short: Column
+  add_index_short: Index
+  commit_changes: Commit
+  rows_summary: "%{from}-%{to} of %{total} rows"
+  rows_summary_open: "%{from}-%{to} rows"
   row_details: Row Details
   copy_as: Copy As
   copy_as_tsv: TSV
@@ -457,13 +542,53 @@ grid:
   null_label: "NULL"
 
 query:
+  tab_title: SQL Query
   untitled: Untitled Query
   run: Run
+  run_current: Run Current
   run_selected: Run Selected
   run_all: Run All
   cancel: Cancel
   explain: Explain
   format: Format
+  beautify: Beautify
+  uglify: Uglify
+  indent_with: Indent with
+  indent_width: Indent width
+  indent_type: Indent type
+  indent_tab: Tab
+  indent_spaces: Spaces
+  indent_standard: Standard
+  indent_tabular_left: Tabular left
+  indent_tabular_right: Tabular right
+  no_limit: No limit
+  limit_rows: "%{count} rows"
+  add_to_queries: Add to Queries
+  save_selection_to_queries: Save Selection to Queries…
+  added_to_queries_ok: "Added '%{name}' to Queries"
+  save_sql_as: Save SQL as...
+  default_run: Default
+  change_shortcuts: Change Shortcut Keys...
+  cursor_status: "line %{line}, column %{column}, location %{location}"
+  editor_options: Query Options
+  tab_data: Data
+  tab_message: Message
+  export_ellipsis: Export...
+  rows_count: "%{count} rows"
+  pin_result: Pin result
+  search_results: Search results
+  search_any_column: Any column
+  search_contains: Contains
+  search_equals: Equals
+  search_starts_with: Starts with
+  search_ends_with: Ends with
+  search_placeholder: Search
+  search_done: Done
+  search_match_case: Match Case
+  search_prev_match: Previous Match
+  search_next_match: Next Match
+  search_replace: Replace
+  search_replace_all: All
   save_query: Save Query
   save_as: Save As...
   save_name_label: Query Name
@@ -531,6 +656,8 @@ designer:
   col_comment: Comment
   add_column: Add Field
   insert_column: Insert Field
+  set_pk: Set as Primary Key
+  unset_pk: Remove Primary Key
   delete_column: Delete Field
   field_properties: Field Properties
   move_up: Move Up
@@ -571,8 +698,22 @@ designer:
   trigger_body: Definition
   trigger_properties: Trigger Definition
   triggers_count: "%{count} trigger(s)"
+  trigger_col_name: Name
+  trigger_col_event: Event
+  trigger_col_timing: Timing
+  trigger_col_created: Created
   add_trigger: Add Trigger
+  add_trigger_short: Trigger
+  manual_input: Manual input…
+  advanced_input: Advanced…
+  no_row_selected: No row selected
+  ddl_draft_badge: Draft
+  ddl_estimated_rows: "Estimated rows %{count}"
   table_name_label: Table Name
+  table_name_short: Name
+  primary_short: Primary
+  search_column_placeholder: Search for column…
+  search_index_placeholder: Search for index…
   table_engine_label: Engine
   table_charset_label: Charset
   table_collation_label: Collation
@@ -927,6 +1068,62 @@ redis:
   monitor_warning: "Warning: MONITOR streams every command processed by Redis and can significantly reduce server throughput in production."
   monitor_empty_title: Monitor is idle
   monitor_empty_desc: Click Start Monitor to observe live Redis commands in real time.
+
+safe_mode:
+  option_silent: Silent Mode - Send queries to the server without any warnings
+  option_alert1: Alert Mode 1 - Warn before sending queries to the server
+  option_alert2: Alert Mode 2 - Warn before sending queries to the server except SELECT/EXPLAIN/SHOW queries
+  option_safe1: Safe Mode 1 - Require confirmation before sending queries to the server
+  option_safe2: Safe Mode 2 - Require confirmation before sending queries to the server except SELECT/EXPLAIN/SHOW queries
+  dialog_title: Safe Mode Confirmation
+  confirm_execute: Execute SQL
+  confirm_hint: Review the SQL statements below before applying them to this protected connection.
+  strict_hint: "Strict Safe Mode is enabled. Type the connection name \"%{name}\" to confirm execution."
+  type_connection_name: "Type \"%{name}\" to enable Execute:"
+  read_only_blocked: "Connection \"%{name}\" is in Read-Only mode. Write operations are blocked."
+  badge_read_only: READ-ONLY
+  badge_production: PROD
+  badge_safe: SAFE
+  badge_strict: STRICT
+  risk_dml: DML WRITE
+  risk_read: READ QUERY
+  risk_ddl: DDL
+  risk_destructive: DESTRUCTIVE
+  action_table_edits: "Apply %{count} staged change(s) to %{table}"
+  action_schema_change: "Apply schema changes to %{table}"
+  action_query_run: Run SQL write statement
+  action_query_read: Run SQL query
+
+command_logger:
+  title: SQL Command Logger
+  subtitle: Real-time log of SQL statements sent to database sessions
+  search_placeholder: Search SQL, connection, database, or error…
+  current_connection_only: Current connection
+  errors_only: Errors only
+  clear: Clear
+  empty: No SQL commands recorded yet.
+  status_error: ERROR
+  rows: "%{count} rows"
+  sql_detail: Executed SQL
+  copy_sql: Copy SQL
+  open_in_query: Open in Query
+
+connection_info:
+  title: Connection Info
+  server: Server
+  host: Host
+  local_file: Local File
+  driver: Driver
+  db: DB
+  user: User
+  cipher: Cipher
+  insecure_no_cipher: Insecure (no cipher)
+  theme: Theme
+  disconnect: Disconnect
+  reconnect: Reconnect
+
+details:
+  search_fields: Search field…
 
 
 

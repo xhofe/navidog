@@ -23,6 +23,7 @@ import type {
   CellValue,
   CliInstallResult,
   CliStatus,
+  CommandLogEntry,
   CompletionItem,
   ConnectionConfig,
   ConnectionGroup,
@@ -60,6 +61,7 @@ import type {
   RedisStreamPage,
   RedisZSetPage,
   RowChange,
+  SafeMode,
   SavedQueryFile,
   SchemaDiffPlan,
   SchemaInfo,
@@ -162,6 +164,12 @@ export const nativeApi = {
   clearHistory(): void {
     NavidogConfig.clearHistory();
   },
+  listCommandLogs(limit = 300, connectionId?: string | null): CommandLogEntry[] {
+    return NavidogConfig.listCommandLogs(limit, connectionId ?? null);
+  },
+  clearCommandLogs(): void {
+    NavidogConfig.clearCommandLogs();
+  },
   saveSnippet(snippet: SqlSnippet): SqlSnippet {
     return NavidogConfig.saveSnippet(snippet);
   },
@@ -234,6 +242,19 @@ export const nativeApi = {
   },
   openLogDir(): string {
     return NavidogConfig.openLogDir();
+  },
+  saveReloadSnapshot(token: string, payload: string): void {
+    NavidogConfig.saveReloadSnapshot(token, payload);
+  },
+  takeReloadSnapshot(token: string): string | null {
+    return NavidogConfig.takeReloadSnapshot(token) ?? null;
+  },
+  hasReloadSnapshot(): boolean {
+    try {
+      return NavidogConfig.hasReloadSnapshot();
+    } catch {
+      return false;
+    }
   },
 
   testConnection(
@@ -357,6 +378,12 @@ export const nativeApi = {
   setDatasetCellInput(datasetId: number, row: number, col: number, text: string): DatasetStats {
     return NavidogDataset.setCellInput(datasetId, row, col, text);
   },
+  setDatasetCellsInput(
+    datasetId: number,
+    edits: Array<{ row: number; col: number; text: string }>,
+  ): DatasetStats {
+    return NavidogDataset.setCellsInput(datasetId, edits);
+  },
   addDatasetRow(datasetId: number): DatasetStats {
     return NavidogDataset.addRow(datasetId);
   },
@@ -368,6 +395,9 @@ export const nativeApi = {
   },
   discardDatasetChanges(datasetId: number): DatasetStats {
     return NavidogDataset.discardChanges(datasetId);
+  },
+  undoDatasetChange(datasetId: number): DatasetStats {
+    return NavidogDataset.undoChange(datasetId);
   },
   pasteDatasetTsv(
     datasetId: number,

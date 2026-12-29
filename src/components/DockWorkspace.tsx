@@ -35,7 +35,7 @@ export function DockWorkspace(props: DockWorkspaceProps) {
       dropIndicatorClass={`rounded-[8px] border-2 border-primary bg-primary/10 ${
         own.dropIndicatorClass ?? ""
       }`}
-      handleClass={`w-px bg-hairline hover:bg-primary/50 active:bg-primary transition-colors duration-120 ${
+      handleClass={`w-[5px] bg-transparent hover:bg-primary/40 active:bg-primary/70 transition-colors duration-120 ${
         own.handleClass ?? ""
       }`}
       dockClass={`bg-transparent ${own.dockClass ?? ""}`}

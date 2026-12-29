@@ -3,7 +3,7 @@ import { Button as BaseButton, Tooltip as BaseTooltip, type ButtonProps as BaseB
 import { Icon, type IconName, type IconTone } from "./Icon";
 import { Spinner } from "./Spinner";
 
-export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "soft" | "outline" | "ghost" | "danger";
 export type ButtonSize = "xs" | "sm" | "md";
 
 export interface AppButtonProps extends Omit<BaseButtonProps, "children"> {
@@ -22,6 +22,8 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
     "bg-primary shadow-xs hover:opacity-90 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
   secondary:
     "bg-card border border-border/80 shadow-xs hover:bg-accent/60 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
+  soft:
+    "bg-foreground/[0.06] hover:bg-foreground/[0.11] active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
   outline:
     "bg-card/80 border border-border/80 hover:bg-accent/60 active:scale-[0.97] focus-visible:border-ring disabled:opacity-45",
   ghost:
@@ -43,6 +45,7 @@ const GLASS_VARIANT_CLASSES: Partial<Record<ButtonVariant, string>> = {
 const TEXT_CLASSES: Record<ButtonVariant, string> = {
   primary: "text-primary-foreground font-medium",
   secondary: "text-foreground font-medium",
+  soft: "text-foreground font-medium",
   outline: "text-foreground font-medium",
   ghost: "text-foreground",
   danger: "text-destructive-foreground font-medium",
@@ -51,6 +54,7 @@ const TEXT_CLASSES: Record<ButtonVariant, string> = {
 const ICON_TONES: Record<ButtonVariant, IconTone> = {
   primary: "primary-foreground",
   secondary: "foreground",
+  soft: "foreground",
   outline: "foreground",
   ghost: "muted-foreground",
   danger: "destructive-foreground",

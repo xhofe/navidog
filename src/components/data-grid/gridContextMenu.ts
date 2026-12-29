@@ -80,6 +80,7 @@ export interface GridContextMenuParams {
   onSetNull: (row: number, col: number) => void;
   onCopyCell: (row: number, col: number) => void;
   onInspectCell?: (row: number, col: number) => void;
+  onOpenRowDetails?: (row: number) => void;
   onCopy: (format: CopyFormat) => void;
   onPaste: () => void;
   onInsertRow?: () => void;
@@ -118,6 +119,12 @@ export function showGridContextMenu(p: GridContextMenuParams): void {
         ? {
             label: t("grid.value_drawer_title"),
             onSelect: () => p.onInspectCell?.(row!, col!),
+          }
+        : null,
+      row != null && row >= 0 && row < rowCount && p.onOpenRowDetails
+        ? {
+            label: t("grid.row_details"),
+            onSelect: () => p.onOpenRowDetails?.(row),
           }
         : null,
       hasCell ? { type: "separator" as const } : null,

@@ -50,6 +50,7 @@ export interface SearchInputProps {
   accessibilityLabel?: string;
   onSubmit?: () => void;
   ref?: (node: InputRef) => void;
+  autoFocus?: boolean;
   /** Translucent fill for a field sitting on vibrancy instead of an opaque card. */
   glass?: boolean;
   class?: string;
@@ -68,6 +69,7 @@ export function SearchInput(props: SearchInputProps) {
       <BaseInput
         ref={props.ref}
         value={props.value}
+        autoFocus={props.autoFocus}
         placeholder={props.placeholder}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder ?? "Search"}
         onChange={({ value }) => props.onChange(value)}

@@ -30,6 +30,12 @@ pub struct ColumnDraft {
     pub type_suffix: Option<String>,
     #[serde(default)]
     pub identity_kind: Option<String>,
+    #[serde(default)]
+    pub character_set: Option<String>,
+    #[serde(default)]
+    pub collation: Option<String>,
+    #[serde(default)]
+    pub extra: Option<String>,
     pub nullable: bool,
     pub primary_key: bool,
     pub auto_increment: bool,
@@ -49,6 +55,9 @@ impl From<&ColumnInfo> for ColumnDraft {
             type_scale: c.type_scale,
             type_suffix: c.type_suffix.clone(),
             identity_kind: c.identity_kind.clone(),
+            character_set: c.character_set.clone(),
+            collation: c.collation.clone(),
+            extra: c.extra.clone(),
             nullable: c.nullable,
             primary_key: c.primary_key,
             auto_increment: c.auto_increment,
@@ -273,9 +282,26 @@ fn normalized_index_method(method: Option<&str>) -> String {
     }
 }
 
+fn mysql_index_kind_prefix(dialect: Dialect, method: Option<&str>) -> Option<&'static str> {
+    if !matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
+        return None;
+    }
+    let m = method?.trim();
+    if m.eq_ignore_ascii_case("fulltext") {
+        Some("FULLTEXT ")
+    } else if m.eq_ignore_ascii_case("spatial") {
+        Some("SPATIAL ")
+    } else {
+        None
+    }
+}
+
 fn using_method_clause(dialect: Dialect, method: Option<&str>) -> String {
     let m = method.unwrap_or("").trim();
     if m.is_empty() || m.eq_ignore_ascii_case("btree") {
+        return String::new();
+    }
+    if mysql_index_kind_prefix(dialect, Some(m)).is_some() {
         return String::new();
     }
     match dialect {
@@ -327,8 +353,122 @@ fn pg_set_generated_clause(kind: &str) -> Option<&'static str> {
     }
 }
 
+/// Returns true if a MySQL/MariaDB column type accepts `CHARACTER SET` / `COLLATE` clauses.
+fn mysql_type_supports_charset(base: &str, data_type: &str) -> bool {
+    let raw = if !base.trim().is_empty() {
+        base
+    } else {
+        data_type
+    };
+    let head = raw.split('(').next().unwrap_or(raw);
+    let normalized = head
+        .split_whitespace()
+        .map(|w| w.to_ascii_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        normalized.as_str(),
+        "char"
+            | "varchar"
+            | "tinytext"
+            | "text"
+            | "mediumtext"
+            | "longtext"
+            | "enum"
+            | "set"
+            | "nchar"
+            | "nvarchar"
+            | "character"
+            | "character varying"
+            | "national char"
+            | "national varchar"
+            | "national character"
+            | "national character varying"
+            | "long varchar"
+    )
+}
+
+/// Returns true if `s` consists solely of one or more valid PostgreSQL double-quoted identifiers
+/// joined by `.` (e.g. `"private"."casefold"`).
+fn is_pg_quoted_ident_chain(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes[0] != b'"' {
+        return false;
+    }
+    let mut i = 0;
+    loop {
+        if i >= bytes.len() || bytes[i] != b'"' {
+            return false;
+        }
+        i += 1;
+        let mut closed = false;
+        while i < bytes.len() {
+            if bytes[i] == b'"' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                closed = true;
+                break;
+            }
+            i += 1;
+        }
+        if !closed {
+            return false;
+        }
+        if i == bytes.len() {
+            return true;
+        }
+        if bytes[i] != b'.' {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// Formats a PostgreSQL collation reference for DDL, preserving pre-quoted schema-qualified
+/// names (`"private"."casefold"`) while quoting bare names (including dotted `en_US.utf8`).
+fn format_pg_collation_ref(coll: &str) -> String {
+    let trimmed = coll.trim();
+    if is_pg_quoted_ident_chain(trimmed) {
+        return trimmed.to_owned();
+    }
+    quote_ident(Dialect::Postgres, trimmed)
+}
+
 fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> String {
     let mut parts = vec![quote_ident(dialect, &col.name), format_type_ref(dialect, col)];
+
+    if matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
+        if mysql_type_supports_charset(&col.type_base, &col.data_type) {
+            if let Some(cs) = col
+                .character_set
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                parts.push(format!("CHARACTER SET {cs}"));
+            }
+            if let Some(coll) = col
+                .collation
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                parts.push(format!("COLLATE {coll}"));
+            }
+        }
+    } else if dialect == Dialect::Postgres {
+        if let Some(coll) = col
+            .collation
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+        {
+            parts.push(format!("COLLATE {}", format_pg_collation_ref(coll)));
+        }
+    }
 
     if dialect == Dialect::Postgres {
         if let Some(kind) = effective_draft_pg_identity(col) {
@@ -349,10 +489,6 @@ fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> St
         parts.push("NOT NULL".to_owned());
     }
 
-    if col.auto_increment && matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
-        parts.push("AUTO_INCREMENT".to_owned());
-    }
-
     if let Some(def) = col
         .default_value
         .as_deref()
@@ -362,6 +498,25 @@ fn format_column_def(dialect: Dialect, col: &ColumnDraft, inline_pk: bool) -> St
         // PostgreSQL forbids combining GENERATED ... AS IDENTITY with DEFAULT.
         if !(dialect == Dialect::Postgres && effective_draft_pg_identity(col).is_some()) {
             parts.push(format!("DEFAULT {def}"));
+        }
+    }
+
+    if matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
+        let extra_raw = col.extra.as_deref().map(str::trim).unwrap_or("");
+        let has_ai_in_extra = extra_raw.to_ascii_lowercase().contains("auto_increment");
+        if col.auto_increment && !has_ai_in_extra {
+            parts.push("AUTO_INCREMENT".to_owned());
+        }
+        if !extra_raw.is_empty() {
+            // Strip MySQL 8 `DEFAULT_GENERATED` metadata marker which is not valid DDL syntax.
+            let cleaned = extra_raw
+                .split_whitespace()
+                .filter(|tok| !tok.eq_ignore_ascii_case("DEFAULT_GENERATED"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !cleaned.is_empty() {
+                parts.push(cleaned);
+            }
         }
     }
 
@@ -421,7 +576,14 @@ fn format_create_index_sql(
     {
         return None;
     }
-    let unique = if idx.unique { "UNIQUE " } else { "" };
+    let kind_prefix = mysql_index_kind_prefix(dialect, idx.method.as_deref());
+    let unique = if let Some(prefix) = kind_prefix {
+        prefix
+    } else if idx.unique {
+        "UNIQUE "
+    } else {
+        ""
+    };
     let cols = idx
         .columns
         .iter()
@@ -971,8 +1133,19 @@ fn diff_mysql(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPlan>
             Some(orig) => {
                 if let Some(old_col) = old.columns.iter().find(|c| &c.name == orig) {
                     let renamed = orig != &col.name;
+                    let old_supports_cs =
+                        mysql_type_supports_charset(&old_col.type_base, &old_col.data_type);
+                    let new_supports_cs =
+                        mysql_type_supports_charset(&col.type_base, &col.data_type);
+                    let old_cs = old_supports_cs.then_some(old_col.character_set.as_deref()).flatten();
+                    let new_cs = new_supports_cs.then_some(col.character_set.as_deref()).flatten();
+                    let old_coll = old_supports_cs.then_some(old_col.collation.as_deref()).flatten();
+                    let new_coll = new_supports_cs.then_some(col.collation.as_deref()).flatten();
                     let changed = renamed
                         || info_type_key(old_col) != draft_type_key(col)
+                        || old_cs != new_cs
+                        || old_coll != new_coll
+                        || old_col.extra != col.extra
                         || old_col.nullable != col.nullable
                         || old_col.auto_increment != col.auto_increment
                         || old_col.default_value != col.default_value
@@ -1169,9 +1342,24 @@ fn diff_postgres(old: &TableMetadata, after: &TableDraft) -> Result<SchemaDiffPl
                         ));
                     }
                     let col_q = quote_ident(d, &col.name);
-                    if info_type_key(old_col) != draft_type_key(col) {
+                    let old_coll = old_col
+                        .collation
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+                    let new_coll = col
+                        .collation
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+                    if info_type_key(old_col) != draft_type_key(col) || old_coll != new_coll {
+                        let collate_clause = match new_coll {
+                            Some(c) => format!(" COLLATE {}", format_pg_collation_ref(c)),
+                            None if old_coll.is_some() => " COLLATE \"default\"".to_owned(),
+                            None => String::new(),
+                        };
                         statements.push(format!(
-                            "ALTER TABLE {target}\n  ALTER COLUMN {col_q} TYPE {};",
+                            "ALTER TABLE {target}\n  ALTER COLUMN {col_q} TYPE {}{collate_clause};",
                             format_type_ref(d, col)
                         ));
                     }
@@ -1587,6 +1775,9 @@ mod tests {
             type_scale: None,
             type_suffix: None,
             identity_kind: None,
+            character_set: None,
+            collation: None,
+            extra: None,
             nullable: true,
             primary_key: false,
             auto_increment: false,
@@ -1607,6 +1798,9 @@ mod tests {
             type_scale: None,
             type_suffix: None,
             identity_kind: None,
+            character_set: None,
+            collation: None,
+            extra: None,
             nullable: true,
             primary_key: false,
             auto_increment: false,
@@ -1751,6 +1945,9 @@ mod tests {
                 type_scale: None,
                 type_suffix: None,
                 identity_kind: None,
+                character_set: None,
+                collation: None,
+                extra: None,
                 nullable,
                 primary_key: pk,
                 auto_increment: false,
@@ -2182,6 +2379,7 @@ mod tests {
                 timing: String::new(),
                 event: String::new(),
                 body: "CREATE TRIGGER trg_old AFTER INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION fn_old()".into(),
+                created: None,
             }],
         };
 
@@ -2191,6 +2389,7 @@ mod tests {
             timing: "AFTER".into(),
             event: "UPDATE".into(),
             body: "EXECUTE FUNCTION fn_new()".into(),
+            created: None,
         }];
         // Incomplete FK (empty ref_columns) must not emit invalid SQL.
         after.foreign_keys.push(ForeignKeyInfo {
@@ -2211,5 +2410,167 @@ mod tests {
                 "CREATE TRIGGER \"trg_new\" AFTER UPDATE ON \"public\".\"orders\"\n  FOR EACH ROW\n  EXECUTE FUNCTION fn_new();",
             ]
         );
+    }
+
+    #[test]
+    fn mysql_and_mariadb_omit_charset_and_collation_for_numeric_types() {
+        for dialect in [Dialect::MySql, Dialect::MariaDb] {
+            let mut old_col = info_col("code", "varchar(64)", 1);
+            old_col.type_base = "varchar".into();
+            old_col.type_length = Some(64);
+            old_col.character_set = Some("utf8mb4".into());
+            old_col.collation = Some("utf8mb4_unicode_ci".into());
+
+            let old = TableMetadata {
+                dialect,
+                database: Some("app".into()),
+                schema: Some("app".into()),
+                name: "items".into(),
+                engine: Some("InnoDB".into()),
+                charset: Some("utf8mb4".into()),
+                collation: Some("utf8mb4_unicode_ci".into()),
+                comment: None,
+                owner: None,
+                primary_key_name: None,
+                columns: vec![old_col],
+                indexes: Vec::new(),
+                foreign_keys: Vec::new(),
+                checks: Vec::new(),
+                triggers: Vec::new(),
+            };
+
+            let mut after = TableDraft::from_metadata(&old);
+            // Switching type to int while stale character_set/collation remain on the draft.
+            after.columns[0].type_base = "int".into();
+            after.columns[0].type_length = None;
+            after.columns[0].data_type = "int".into();
+
+            let modify_plan = diff_table_draft(Some(&old), &after).unwrap();
+            assert_eq!(modify_plan.statements.len(), 1);
+            assert!(
+                !modify_plan.statements[0].contains("CHARACTER SET")
+                    && !modify_plan.statements[0].contains("COLLATE"),
+                "unexpected charset/collation in MODIFY COLUMN: {}",
+                modify_plan.statements[0]
+            );
+
+            // CREATE TABLE uses the same column formatter.
+            let create_plan = diff_table_draft(None, &after).unwrap();
+            assert!(!create_plan.statements[0].contains("CHARACTER SET utf8mb4"));
+            assert!(!create_plan.statements[0].contains("COLLATE utf8mb4_unicode_ci"));
+        }
+    }
+
+    #[test]
+    fn postgres_preserves_schema_qualified_and_dotted_collations() {
+        let mut custom = ColumnDraft::from(&info_col("a", "text", 1));
+        custom.original_name = None;
+        custom.collation = Some("\"private\".\"casefold\"".into());
+        let mut builtin = ColumnDraft::from(&info_col("b", "text", 2));
+        builtin.original_name = None;
+        builtin.collation = Some("en_US.utf8".into());
+
+        let draft = TableDraft {
+            dialect: Dialect::Postgres,
+            database: Some("app".into()),
+            schema: Some("public".into()),
+            name: "docs".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            owner: None,
+            primary_key_name: None,
+            columns: vec![custom, builtin],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+            triggers: Vec::new(),
+        };
+
+        let plan = diff_table_draft(None, &draft).unwrap();
+        assert!(plan.statements[0].contains("COLLATE \"private\".\"casefold\""));
+        assert!(plan.statements[0].contains("COLLATE \"en_US.utf8\""));
+    }
+
+    #[test]
+    fn postgres_diffs_column_collation_changes() {
+        let mut old_col = info_col("title", "text", 1);
+        old_col.type_base = "text".into();
+        let old = TableMetadata {
+            dialect: Dialect::Postgres,
+            database: Some("app".into()),
+            schema: Some("public".into()),
+            name: "posts".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            owner: None,
+            primary_key_name: None,
+            columns: vec![old_col],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+            triggers: Vec::new(),
+        };
+        let mut after = TableDraft::from_metadata(&old);
+        after.columns[0].collation = Some("\"private\".\"casefold\"".into());
+
+        let plan = diff_table_draft(Some(&old), &after).unwrap();
+        assert_eq!(
+            plan.statements,
+            vec!["ALTER TABLE \"public\".\"posts\"\n  ALTER COLUMN \"title\" TYPE text COLLATE \"private\".\"casefold\";"]
+        );
+    }
+
+    #[test]
+    fn mysql_maps_fulltext_and_spatial_to_index_kinds_not_using_methods() {
+        let draft = TableDraft {
+            dialect: Dialect::MySql,
+            database: Some("app".into()),
+            schema: Some("app".into()),
+            name: "docs".into(),
+            engine: Some("InnoDB".into()),
+            charset: None,
+            collation: None,
+            comment: None,
+            owner: None,
+            primary_key_name: None,
+            columns: vec![
+                ColumnDraft::from(&info_col("body", "text", 1)),
+                ColumnDraft::from(&info_col("geom", "geometry", 2)),
+            ],
+            indexes: vec![
+                IndexInfo {
+                    name: "idx_body_ft".into(),
+                    columns: vec!["body".into()],
+                    unique: false,
+                    primary: false,
+                    method: Some("FULLTEXT".into()),
+                    predicate: None,
+                    include_columns: Vec::new(),
+                    constraint_name: None,
+                },
+                IndexInfo {
+                    name: "idx_geom_sp".into(),
+                    columns: vec!["geom".into()],
+                    unique: false,
+                    primary: false,
+                    method: Some("SPATIAL".into()),
+                    predicate: None,
+                    include_columns: Vec::new(),
+                    constraint_name: None,
+                },
+            ],
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+            triggers: Vec::new(),
+        };
+        let plan = diff_table_draft(None, &draft).unwrap();
+        let joined = plan.statements.join("\n");
+        assert!(joined.contains("CREATE FULLTEXT INDEX `idx_body_ft`"), "{joined}");
+        assert!(joined.contains("CREATE SPATIAL INDEX `idx_geom_sp`"), "{joined}");
+        assert!(!joined.contains("USING FULLTEXT") && !joined.contains("USING SPATIAL"), "{joined}");
     }
 }

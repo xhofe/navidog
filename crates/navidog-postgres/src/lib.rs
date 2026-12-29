@@ -922,7 +922,9 @@ impl Session for PostgresSession {
                         tn.nspname, \
                         a.atttypmod, \
                         te.typname, \
-                        ten.nspname \
+                        ten.nspname, \
+                        coll.collname, \
+                        colln.nspname \
                  FROM pg_attribute a \
                  JOIN pg_class c ON c.oid = a.attrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -931,6 +933,8 @@ impl Session for PostgresSession {
                  LEFT JOIN pg_type te ON te.oid = t.typelem \
                  LEFT JOIN pg_namespace ten ON ten.oid = te.typnamespace \
                  LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+                 LEFT JOIN pg_collation coll ON coll.oid = a.attcollation AND a.attcollation <> 0 \
+                 LEFT JOIN pg_namespace colln ON colln.oid = coll.collnamespace \
                  WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped \
                  ORDER BY a.attnum",
                 &[&sc, &table],
@@ -973,6 +977,12 @@ impl Session for PostgresSession {
                     type_scale,
                     None,
                 );
+                let col_collation_name: Option<String> = r.get(12);
+                let col_collation_ns: Option<String> = r.get(13);
+                let col_collation = format_pg_column_collation(
+                    col_collation_ns.as_deref(),
+                    col_collation_name.as_deref(),
+                );
                 ColumnInfo {
                     primary_key: pk_cols.contains(&name),
                     name,
@@ -983,6 +993,13 @@ impl Session for PostgresSession {
                     type_scale,
                     type_suffix: None,
                     identity_kind,
+                    character_set: None,
+                    collation: col_collation,
+                    extra: if auto_increment {
+                        Some("auto_increment".to_owned())
+                    } else {
+                        None
+                    },
                     nullable: r.get(2),
                     auto_increment,
                     default_value,
@@ -1156,6 +1173,7 @@ impl Session for PostgresSession {
                 timing: String::new(),
                 event: String::new(),
                 body: r.get(1),
+                created: None,
             })
             .collect();
 
@@ -1845,6 +1863,22 @@ impl Session for PostgresSession {
     }
 }
 
+/// Formats a PostgreSQL column collation while preserving non-`pg_catalog` namespaces.
+/// Built-in `pg_catalog` collations (including dotted names like `en_US.utf8`) stay bare,
+/// while schema-qualified collations are emitted with quoted components (`"private"."casefold"`).
+fn format_pg_column_collation(nsp: Option<&str>, name: Option<&str>) -> Option<String> {
+    let name = name.map(str::trim).filter(|c| !c.is_empty() && *c != "default")?;
+    let ns = nsp.map(str::trim).filter(|s| !s.is_empty() && *s != "pg_catalog");
+    match ns {
+        Some(schema) => Some(format!(
+            "{}.{}",
+            quote_ident(Dialect::Postgres, schema),
+            quote_ident(Dialect::Postgres, name)
+        )),
+        None => Some(name.to_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2332,6 +2366,23 @@ mod tests {
         assert_eq!(
             classify_pg_tx_stmt("ROLLBACK PREPARED 'tx_1';"),
             PgTxAction::None
+        );
+    }
+
+    #[test]
+    fn formats_pg_column_collations_preserving_custom_namespaces() {
+        assert_eq!(format_pg_column_collation(Some("pg_catalog"), Some("default")), None);
+        assert_eq!(
+            format_pg_column_collation(Some("pg_catalog"), Some("en_US.utf8")),
+            Some("en_US.utf8".into())
+        );
+        assert_eq!(
+            format_pg_column_collation(Some("private"), Some("casefold")),
+            Some("\"private\".\"casefold\"".into())
+        );
+        assert_eq!(
+            format_pg_column_collation(Some("my.ns"), Some("my\"coll")),
+            Some("\"my.ns\".\"my\"\"coll\"".into())
         );
     }
 }

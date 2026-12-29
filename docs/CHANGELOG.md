@@ -4,11 +4,26 @@
 
 ### ✨ New Features
 
+- Add a live-switchable **Workspace Style** selector (`TablePlus` / `Navicat`) in Settings → General → Appearance, preserving the classic Navicat single-window tree, pinned Objects home tab, bottom status bar, and Table Viewer toolbar alongside the new TablePlus experience using unified component styles.
+- Add TablePlus-style Data/Structure in-tab switching in the Table Viewer bottom bar, searchable/invertible column visibility picker with per-table memory, connection-level Safe Mode (`Off` / `Confirm` / `Strict`) and UI Read-Only guards with environment header strips, and a real-time SQL Command Logger (`Cmd/Ctrl+Shift+L`).
+- Add a TablePlus-style standalone Connection Manager window (`Cmd/Ctrl+N`) with Connections/Recent views, groups, search, and multi-window independent workspaces, a configurable Startup Behavior setting (Open Connection Manager vs. Restore Last Connection), toolbar Open Connection / Open Database pickers, a resizable workspace sidebar with an auto-hiding opened-database rail (hidden when ≤1 DB is open), and Items / Queries / History tabs.
 - Redesign the table viewer filter bar to match TablePlus with multi-row enable/disable toggles, row-level Raw SQL mode, extended dialect-safe operators (`Not Contains`, `Contains (CI)`, `LIKE`/`NOT LIKE`, `NOT IN`, `BETWEEN`), per-row `Apply` and `Apply All` (`AND`/`OR`) actions, full keyboard shortcut navigation, filtered result export, and SQL query preview.
 
 ### ⚡ Improvements
 
+- Replace the left opened-database rail loading spinner with a Liquid Glass left-to-right marquee light sweep and luminous bottom comet animation on the top connection status pill while connecting or refreshing.
+- Streamline the Connection Manager window by removing inline row Edit/Connect buttons and bottom left-rail actions, and refresh the empty workspace canvas with a light three-color Navidog illustration and a borderless, background-free shortcuts list.
+- Polish the Table Viewer Structure mode, sidebar, and Details inspector to align with TablePlus: unify Data/Structure row selection tint, add Up/Down keyboard row navigation, expand Structure grid to all 11 schema columns with native dropdown menus and per-cell/Details dirty highlighting, support `Cmd/Ctrl+Z` step undo and `Cmd/Ctrl+S` commit for both Data and Structure edits, show full table+index DDL and split Triggers popovers from the bottom bar, allow inline editing of table comments in Details with dirty highlighting, and align the left sidebar chrome and footer height.
+- Remove the legacy Objects home tab, redesign the Indexes tab to match the Structure spreadsheet grid, unify modal dialogs into a clean borderless TablePlus-style sheet, streamline sidebar and Table Viewer bottom bar chrome, and add VS Code-style italic preview tabs on single-click in the sidebar (replaced on next single-click and pinned on double-click of the table or tab title).
 - Build against Native Shell 0.11.1 and sync `navidog-data-table` with upstream `nsh-base` 0.11.1 improvements (proportional scrollbar projection, single-line break folding, Shift-wheel horizontal scrolling, column-update cell refreshes, and focus handling).
+- Redesign the SQL Query Workbench to match TablePlus: move controls into a compact editor footer bar (caret readout, AI menu, Row Limit selector, Beautify/Uglify split button with indent settings, and Run Current/All split button with default mode and Save actions), streamline the result bottom bar (`Data | Message | Explain`, elapsed time, row count, pin, inline result Search & Replace, and `Export...`), remove the redundant DataGrid top strip, show only muted comments beneath column header names, and blend code editor line-number gutters seamlessly with the editor background.
+- Widen the opened-database rail with wrapped non-truncated labels and a bottom multi-select display switcher (`Show database name` / `Show connection name`, joined with `:`), raise the tab bar and sidebar header to a unified `40px` height with aligned hairlines, simplify table tab titles to the bare table name and SQL query tab titles to `SQL Query`, and make the primary SQL tab auto-persist per database without unsaved-close prompts while keeping `Add to Queries`, right-click selection saving, and reopening closed extra query tabs non-destructive.
+
+### 🐛 Bug Fixes
+
+- Preserve live workspace windows, connected sessions, and open tabs across in-process JS reloads (`Cmd+R` in dev hosts) instead of falling back to the Connection Manager, and scope `Cmd+R` refresh/run dispatch to the focused workspace window even when a grid or editor holds focus.
+- Fix cell value drawer corruption when toggling between Text, JSON, and Hex tabs by deriving UTF-8 hex dumps non-destructively without overwriting the canonical cell text.
+- Fix reconnecting from the Connection Info popover failing to reload sidebar tables for non-PostgreSQL connections (MySQL, MariaDB, SQLite) and preserve opened databases and workspace tabs across reconnects.
 
 ## 0.1.0-alpha.3 - 2026-12-25
 

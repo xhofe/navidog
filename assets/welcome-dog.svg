@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="176" viewBox="0 0 280 176" fill="none">
+  <!-- Navidog empty workspace illustration: calm sitting dog with database stack & floating data card.
+       Strictly 3 light colors: slate #94A3B8, pale sky blue #D8E9FF, soft warm apricot #FBE2C4. -->
+
+  <!-- Subtle airy ground line -->
+  <path d="M22 148 H30 M38 148 H242 M250 148 H258" stroke="#94A3B8" stroke-opacity="0.36" stroke-width="1.6" stroke-linecap="round"/>
+
+  <!-- Soft dotted trajectory connecting database stack to floating table card -->
+  <path d="M82 74 C98 36 150 22 194 42" stroke="#94A3B8" stroke-opacity="0.3" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="3 5"/>
+
+  <!-- Left: Minimalist 3-tier database cylinder -->
+  <g>
+    <!-- Soft lower cylinder tint -->
+    <path d="M44 92 V139 C44 144 56 148 71 148 C86 148 98 144 98 139 V92 Z" fill="#D8E9FF" fill-opacity="0.32"/>
+    <!-- Cylinder body outline -->
+    <path d="M44 92 V139 C44 144 56 148 71 148 C86 148 98 144 98 139 V92" stroke="#94A3B8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Tier dividers -->
+    <path d="M44 108 C44 113 56 117 71 117 C86 117 98 113 98 108" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M44 124 C44 129 56 133 71 133 C86 133 98 129 98 124" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round"/>
+    <!-- Top cap filled with pale sky blue -->
+    <ellipse cx="71" cy="92" rx="27" ry="8.5" fill="#D8E9FF" stroke="#94A3B8" stroke-width="1.8"/>
+    <!-- Tiny status indicator dots -->
+    <circle cx="53" cy="102" r="1.5" fill="#94A3B8"/>
+    <circle cx="53" cy="118" r="1.5" fill="#94A3B8"/>
+    <circle cx="53" cy="134" r="1.5" fill="#94A3B8"/>
+  </g>
+
+  <!-- Right: Floating data table / query card -->
+  <g>
+    <!-- Header fill -->
+    <path d="M198 46 C198 41.58 201.58 38 206 38 H250 C254.42 38 258 41.58 258 46 V52 H198 V46 Z" fill="#D8E9FF"/>
+    <!-- Card outer frame -->
+    <rect x="198" y="38" width="60" height="48" rx="8" stroke="#94A3B8" stroke-width="1.8"/>
+    <!-- Header divider -->
+    <line x1="198" y1="52" x2="258" y2="52" stroke="#94A3B8" stroke-width="1.5"/>
+    <!-- Window dots -->
+    <circle cx="206" cy="45" r="1.5" fill="#94A3B8"/>
+    <circle cx="212" cy="45" r="1.5" fill="#94A3B8"/>
+    <circle cx="218" cy="45" r="1.5" fill="#94A3B8"/>
+    <!-- Table rows & mini cell accents -->
+    <rect x="205" y="58" width="16" height="5" rx="2.5" fill="#FBE2C4"/>
+    <line x1="226" y1="60.5" x2="250" y2="60.5" stroke="#94A3B8" stroke-opacity="0.65" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="205" y="68" width="12" height="5" rx="2.5" fill="#D8E9FF"/>
+    <line x1="222" y1="70.5" x2="246" y2="70.5" stroke="#94A3B8" stroke-opacity="0.55" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="205" y1="79" x2="238" y2="79" stroke="#94A3B8" stroke-opacity="0.4" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+
+  <!-- Floating compass star & subtle decorative dots -->
+  <path d="M176 16 L178.1 21.4 L183.5 23.5 L178.1 25.6 L176 31 L173.9 25.6 L168.5 23.5 L173.9 21.4 Z" fill="#FBE2C4" stroke="#94A3B8" stroke-width="1.3" stroke-linejoin="round"/>
+  <circle cx="107" cy="54" r="3" fill="#D8E9FF"/>
+  <circle cx="234" cy="107" r="2.6" fill="#FBE2C4"/>
+
+  <!-- Center: Calm sitting Navidog looking gently toward the data card -->
+  <g>
+    <!-- Happy curved tail behind back -->
+    <path d="M119 136 C106 134 102 121 109 112 C112 108 116 112 114 119 C113 124 115 128 120 129" fill="#FBE2C4" fill-opacity="0.85" stroke="#94A3B8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Warm apricot back patch aligned smoothly with back silhouette -->
+    <path d="M128 100 C119 109 117 124 120 139 C126 141 135 137 139 128 C142 120 138 106 128 100 Z" fill="#FBE2C4"/>
+
+    <!-- Seated torso, back, chest, and front legs -->
+    <path d="M133 93 C120 102 116 122 120 139 C121.5 144.5 126 148 133 148 H171 C174.5 148 175.5 143.5 172 141.5 L167 140.5 L164.5 114 C163.5 103 160.5 95 156.5 90" stroke="#94A3B8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Folded hind thigh curve & clean front legs / paw separation -->
+    <path d="M131 126 C140 126 146.5 133 145.5 142 C145 146 141.5 148 137.5 148" stroke="#94A3B8" stroke-width="1.7" stroke-linecap="round"/>
+    <path d="M156.5 121 L157.5 148" stroke="#94A3B8" stroke-width="1.7" stroke-linecap="round"/>
+    <path d="M164.5 142.5 C165.8 144.2 165.8 146.8 164 148" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round"/>
+
+    <!-- Pale sky blue collar & warm apricot tag -->
+    <path d="M132 91 C140 96 150 96 158 91 L156 86 C149 90 141 90 134 86 Z" fill="#D8E9FF" stroke="#94A3B8" stroke-width="1.6" stroke-linejoin="round"/>
+    <circle cx="150" cy="99" r="3.4" fill="#FBE2C4" stroke="#94A3B8" stroke-width="1.5"/>
+
+    <!-- Head & friendly snout looking slightly upward-right -->
+    <path d="M133 86 C129 78 129 66 134 58 C139 50 149 47 158 50 C164 52 168 57 171 60 C175 62 180 62 184 64 C187 66 187 73 183 78 C178 84 168 87 157 87" stroke="#94A3B8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Signature Navidog floppy ear in soft warm apricot -->
+    <path d="M138 53 C127 54 119 65 119 78 C119 87 124 93 131 92 C138 91 142 82 142 69 C142 60 141 53 138 53 Z" fill="#FBE2C4" stroke="#94A3B8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Eye, nose, and gentle smile -->
+    <circle cx="159" cy="64" r="2.6" fill="#94A3B8"/>
+    <path d="M180 64 C183 63.5 186.5 64.5 186.5 67 C186.5 69.5 183.5 70.5 181.5 69.5 C179.5 68.5 178.5 65 180 64 Z" fill="#94A3B8"/>
+    <path d="M181 75 C177 78 171 78.5 167 76.5" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
+</svg>

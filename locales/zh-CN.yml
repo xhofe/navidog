@@ -6,7 +6,6 @@ app:
   connecting: 正在连接…
   running: 正在执行查询…
   saving: 正在保存更改…
-  objects_tab: 对象
   no_connection: 未选择连接
   welcome_title: 欢迎使用 Navidog
   welcome_subtitle: 连接到 MySQL、PostgreSQL、SQLite 或 Redis，高效浏览数据、编辑记录与执行查询命令。
@@ -21,14 +20,17 @@ menu:
   query: 查询
   tools: 工具
   help: 帮助
+  connection_manager: 连接管理…
   new_connection: 新建连接…
   new_query: 新建查询
   new_table: 新建表…
   refresh: 刷新
   close_tab: 关闭标签页
+  keep_tab_open: 固定标签页
   close_other_tabs: 关闭其他标签页
   close_all_tabs: 关闭全部标签页
   duplicate_tab: 复制标签页
+  reopen_closed_query: 重新打开已关闭的查询
   detach_tab: 拆分到新窗口
   reattach_tab: 移回主窗口
   settings: 偏好设置…
@@ -86,7 +88,8 @@ common:
 
 shell:
   sidebar_title: 连接
-  inspector_title: 信息
+  objects_tab: 对象
+  inspector_title: 详情
   no_tabs_title: 暂无打开的标签页
   no_tabs_hint: 在左侧双击任意数据表打开，或按 %{shortcut} 快速跳转到数据库对象。
   status_connected: 已连接
@@ -115,6 +118,7 @@ command:
   group_actions: 操作
   group_appearance: 外观
   group_objects: 对象
+  cmd_connection_manager: 打开连接管理
   cmd_new_connection: 新建连接
   cmd_new_query: 新建 SQL 查询
   cmd_toggle_sidebar: 切换导航侧栏
@@ -151,10 +155,19 @@ settings:
   accent_emerald: 翡翠绿
   accent_crimson: 绯红
   accent_amber: 琥珀黄
+  ui_style: 界面风格
+  ui_style_desc: 在 TablePlus 风格与经典 Navicat 风格之间即时切换
+  ui_style_tableplus: TablePlus
+  ui_style_navicat: Navicat
   language: 界面语言
   language_system: 跟随系统
   language_en: English
   language_zh: 简体中文
+  startup: 启动
+  startup_behavior: 启动时打开
+  startup_behavior_desc: 选择每次启动 Navidog 时先打开独立的连接管理窗口，还是直接恢复上次活跃的连接。
+  startup_connection_manager: 打开连接管理页
+  startup_restore_last: 恢复上次连接
   workspace_layout: 工作区布局
   reset_dock_layout: 重置面板布局
   reset_dock_layout_desc: 将左侧边栏、信息面板与 AI 助手恢复到默认停靠位置，保留已打开的标签页。
@@ -285,8 +298,12 @@ connection:
   ai_policy_disabled: 为此连接禁用 AI
   ai_rules: AI 业务规则
   ai_rules_placeholder: 可选：自动注入该连接 AI 提示词的业务约定（如软删除条件、字段命名规范等）…
-  read_only_guard: 只读保护（禁止所有 CLI 与 MCP 写入）
-  production_guard: 生产库保护（无条件禁止 CLI 与 MCP 写入及 DDL）
+  safe_mode: 安全模式（Safe Mode）
+  safe_mode_off: 关闭（直接执行写入）
+  safe_mode_confirm: 确认模式（写入与 DDL 前预览 SQL 并确认）
+  safe_mode_strict: 严格模式（写入前需输入连接名二次确认）
+  read_only_guard: 只读保护（禁止 UI、CLI 与 MCP 写入）
+  production_guard: 生产库保护（强制启用安全模式并禁止 CLI/MCP 写入）
   test_connection: 测试连接
   testing: 正在测试…
   test_success: 连接成功（%{version}，耗时 %{ms} ms）。
@@ -300,6 +317,26 @@ connection:
 
 navigator:
   search_placeholder: 筛选连接与对象…
+  search_items_placeholder: 查找对象…
+  search_queries_placeholder: 查找已保存查询…
+  search_history_placeholder: 查找历史记录…
+  tab_items: 对象
+  tab_queries: 查询
+  tab_history: 历史
+  rail_display_options: 显示选项
+  rail_show_database_name: 显示数据库名称
+  rail_show_connection_name: 显示连接名称
+  no_active_connection_title: 暂无活跃连接
+  no_active_connection_hint: 打开连接管理窗口以连接到数据库。
+  open_connections_cta: 打开连接管理
+  switch_connection: 切换活跃连接
+  active_connections_header: 已打开的连接
+  databases_header: 数据库
+  no_queries_title: 暂无已保存查询
+  no_queries_hint: 保存 SQL 查询后会显示在这里。
+  no_history_title: 暂无执行历史
+  no_history_hint: 执行过的 SQL 语句会显示在这里。
+  add_new_item: 新建项目
   filter_all: 全部
   filter_active: 已连接
   empty_title: 暂无数据库连接
@@ -320,6 +357,8 @@ navigator:
   action_new_schema: 新建模式 (Schema)…
   action_new_query: 新建查询
   action_new_table: 新建表
+  action_new_view: 新建视图
+  action_new_function: 新建函数/存储过程
   action_open_table: 打开表
   action_design_table: 设计表
   action_open_designer: 设计对象
@@ -330,6 +369,37 @@ navigator:
   action_truncate_table: 截断表 (TRUNCATE)
   action_drop_object: 删除对象…
   action_maintain: 维护表…
+
+connection_manager:
+  title: 连接管理
+  tab_connections: 所有连接
+  tab_recent: 最近连接
+  search_placeholder: 查找连接…
+  new_connection: 新建连接
+  new_group: 新建分组
+  open_workspace: 打开工作区
+  open_in_workspace: 在工作区打开
+  connected_badge: 已连接
+  ungrouped: 未分组
+  empty_title: 暂无已保存连接
+  empty_hint: 点击上方按钮新建数据库连接或分组。
+  recent_empty_title: 暂无最近连接
+  recent_empty_hint: 打开过的连接会显示在这里，方便下次快速进入。
+  new_submenu: 新建
+  just_now: 刚刚
+  time_minutes_ago: "%{count} 分钟前"
+  time_hours_ago: "%{count} 小时前"
+  time_days_ago: "%{count} 天前"
+  open_connection_title: 打开连接
+  open_connection_search: 查找连接…
+  open_database_title: 打开数据库
+  open_database_search: 查找数据库…
+  new_ellipsis: 新建…
+  remove_from_workspace: 从当前窗口关闭此库
+  close_connection: 关闭连接
+  close_other_connections: 关闭其他连接
+  move_db_to_new_window: 移到新窗口
+  already_opened_badge: 已打开
 
 objects:
   view_list: 列表
@@ -430,7 +500,22 @@ grid:
   unfreeze_all: 取消全部冻结
   restore_order: 恢复默认列顺序
   columns_picker: 显示列
+  columns_short: 列
   show_all_columns: 全部显示
+  invert_columns: 反选
+  search_columns: 搜索列名或类型…
+  mode_data: 数据
+  mode_structure: 结构
+  mode_index: 索引
+  mode_triggers: 触发器
+  mode_ddl: DDL
+  mode_checks: 约束
+  add_row_short: 行
+  add_column_short: 列
+  add_index_short: 索引
+  commit_changes: 提交
+  rows_summary: "%{from}-%{to} / 共 %{total} 行"
+  rows_summary_open: "第 %{from}-%{to} 行"
   row_details: 行详情
   copy_as: 复制为
   copy_as_tsv: TSV
@@ -457,13 +542,53 @@ grid:
   null_label: "NULL"
 
 query:
+  tab_title: SQL 查询
   untitled: 未命名查询
   run: 运行
+  run_current: 运行当前
   run_selected: 运行选中
   run_all: 运行全部
   cancel: 取消
   explain: 解释
   format: 格式化
+  beautify: 美化
+  uglify: 压缩
+  indent_with: 缩进方式
+  indent_width: 缩进宽度
+  indent_type: 缩进风格
+  indent_tab: Tab
+  indent_spaces: 空格
+  indent_standard: 标准
+  indent_tabular_left: 左对齐表格式
+  indent_tabular_right: 右对齐表格式
+  no_limit: 无限制
+  limit_rows: "%{count} 行"
+  add_to_queries: 添加到查询
+  save_selection_to_queries: 保存选中内容到查询…
+  added_to_queries_ok: "已添加到查询「%{name}」"
+  save_sql_as: 另存 SQL 为...
+  default_run: 默认运行
+  change_shortcuts: 修改快捷键...
+  cursor_status: "第 %{line} 行，第 %{column} 列，位置 %{location}"
+  editor_options: 查询选项
+  tab_data: 数据
+  tab_message: 消息
+  export_ellipsis: 导出...
+  rows_count: "%{count} 行"
+  pin_result: 固定结果
+  search_results: 搜索结果
+  search_any_column: 任意列
+  search_contains: 包含
+  search_equals: 等于
+  search_starts_with: 开头为
+  search_ends_with: 结尾为
+  search_placeholder: 搜索
+  search_done: 完成
+  search_match_case: 区分大小写
+  search_prev_match: 上一个匹配
+  search_next_match: 下一个匹配
+  search_replace: 替换
+  search_replace_all: 全部
   save_query: 保存查询
   save_as: 另存为...
   save_name_label: 查询名称
@@ -531,6 +656,8 @@ designer:
   col_comment: 注释
   add_column: 添加字段
   insert_column: 插入字段
+  set_pk: 设为主键
+  unset_pk: 取消主键
   delete_column: 删除字段
   field_properties: 字段属性
   move_up: 上移
@@ -571,8 +698,22 @@ designer:
   trigger_body: 触发器定义
   trigger_properties: 触发器定义
   triggers_count: "%{count} 个触发器"
+  trigger_col_name: 名称
+  trigger_col_event: 事件
+  trigger_col_timing: 时机
+  trigger_col_created: 创建时间
   add_trigger: 添加触发器
+  add_trigger_short: 触发器
+  manual_input: 手动输入…
+  advanced_input: 高级输入…
+  no_row_selected: 未选择行
+  ddl_draft_badge: 草稿
+  ddl_estimated_rows: "预计行数 %{count}"
   table_name_label: 表名
+  table_name_short: 表名
+  primary_short: 主键
+  search_column_placeholder: 搜索列…
+  search_index_placeholder: 搜索索引…
   table_engine_label: 存储引擎
   table_charset_label: 字符集
   table_collation_label: 排序规则
@@ -927,5 +1068,61 @@ redis:
   monitor_warning: "警告：MONITOR 会实时流式输出 Redis 处理的每一条命令，在生产高负载实例上会明显降低吞吐性能。"
   monitor_empty_title: 实时监控未启动
   monitor_empty_desc: 点击「开始监控」实时观察 Redis 服务器接收到的命令流。
+
+safe_mode:
+  option_silent: 静默模式（Silent Mode）- 直接发送查询，不弹警告
+  option_alert1: 警告模式 1（Alert Mode 1）- 发送任何查询前弹出警告确认
+  option_alert2: 警告模式 2（Alert Mode 2）- 除 SELECT/EXPLAIN/SHOW 外发送前弹出警告确认
+  option_safe1: 安全模式 1（Safe Mode 1）- 发送任何查询前需输入连接名二次确认
+  option_safe2: 安全模式 2（Safe Mode 2）- 除 SELECT/EXPLAIN/SHOW 外发送前需输入连接名二次确认
+  dialog_title: 安全模式确认
+  confirm_execute: 确认执行 SQL
+  confirm_hint: 当前连接已启用安全模式，请在执行前仔细核对以下 SQL 语句。
+  strict_hint: 严格安全模式已开启，请输入连接名称「%{name}」以确认执行。
+  type_connection_name: 请输入「%{name}」以启用执行按钮：
+  read_only_blocked: 连接「%{name}」处于只读保护模式，已阻止写入操作。
+  badge_read_only: 只读
+  badge_production: 生产
+  badge_safe: 安全模式
+  badge_strict: 严格模式
+  risk_dml: 数据写入
+  risk_read: 只读查询
+  risk_ddl: 结构变更
+  risk_destructive: 高危操作
+  action_table_edits: 提交 %{table} 的 %{count} 项暂存变更
+  action_schema_change: 应用 %{table} 的表结构变更
+  action_query_run: 执行写入类 SQL 语句
+  action_query_read: 执行 SQL 查询
+
+command_logger:
+  title: SQL 命令日志
+  subtitle: 实时记录发送至数据库会话的所有 SQL 语句
+  search_placeholder: 搜索 SQL、连接名、数据库或错误信息…
+  current_connection_only: 仅当前连接
+  errors_only: 仅看错误
+  clear: 清空
+  empty: 暂无 SQL 执行记录。
+  status_error: 失败
+  rows: "%{count} 行"
+  sql_detail: SQL 详情
+  copy_sql: 复制 SQL
+  open_in_query: 在查询台打开
+
+connection_info:
+  title: 连接信息
+  server: 服务器
+  host: 主机
+  local_file: 本地文件
+  driver: 驱动
+  db: 数据库
+  user: 用户
+  cipher: 加密
+  insecure_no_cipher: 未加密（无证书）
+  theme: 主题
+  disconnect: 断开连接
+  reconnect: 重新连接
+
+details:
+  search_fields: 查找字段…
 
 
