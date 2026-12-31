@@ -25,6 +25,7 @@ import {
   loadedObjectScopes,
   loadedSchemaScopes,
   loadingScopes,
+  getInspectRequestSeq,
   nextInspectRequestSeq,
   objectsByScope,
   redisDbsByConn,
@@ -234,7 +235,7 @@ export async function inspectObject(
   const hasMetadata = kind !== "table" || cached?.metadata != null;
   const needDdlNow = inspectorActiveTab() === "ddl";
   const connGen = getConnCacheGen(connectionId);
-  const mySeq = ++inspectRequestSeq;
+  const mySeq = nextInspectRequestSeq();
   const myKeySeq = (inspectKeySeq.get(cacheKey) ?? 0) + 1;
   inspectKeySeq.set(cacheKey, myKeySeq);
 
@@ -305,7 +306,7 @@ export async function inspectObject(
         metadata.columns.map((c) => c.name),
       );
     }
-    if (mySeq !== inspectRequestSeq) return;
+    if (mySeq !== getInspectRequestSeq()) return;
     inspectorTarget.set({
       connectionId,
       dialect: cfg.dialect,
@@ -322,7 +323,7 @@ export async function inspectObject(
       loading: false,
     });
   } catch {
-    if (connGen !== getConnCacheGen(connectionId) || mySeq !== inspectRequestSeq) return;
+    if (connGen !== getConnCacheGen(connectionId) || mySeq !== getInspectRequestSeq()) return;
     inspectorTarget.update((cur) =>
       cur ? { ...cur, loading: false, ddlLoading: false, ddlFailed: true } : null,
     );
@@ -357,7 +358,7 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
   }
 
   const connGen = getConnCacheGen(cur.connectionId);
-  const mySeq = inspectRequestSeq;
+  const mySeq = getInspectRequestSeq();
   inspectorTarget.update((t) =>
     t && t.connectionId === cur.connectionId && t.name === cur.name
       ? { ...t, ddlLoading: true, ddlFailed: false }
@@ -378,7 +379,7 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
       ddl,
       ddlLoaded: true,
     });
-    if (mySeq !== inspectRequestSeq) return;
+    if (mySeq !== getInspectRequestSeq()) return;
     inspectorTarget.update((t) =>
       t &&
       t.connectionId === cur.connectionId &&
@@ -388,7 +389,7 @@ export async function ensureInspectorDdlLoaded(): Promise<void> {
         : t,
     );
   } catch {
-    if (connGen !== getConnCacheGen(cur.connectionId) || mySeq !== inspectRequestSeq) return;
+    if (connGen !== getConnCacheGen(cur.connectionId) || mySeq !== getInspectRequestSeq()) return;
     inspectorTarget.update((t) =>
       t ? { ...t, ddlLoading: false, ddlFailed: true } : null,
     );

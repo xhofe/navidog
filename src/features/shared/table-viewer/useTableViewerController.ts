@@ -119,12 +119,12 @@ export function useTableViewerController(options: TableViewerControllerOptions) 
   const tableName = () => tab.objectName ?? tab.title;
 
   const tableFilterKey = () =>
-    buildTableFilterKey({
-      connectionId: tab.connectionId,
-      database: tab.database ?? conn()?.database ?? null,
-      schema: tab.schema ?? null,
-      table: tableName(),
-    });
+    buildTableFilterKey(
+      tab.connectionId,
+      tab.database ?? conn()?.database ?? null,
+      tab.schema ?? null,
+      tableName(),
+    );
   const initialFilterKey = tableFilterKey();
   const savedFilter = getSavedTableFilter(initialFilterKey);
   const initialFilterRows = savedFilter

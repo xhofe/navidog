@@ -5,6 +5,7 @@ import {
   type ConnectionGroup,
   type ConnectionStatusResult,
   type DatabaseInfo,
+  type Dialect,
   type ObjectKind,
   type ObjectSummary,
   type RedisDbInfo,
@@ -17,7 +18,7 @@ import {
   type VaultStatus,
   nativeApi,
 } from "../../lib/native";
-import { statusInfo } from "../workspace";
+import { openInspector, statusInfo } from "../workspace";
 import {
   mainActiveConnectionId,
   mainActiveDatabase,
@@ -128,6 +129,9 @@ export const inspectedObjectCache = new Map<
   { metadata: TableMetadata | null; ddl: string | null; ddlLoaded: boolean }
 >();
 let inspectRequestSeq = 0;
+export function getInspectRequestSeq(): number {
+  return inspectRequestSeq;
+}
 export function nextInspectRequestSeq(): number {
   return ++inspectRequestSeq;
 }

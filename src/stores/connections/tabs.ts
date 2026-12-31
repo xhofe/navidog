@@ -25,6 +25,7 @@ import {
   activeConnectionId,
   activeDatabase,
   activeSchema,
+  connections,
   getConnectionById,
   queryScopeKey,
   refreshSavedQueries,

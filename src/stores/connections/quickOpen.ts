@@ -1,12 +1,16 @@
-import type { Dialect } from "../../lib/native";
+import { t } from "nsh/i18n";
+import type { Dialect, ObjectKind } from "../../lib/native";
 import type { IconName } from "../../components";
 import {
   quickOpenEntries,
   type QuickObjectEntry,
 } from "../../features/shared/command-palette/CommandPalettes";
+import { OBJECT_CATEGORIES } from "../../features/shared/navigator/navigatorTypes";
+import { inspectObject } from "./catalog";
 import { connectToConnection } from "./session";
 import {
   connections,
+  getConnectionById,
   objectsByScope,
   registerQuickOpenSync,
 } from "./state";

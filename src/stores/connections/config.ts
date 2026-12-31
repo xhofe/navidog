@@ -1,4 +1,5 @@
 import { Storage } from "nsh";
+import { removeConnectionFromAllSessions } from "../workspaceSessions";
 import {
   type ConnectionConfig,
   type ConnectionGroup,
