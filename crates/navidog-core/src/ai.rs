@@ -1,5 +1,8 @@
 //! AI provider profiles, assistant settings, and per-connection JSON conversation storage.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -224,7 +227,11 @@ pub struct AiToolCallRecord {
 
 /// Ordered output segment recorded inside an assistant turn (thinking, tool call, or visible answer text).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject), prop(tag = "type"))]
+#[cfg_attr(
+    feature = "nsh",
+    derive(nsh_core::prelude::JsObject),
+    prop(tag = "type")
+)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AiReasoningStep {
     Reasoning { text: String },
@@ -453,7 +460,11 @@ impl AiStore {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("data.json");
-        let tmp = path.with_file_name(format!(".{file_name}.tmp"));
+        let tmp = path.with_file_name(format!(
+            ".{file_name}.{}.{}.tmp",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         let json = serde_json::to_vec_pretty(value)?;
         fs::write(&tmp, json).with_context(|| format!("failed to write {}", tmp.display()))?;
         fs::rename(&tmp, path).with_context(|| format!("failed to replace {}", path.display()))?;
@@ -601,8 +612,7 @@ fn prune_conversation_to_budget(conv: &mut AiConversation, max_bytes: usize) {
                 if let AiReasoningStep::ToolCall { call } =
                     &mut conv.messages[msg_idx].steps[step_idx]
                 {
-                    call.output =
-                        Some("[output pruned to stay within storage limit]".to_owned());
+                    call.output = Some("[output pruned to stay within storage limit]".to_owned());
                 }
                 if serialized_len(conv) <= max_bytes {
                     return;
@@ -743,7 +753,8 @@ mod tests {
         let dir = temp_dir("navidog-ai-chats");
         let store = AiStore::new(&dir);
 
-        let mut c1 = AiConversation::new("conn-a", Some("app".into()), None, AiMode::Agent, "Chat A");
+        let mut c1 =
+            AiConversation::new("conn-a", Some("app".into()), None, AiMode::Agent, "Chat A");
         let mut assistant = AiChatMessage::assistant("Intro\n\nDone");
         assistant.steps.push(AiReasoningStep::Reasoning {
             text: "Inspecting orders table first.".into(),
@@ -768,7 +779,8 @@ mod tests {
         assistant.steps.push(AiReasoningStep::Text {
             text: "Done".into(),
         });
-        c1.messages.push(AiChatMessage::user("check orders", vec![]));
+        c1.messages
+            .push(AiChatMessage::user("check orders", vec![]));
         c1.messages.push(assistant);
 
         let c2 = AiConversation::new("conn-b", None, None, AiMode::Ask, "Chat B");
@@ -816,7 +828,8 @@ mod tests {
         let store = AiStore::new(&dir);
 
         let mut conv = AiConversation::new("conn-a", None, None, AiMode::Ask, "Huge Answer");
-        conv.messages.push(AiChatMessage::user("Explain everything", vec![]));
+        conv.messages
+            .push(AiChatMessage::user("Explain everything", vec![]));
         let mut assistant = AiChatMessage::assistant("");
         assistant.steps.push(AiReasoningStep::Text {
             text: "A".repeat(MAX_CONVERSATION_BYTES + 128_000),
@@ -824,7 +837,9 @@ mod tests {
         conv.messages.push(assistant);
 
         store.save_conversation(&conv).unwrap();
-        let on_disk = fs::metadata(store.chat_path(&conv.id).unwrap()).unwrap().len() as usize;
+        let on_disk = fs::metadata(store.chat_path(&conv.id).unwrap())
+            .unwrap()
+            .len() as usize;
         assert!(
             on_disk <= MAX_CONVERSATION_BYTES,
             "expected on-disk conversation <= {MAX_CONVERSATION_BYTES} bytes, got {on_disk}"

@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -160,8 +163,7 @@ impl SecretVault {
                 return Ok((None, VaultFile::default()));
             }
             Err(err) => {
-                return Err(err)
-                    .with_context(|| format!("failed to read {}", self.path.display()));
+                return Err(err).with_context(|| format!("failed to read {}", self.path.display()));
             }
         };
         let stamp = file.metadata().ok().map(|m| stamp_from_metadata(&m));
@@ -208,7 +210,11 @@ impl SecretVault {
             .lock()
             .map_err(|_| anyhow!("vault file lock poisoned"))?;
         fs::create_dir_all(&self.dir)?;
-        let tmp = self.dir.join(".secrets.enc.json.tmp");
+        let tmp = self.dir.join(format!(
+            ".secrets.enc.json.{}.{}.tmp",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         let data = serde_json::to_string_pretty(vault)?;
         fs::write(&tmp, data)?;
         #[cfg(unix)]
@@ -253,11 +259,7 @@ impl SecretVault {
     /// Returns the vault's current encryption mode and lock state without touching the keychain.
     pub fn status(&self) -> Result<VaultStatus> {
         let file = self.load_file()?;
-        let unlocked = self
-            .cached_key
-            .lock()
-            .map(|g| g.is_some())
-            .unwrap_or(false);
+        let unlocked = self.cached_key.lock().map(|g| g.is_some()).unwrap_or(false);
         let (mode, locked) = match file.crypto {
             CryptoMode::Machine => ("machine".to_owned(), false),
             CryptoMode::Master { .. } => ("master".to_owned(), !unlocked),
@@ -445,17 +447,29 @@ mod tests {
     #[test]
     fn encrypts_multiple_secrets_under_single_machine_key() {
         let (dir, vault) = temp_vault();
-        vault.set_secret("c1", CredentialKind::DbPassword, "db-pw").unwrap();
-        vault.set_secret("c1", CredentialKind::SshPassword, "ssh-pw").unwrap();
-        vault.set_secret("c2", CredentialKind::DbPassword, "db2-pw").unwrap();
+        vault
+            .set_secret("c1", CredentialKind::DbPassword, "db-pw")
+            .unwrap();
+        vault
+            .set_secret("c1", CredentialKind::SshPassword, "ssh-pw")
+            .unwrap();
+        vault
+            .set_secret("c2", CredentialKind::DbPassword, "db2-pw")
+            .unwrap();
 
         assert!(vault.has_secret("c1", CredentialKind::DbPassword).unwrap());
         assert_eq!(
-            vault.get_secret("c1", CredentialKind::DbPassword).unwrap().as_deref(),
+            vault
+                .get_secret("c1", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("db-pw")
         );
         assert_eq!(
-            vault.get_secret("c1", CredentialKind::SshPassword).unwrap().as_deref(),
+            vault
+                .get_secret("c1", CredentialKind::SshPassword)
+                .unwrap()
+                .as_deref(),
             Some("ssh-pw")
         );
 
@@ -467,7 +481,10 @@ mod tests {
         vault.delete_all_for_connection("c1").unwrap();
         assert!(!vault.has_secret("c1", CredentialKind::DbPassword).unwrap());
         assert_eq!(
-            vault.get_secret("c2", CredentialKind::DbPassword).unwrap().as_deref(),
+            vault
+                .get_secret("c2", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("db2-pw")
         );
         let _ = fs::remove_dir_all(dir);
@@ -476,14 +493,19 @@ mod tests {
     #[test]
     fn master_password_locks_unlocks_reencrypts_and_clears() {
         let (dir, vault) = temp_vault();
-        vault.set_secret("c1", CredentialKind::DbPassword, "secret-1").unwrap();
+        vault
+            .set_secret("c1", CredentialKind::DbPassword, "secret-1")
+            .unwrap();
 
         // Switch from Machine -> Master
         let st = vault.set_master_password("my-master-pw", None).unwrap();
         assert_eq!(st.mode, "master");
         assert!(!st.locked);
         assert_eq!(
-            vault.get_secret("c1", CredentialKind::DbPassword).unwrap().as_deref(),
+            vault
+                .get_secret("c1", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("secret-1")
         );
 
@@ -492,24 +514,40 @@ mod tests {
         let locked_st = restarted.status().unwrap();
         assert_eq!(locked_st.mode, "master");
         assert!(locked_st.locked);
-        assert!(restarted.has_secret("c1", CredentialKind::DbPassword).unwrap());
-        assert!(restarted.get_secret("c1", CredentialKind::DbPassword).is_err());
+        assert!(
+            restarted
+                .has_secret("c1", CredentialKind::DbPassword)
+                .unwrap()
+        );
+        assert!(
+            restarted
+                .get_secret("c1", CredentialKind::DbPassword)
+                .is_err()
+        );
 
         // Wrong master password fails; right one unlocks all secrets
         assert!(restarted.unlock_master("wrong").is_err());
         let unlocked = restarted.unlock_master("my-master-pw").unwrap();
         assert!(!unlocked.locked);
         assert_eq!(
-            restarted.get_secret("c1", CredentialKind::DbPassword).unwrap().as_deref(),
+            restarted
+                .get_secret("c1", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("secret-1")
         );
 
         // Switch back to Machine mode
-        let cleared = restarted.clear_master_password(Some("my-master-pw")).unwrap();
+        let cleared = restarted
+            .clear_master_password(Some("my-master-pw"))
+            .unwrap();
         assert_eq!(cleared.mode, "machine");
         assert!(!cleared.locked);
         assert_eq!(
-            restarted.get_secret("c1", CredentialKind::DbPassword).unwrap().as_deref(),
+            restarted
+                .get_secret("c1", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("secret-1")
         );
 
@@ -523,20 +561,33 @@ mod tests {
 
         // Prime vault A's cache before vault B writes a secret.
         assert_eq!(vault_a.status().unwrap().secret_count, 0);
-        vault_b.set_secret("b", CredentialKind::DbPassword, "pw-b").unwrap();
+        vault_b
+            .set_secret("b", CredentialKind::DbPassword, "pw-b")
+            .unwrap();
 
         // Vault A must see B's secret and preserve it when saving its own secret.
         assert_eq!(
-            vault_a.get_secret("b", CredentialKind::DbPassword).unwrap().as_deref(),
+            vault_a
+                .get_secret("b", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("pw-b")
         );
-        vault_a.set_secret("a", CredentialKind::DbPassword, "pw-a").unwrap();
+        vault_a
+            .set_secret("a", CredentialKind::DbPassword, "pw-a")
+            .unwrap();
         assert_eq!(
-            vault_b.get_secret("a", CredentialKind::DbPassword).unwrap().as_deref(),
+            vault_b
+                .get_secret("a", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("pw-a")
         );
         assert_eq!(
-            vault_b.get_secret("b", CredentialKind::DbPassword).unwrap().as_deref(),
+            vault_b
+                .get_secret("b", CredentialKind::DbPassword)
+                .unwrap()
+                .as_deref(),
             Some("pw-b")
         );
 

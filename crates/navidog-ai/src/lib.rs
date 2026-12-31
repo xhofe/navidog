@@ -256,4 +256,127 @@ mod tests {
         );
         assert!(matches!(single, GateDecision::AutoAllow));
     }
+
+    #[test]
+    fn tool_gate_blocks_disabled_connection_unknown_tool_and_empty_sql() {
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Disabled,
+                AiApprovalMode::FullAccess,
+                Dialect::Postgres,
+                "list_tables",
+                &serde_json::json!({}),
+            ),
+            GateDecision::Block(_)
+        ));
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Full,
+                AiApprovalMode::FullAccess,
+                Dialect::Postgres,
+                "nonexistent_tool",
+                &serde_json::json!({}),
+            ),
+            GateDecision::Block(_)
+        ));
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Full,
+                AiApprovalMode::FullAccess,
+                Dialect::Postgres,
+                "execute_query",
+                &serde_json::json!({ "sql": "   " }),
+            ),
+            GateDecision::Block(_)
+        ));
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Full,
+                AiApprovalMode::FullAccess,
+                Dialect::Postgres,
+                "explain_query",
+                &serde_json::json!({ "sql": "" }),
+            ),
+            GateDecision::Block(_)
+        ));
+    }
+
+    #[test]
+    fn tool_gate_metadata_only_allows_catalog_and_blocks_execute_query() {
+        for catalog_tool in [
+            "list_databases",
+            "list_tables",
+            "describe_table",
+            "get_table_ddl",
+        ] {
+            assert_eq!(
+                evaluate_tool_gate(
+                    AiConnectionPolicy::MetadataOnly,
+                    AiApprovalMode::ApproveAll,
+                    Dialect::MySql,
+                    catalog_tool,
+                    &serde_json::json!({}),
+                ),
+                GateDecision::AutoAllow
+            );
+        }
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::MetadataOnly,
+                AiApprovalMode::FullAccess,
+                Dialect::MySql,
+                "execute_query",
+                &serde_json::json!({ "sql": "SELECT 1" }),
+            ),
+            GateDecision::Block(_)
+        ));
+    }
+
+    #[test]
+    fn tool_gate_confirm_all_and_read_auto_require_approval_for_writes_and_ddl() {
+        let sel = serde_json::json!({ "sql": "SELECT id FROM users" });
+        let upd = serde_json::json!({ "sql": "UPDATE users SET active = 1 WHERE id = 1" });
+        let drp = serde_json::json!({ "sql": "DROP TABLE users" });
+
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Full,
+                AiApprovalMode::ApproveAll,
+                Dialect::Sqlite,
+                "execute_query",
+                &sel,
+            ),
+            GateDecision::RequireApproval { .. }
+        ));
+        assert_eq!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Full,
+                AiApprovalMode::ReadAuto,
+                Dialect::Sqlite,
+                "execute_query",
+                &sel,
+            ),
+            GateDecision::AutoAllow
+        );
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Full,
+                AiApprovalMode::ReadAuto,
+                Dialect::Sqlite,
+                "execute_query",
+                &upd,
+            ),
+            GateDecision::RequireApproval { .. }
+        ));
+        assert!(matches!(
+            evaluate_tool_gate(
+                AiConnectionPolicy::Full,
+                AiApprovalMode::AutoApprove,
+                Dialect::Sqlite,
+                "execute_query",
+                &drp,
+            ),
+            GateDecision::RequireApproval { .. }
+        ));
+    }
 }

@@ -1,5 +1,14 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn unique_tmp_path(dir: &Path, filename: &str) -> PathBuf {
+    let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".{filename}.{}.{seq}.tmp", std::process::id()))
+}
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -349,11 +358,10 @@ impl ConfigStore {
     fn write_json<T: Serialize>(&self, file: &str, value: &T) -> Result<()> {
         self.ensure_dir()?;
         let path = self.root.join(file);
-        let tmp = self.root.join(format!(".{file}.tmp"));
+        let tmp = unique_tmp_path(&self.root, file);
         let json = serde_json::to_string_pretty(value)?;
         fs::write(&tmp, json).with_context(|| format!("failed to write {}", tmp.display()))?;
-        fs::rename(&tmp, &path)
-            .with_context(|| format!("failed to replace {}", path.display()))?;
+        fs::rename(&tmp, &path).with_context(|| format!("failed to replace {}", path.display()))?;
         Ok(())
     }
 
@@ -402,7 +410,7 @@ impl ConfigStore {
     fn write_json_compact<T: Serialize>(&self, filename: &str, value: &T) -> Result<()> {
         fs::create_dir_all(&self.root)?;
         let path = self.root.join(filename);
-        let tmp = self.root.join(format!(".{filename}.tmp"));
+        let tmp = unique_tmp_path(&self.root, filename);
         let raw = serde_json::to_vec(value)?;
         fs::write(&tmp, raw)?;
         fs::rename(&tmp, &path)?;
@@ -520,7 +528,8 @@ mod tests {
         let store = temp_store();
         let huge = "SELECT 1; ".repeat(10_000);
         assert!(huge.len() > MAX_HISTORY_SQL_BYTES);
-        let entry = SqlHistoryEntry::success("c1", "Local", None, Dialect::Sqlite, huge, 5, Some(1));
+        let entry =
+            SqlHistoryEntry::success("c1", "Local", None, Dialect::Sqlite, huge, 5, Some(1));
         assert!(entry.sql.len() <= MAX_HISTORY_SQL_BYTES);
         assert!(entry.sql.ends_with("-- [truncated]"));
 
@@ -571,5 +580,37 @@ mod tests {
         assert_eq!(conn.database.as_deref(), Some("0"));
         assert!(conn.dialect.is_redis());
         assert!(!conn.dialect.is_relational());
+    }
+
+    #[test]
+    fn concurrent_persistence_never_corrupts_connections_or_history() {
+        let store = std::sync::Arc::new(temp_store());
+        let mut handles = Vec::new();
+        for tid in 0..8usize {
+            let store = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for iter in 0..10usize {
+                    let conn = ConnectionConfig::new(format!("conn-{tid}-{iter}"), Dialect::Sqlite);
+                    store.save_connections(&[conn]).unwrap();
+                    let entry = SqlHistoryEntry::success(
+                        format!("c-{tid}"),
+                        format!("conn-{tid}"),
+                        Some("main".into()),
+                        Dialect::Sqlite,
+                        format!("SELECT {tid} + {iter};"),
+                        1,
+                        Some(1),
+                    );
+                    store.save_history(&[entry]).unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let loaded_conns = store.load_connections().unwrap();
+        assert_eq!(loaded_conns.len(), 1);
+        let loaded_hist = store.load_history().unwrap();
+        assert_eq!(loaded_hist.len(), 1);
     }
 }

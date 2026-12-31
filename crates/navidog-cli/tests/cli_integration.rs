@@ -40,7 +40,11 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
         .args(["doctor", "--json"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let doctor: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doctor["connectionsStore"]["count"], 2);
 
@@ -90,7 +94,11 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
         ])
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     // Production connection still rejects writes even with Full policy + both flags.
     let out = Command::new(navidog_bin())
@@ -134,7 +142,11 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
         ])
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     // 5. NAVIDOG_CONNECTION default + leading-dash SQL + CSV output + limit
     let out = Command::new(navidog_bin())
@@ -153,7 +165,11 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
         ])
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let csv_out = String::from_utf8(out.stdout).unwrap();
     assert!(csv_out.contains("id,name"));
     assert!(csv_out.contains("1,alpha"));
@@ -185,7 +201,11 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
         .args(["query", "local", "SELECT 1 AS x, 2 AS x", "--format", "csv"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let dup_csv = String::from_utf8(out.stdout).unwrap();
     assert!(dup_csv.contains("x,x"));
     assert!(dup_csv.contains("1,2"));
@@ -207,7 +227,12 @@ fn cli_doctor_capabilities_connections_schema_query_and_policy_ceilings() {
     // Confirm the rejected multi-statement CSV call did not commit the INSERT.
     let out = Command::new(navidog_bin())
         .env("NAVIDOG_DATA_DIR", &data_dir)
-        .args(["query", "local", "SELECT COUNT(*) AS cnt FROM items WHERE id = 77", "--json"])
+        .args([
+            "query",
+            "local",
+            "SELECT COUNT(*) AS cnt FROM items WHERE id = 77",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -320,17 +345,28 @@ fn cli_live_redis_connections_test_query_and_policy_gates() {
 
     // 1. connections test
     let out = run_cli(&["connections", "test", "live-redis", "--json"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let test_res: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(test_res["ok"], true);
 
     // 2. Read-only PING works under default policy
     let out = run_cli(&["query", "live-redis", "PING", "--json"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     // 3. Write blocked under default read-only policy
     let out = run_cli(&["query", "live-redis", "SET cli:live:k1 hello", "--json"]);
-    assert!(!out.status.success(), "write should be blocked by default policy");
+    assert!(
+        !out.status.success(),
+        "write should be blocked by default policy"
+    );
 
     // 4. Raise policy to Write, allow --allow-writes, verify SET -> GET -> DEL round-trip
     let mut policy = McpPolicy::default();
@@ -344,16 +380,30 @@ fn cli_live_redis_connections_test_query_and_policy_gates() {
         "--allow-writes",
         "--json",
     ]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let out = run_cli(&["query", "live-redis", "GET cli:live:k1", "--json"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let get_out = String::from_utf8_lossy(&out.stdout);
-    assert!(get_out.contains("hello"), "expected GET output to contain hello, got {get_out}");
+    assert!(
+        get_out.contains("hello"),
+        "expected GET output to contain hello, got {get_out}"
+    );
 
     // Destructive FLUSHDB still blocked under Write policy even with --allow-writes
     let out = run_cli(&["query", "live-redis", "FLUSHDB", "--allow-writes", "--json"]);
-    assert!(!out.status.success(), "FLUSHDB must be blocked under Write policy");
+    assert!(
+        !out.status.success(),
+        "FLUSHDB must be blocked under Write policy"
+    );
 
     // Raise policy to Full and cleanup key with --allow-writes --allow-dangerous-sql
     policy.global_permission = McpPermissionLevel::Full;
@@ -367,7 +417,56 @@ fn cli_live_redis_connections_test_query_and_policy_gates() {
         "--allow-dangerous-sql",
         "--json",
     ]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let _ = fs::remove_dir_all(data_dir);
+}
+
+#[test]
+fn cli_rejects_missing_connection_and_write_sql_without_allow_writes() {
+    let data_dir = temp_dir("navidog-cli-errors");
+    let db_path = data_dir.join("guard.sqlite");
+
+    let mut conn = ConnectionConfig::new("GuardDB", Dialect::Sqlite);
+    conn.sqlite_path = Some(db_path.to_string_lossy().into_owned());
+    let store = ConfigStore::new(&data_dir);
+    store.upsert_connection(conn).unwrap();
+
+    // Missing connection must exit non-zero with structured JSON error
+    let missing = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args([
+            "query",
+            "--connection",
+            "no-such-conn",
+            "--sql",
+            "SELECT 1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    let err_json: Value = serde_json::from_slice(&missing.stderr).unwrap();
+    assert!(err_json["error"]["code"].is_string());
+
+    // Write SQL without --allow-writes must be rejected
+    let blocked_write = Command::new(navidog_bin())
+        .env("NAVIDOG_DATA_DIR", &data_dir)
+        .args([
+            "query",
+            "--connection",
+            "GuardDB",
+            "--sql",
+            "CREATE TABLE blocked (id INTEGER)",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!blocked_write.status.success());
 
     let _ = fs::remove_dir_all(data_dir);
 }
