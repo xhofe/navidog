@@ -92,7 +92,11 @@ fn split_simple_statements(sql: &str) -> Vec<String> {
         .collect()
 }
 
-fn describe_table_sync(conn: &Connection, schema: Option<&str>, table: &str) -> Result<TableMetadata> {
+fn describe_table_sync(
+    conn: &Connection,
+    schema: Option<&str>,
+    table: &str,
+) -> Result<TableMetadata> {
     let sc = schema.filter(|s| !s.is_empty()).unwrap_or("main");
     let sc_q = quote_ident(Dialect::Sqlite, sc);
     let tbl_q = quote_ident(Dialect::Sqlite, table);
@@ -481,9 +485,7 @@ impl Session for SqliteSession {
                         primary_key: col_meta.map(|c| c.primary_key).unwrap_or(false),
                         foreign_key: fk_cols.contains(&name),
                         nullable: col_meta.map(|c| c.nullable).unwrap_or(true),
-                        data_type: col_meta
-                            .map(|c| c.data_type.clone())
-                            .unwrap_or_default(),
+                        data_type: col_meta.map(|c| c.data_type.clone()).unwrap_or_default(),
                         comment: col_meta.and_then(|c| c.comment.clone()),
                         name,
                     }
@@ -643,6 +645,12 @@ impl Session for SqliteSession {
             Ok(())
         })
         .await
+    }
+
+    async fn in_transaction(&self, _database: Option<&str>) -> bool {
+        self.with_conn(|conn| Ok(!conn.is_autocommit()))
+            .await
+            .unwrap_or(false)
     }
 
     async fn maintain_table(
@@ -817,7 +825,13 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(session.server_version().await.unwrap().starts_with("SQLite"));
+        assert!(
+            session
+                .server_version()
+                .await
+                .unwrap()
+                .starts_with("SQLite")
+        );
         session.ping().await.unwrap();
 
         session
@@ -934,5 +948,341 @@ mod tests {
             executed[0],
             "UPDATE \"main\".\"users\" SET \"name\" = 'Bobby' WHERE \"id\" = 2;"
         );
+    }
+
+    async fn open_memory_session() -> Box<dyn Session> {
+        let mut cfg = ConnectionConfig::new("Mem", Dialect::Sqlite);
+        cfg.sqlite_path = Some(":memory:".into());
+        SqliteDriver
+            .connect(&cfg, &ConnectSecrets::default())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn sqlite_transactions_commit_and_rollback_preserve_consistency() {
+        let session = open_memory_session().await;
+        session
+            .execute_sql(
+                None,
+                "CREATE TABLE ledger (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL);",
+            )
+            .await
+            .unwrap();
+
+        assert!(!session.in_transaction(None).await);
+        session.begin_tx().await.unwrap();
+        assert!(session.in_transaction(None).await);
+        session
+            .execute_sql(None, "INSERT INTO ledger (id, amount) VALUES (1, 100);")
+            .await
+            .unwrap();
+        session.rollback_tx().await.unwrap();
+        assert!(!session.in_transaction(None).await);
+
+        let after_rb = session
+            .read_page(&TableReadRequest {
+                table: "ledger".into(),
+                page: 0,
+                page_size: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(after_rb.total_rows, Some(0));
+
+        session.begin_tx().await.unwrap();
+        session
+            .execute_sql(None, "INSERT INTO ledger (id, amount) VALUES (2, 250);")
+            .await
+            .unwrap();
+        session.commit_tx().await.unwrap();
+        assert!(!session.in_transaction(None).await);
+
+        let after_commit = session
+            .read_page(&TableReadRequest {
+                table: "ledger".into(),
+                page: 0,
+                page_size: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(after_commit.total_rows, Some(1));
+        assert_eq!(after_commit.rows[0][1], CellValue::Int(250));
+    }
+
+    #[tokio::test]
+    async fn sqlite_introspects_foreign_keys_indexes_checks_and_triggers() {
+        let session = open_memory_session().await;
+        session
+            .execute_sql(
+                None,
+                r#"
+                CREATE TABLE orgs (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE);
+                CREATE TABLE members (
+                    id INTEGER PRIMARY KEY,
+                    org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX idx_members_org_role ON members(org_id, role);
+                "#,
+            )
+            .await
+            .unwrap();
+
+        // Create a trigger directly via rusqlite batch execution since execute_sql splits on `;`.
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let db_path = tmp_dir.path().join("introspect.db");
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE orgs (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE);
+                CREATE TABLE members (
+                    id INTEGER PRIMARY KEY,
+                    org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX idx_members_org_role ON members(org_id, role);
+                CREATE TRIGGER trg_members_audit AFTER INSERT ON members
+                BEGIN
+                    SELECT 1;
+                END;
+                "#,
+            )
+            .unwrap();
+        }
+        let mut cfg = ConnectionConfig::new("FileDb", Dialect::Sqlite);
+        cfg.sqlite_path = Some(db_path.to_string_lossy().into_owned());
+        let session = SqliteDriver
+            .connect(&cfg, &ConnectSecrets::default())
+            .await
+            .unwrap();
+
+        let meta = session
+            .describe_table(Some("main"), None, "members")
+            .await
+            .unwrap();
+        assert_eq!(meta.columns.len(), 4);
+        assert_eq!(meta.foreign_keys.len(), 1);
+        assert_eq!(meta.foreign_keys[0].ref_table, "orgs");
+        assert!(
+            meta.indexes
+                .iter()
+                .any(|i| i.name == "idx_members_org_role")
+        );
+        assert!(
+            meta.triggers
+                .iter()
+                .any(|tr| tr.name == "trg_members_audit")
+        );
+
+        let triggers = session
+            .list_objects(Some("main"), None, ObjectKind::Trigger)
+            .await
+            .unwrap();
+        assert_eq!(triggers.len(), 1);
+        assert_eq!(triggers[0].name, "trg_members_audit");
+
+        let ddl = session
+            .object_ddl(Some("main"), None, ObjectKind::Table, "members")
+            .await
+            .unwrap();
+        assert!(ddl.contains("CREATE TABLE members"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_roundtrips_typed_values_deletes_and_quoted_identifiers() {
+        let session = open_memory_session().await;
+        session
+            .execute_sql(
+                None,
+                r#"CREATE TABLE "odd table" (
+                    "row id" INTEGER PRIMARY KEY,
+                    "label" TEXT,
+                    "ratio" REAL,
+                    "raw" BLOB
+                );"#,
+            )
+            .await
+            .unwrap();
+
+        let mut row1 = BTreeMap::new();
+        row1.insert("row id".into(), CellValue::Int(1));
+        row1.insert("label".into(), CellValue::Text("O'Brien 你好".into()));
+        row1.insert("ratio".into(), CellValue::Float(3.5));
+        row1.insert("raw".into(), CellValue::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF]));
+
+        let mut row2 = BTreeMap::new();
+        row2.insert("row id".into(), CellValue::Int(2));
+        row2.insert("label".into(), CellValue::Null);
+        row2.insert("ratio".into(), CellValue::Null);
+        row2.insert("raw".into(), CellValue::Null);
+
+        session
+            .apply_changes(
+                None,
+                None,
+                "odd table",
+                &[
+                    RowChange::Insert { values: row1 },
+                    RowChange::Insert { values: row2 },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let page = session
+            .read_page(&TableReadRequest {
+                table: "odd table".into(),
+                page: 0,
+                page_size: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.rows.len(), 2);
+        assert_eq!(page.rows[0][1], CellValue::Text("O'Brien 你好".into()));
+        assert_eq!(page.rows[0][2], CellValue::Float(3.5));
+        assert_eq!(
+            page.rows[0][3],
+            CellValue::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF])
+        );
+        assert_eq!(page.rows[1][1], CellValue::Null);
+
+        let mut del_key = BTreeMap::new();
+        del_key.insert("row id".into(), CellValue::Int(2));
+        session
+            .apply_changes(
+                None,
+                None,
+                "odd table",
+                &[RowChange::Delete { key: del_key }],
+            )
+            .await
+            .unwrap();
+
+        let after_del = session
+            .read_page(&TableReadRequest {
+                table: "odd table".into(),
+                page: 0,
+                page_size: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(after_del.total_rows, Some(1));
+    }
+
+    #[tokio::test]
+    async fn sqlite_table_lifecycle_duplicate_rename_empty_and_drop() {
+        let session = open_memory_session().await;
+        session
+            .execute_sql(
+                None,
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES (1, 'a'), (2, 'b');",
+            )
+            .await
+            .unwrap();
+
+        session
+            .duplicate_table(None, None, "items", "items_copy", true)
+            .await
+            .unwrap();
+        session
+            .duplicate_table(None, None, "items", "items_empty_copy", false)
+            .await
+            .unwrap();
+
+        let copy_page = session
+            .read_page(&TableReadRequest {
+                table: "items_copy".into(),
+                page: 0,
+                page_size: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(copy_page.total_rows, Some(2));
+
+        let empty_copy_page = session
+            .read_page(&TableReadRequest {
+                table: "items_empty_copy".into(),
+                page: 0,
+                page_size: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(empty_copy_page.total_rows, Some(0));
+
+        session
+            .rename_object(None, None, ObjectKind::Table, "items_copy", "items_renamed")
+            .await
+            .unwrap();
+        session
+            .empty_table(None, None, "items_renamed")
+            .await
+            .unwrap();
+        let after_empty = session
+            .read_page(&TableReadRequest {
+                table: "items_renamed".into(),
+                page: 0,
+                page_size: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(after_empty.total_rows, Some(0));
+
+        session
+            .drop_object(None, None, ObjectKind::Table, "items_renamed")
+            .await
+            .unwrap();
+        let remaining_tables = session
+            .list_objects(Some("main"), None, ObjectKind::Table)
+            .await
+            .unwrap();
+        assert!(
+            !remaining_tables.iter().any(|t| t.name == "items_renamed"),
+            "dropped table should no longer appear in list_objects"
+        );
+        let dropped_meta = session
+            .describe_table(None, None, "items_renamed")
+            .await
+            .unwrap();
+        assert!(dropped_meta.columns.is_empty());
+    }
+
+    #[tokio::test]
+    async fn sqlite_enforces_foreign_keys_and_reports_invalid_sql() {
+        let session = open_memory_session().await;
+        session
+            .execute_sql(
+                None,
+                r#"
+                CREATE TABLE parents (id INTEGER PRIMARY KEY);
+                CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parents(id));
+                "#,
+            )
+            .await
+            .unwrap();
+
+        let fk_err = session
+            .execute_sql(
+                None,
+                "INSERT INTO children (id, parent_id) VALUES (1, 999);",
+            )
+            .await;
+        assert!(
+            fk_err.is_err(),
+            "PRAGMA foreign_keys = ON must reject orphan child row"
+        );
+
+        let syntax_err = session.execute_sql(None, "SELECT FROM WHERE;").await;
+        assert!(syntax_err.is_err());
     }
 }

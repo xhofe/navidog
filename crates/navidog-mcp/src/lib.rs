@@ -238,11 +238,17 @@ mod tests {
             .unwrap();
         let dup_id = dup["connection"]["id"].as_str().unwrap().to_owned();
         runtime
-            .call_tool("navidog_remove_connection", json!({ "connection_id": added_id }))
+            .call_tool(
+                "navidog_remove_connection",
+                json!({ "connection_id": added_id }),
+            )
             .await
             .unwrap();
         runtime
-            .call_tool("navidog_remove_connection", json!({ "connection_id": dup_id }))
+            .call_tool(
+                "navidog_remove_connection",
+                json!({ "connection_id": dup_id }),
+            )
             .await
             .unwrap();
 
@@ -341,7 +347,10 @@ mod tests {
             port: 5277,
             ..McpHttpConfig::default()
         };
-        assert_eq!(validate_http_config(&cfg).unwrap().to_string(), "127.0.0.1:5277");
+        assert_eq!(
+            validate_http_config(&cfg).unwrap().to_string(),
+            "127.0.0.1:5277"
+        );
 
         // PostgreSQL connection with no saved database defaults to "postgres" and must be rejected
         // when selected_databases excludes "postgres".
@@ -412,5 +421,75 @@ mod tests {
         assert_eq!(row[cols[0]["key"].as_str().unwrap()], 1);
         assert_eq!(row[cols[1]["key"].as_str().unwrap()], 2);
         assert_eq!(row[cols[2]["key"].as_str().unwrap()], 3);
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_unknown_tool_invalid_args_and_missing_session() {
+        let (root, _db, runtime, _conn) = setup_sqlite_fixture();
+
+        let unknown = runtime.call_tool("does_not_exist", json!({})).await;
+        assert!(unknown.is_err());
+
+        let bad_args = runtime
+            .call_tool("navidog_describe_table", json!({ "connection": "missing" }))
+            .await;
+        assert!(bad_args.is_err());
+
+        let missing_session = runtime
+            .call_tool(
+                "navidog_commit_transaction",
+                json!({ "session_id": "nonexistent-session" }),
+            )
+            .await;
+        assert!(missing_session.is_err());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn mcp_enforces_read_only_and_production_ceilings_on_execute_query() {
+        let (root, db_path, runtime, mut conn) = setup_sqlite_fixture();
+        conn.read_only = true;
+        conn.is_production = true;
+        runtime
+            .config_store()
+            .upsert_connection(conn.clone())
+            .unwrap();
+
+        let mut policy = runtime.config_store().load_mcp_policy().unwrap();
+        policy.global_permission = navidog_core::McpPermissionLevel::Full;
+        runtime.config_store().save_mcp_policy(&policy).unwrap();
+
+        let write_err = runtime
+            .call_tool(
+                "navidog_execute_query",
+                json!({
+                    "connection_id": conn.id,
+                    "sql": "INSERT INTO items (name) VALUES ('blocked')"
+                }),
+            )
+            .await;
+        assert!(
+            write_err.is_err(),
+            "read_only/production ceiling must block writes"
+        );
+
+        let read_ok = runtime
+            .call_tool(
+                "navidog_query",
+                json!({
+                    "connection_id": conn.id,
+                    "sql": "SELECT 1 AS ok"
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            read_ok["result"]["rows"].as_array().map(|r| r.len()),
+            Some(1)
+        );
+
+        let _ = std::fs::remove_file(db_path);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
