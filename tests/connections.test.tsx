@@ -158,11 +158,12 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
   await app.press("New Connection");
   await app.waitUntil(() => app.windowIds().includes("connection-editor"));
 
-  // Step 1: pick database engine card (no form tabs yet)
-  await app.waitFor("PostgreSQL");
-  await app.waitFor("MySQL");
-  await app.waitFor("MariaDB");
-  await app.waitFor("SQLite");
+  // Step 1: the five engines form one single-choice list.
+  await app.waitFor("role:radio[PostgreSQL]");
+  for (const engine of ["PostgreSQL", "MySQL", "MariaDB", "SQLite", "Redis"]) {
+    const row = app.accessibility(`role:radio[${engine}]`);
+    assert(row?.checked === (engine === "PostgreSQL" ? "true" : "false"), `initial ${engine} state`);
+  }
   await app.waitFor("Next");
 
   // Select SQLite -> Next -> Step 2 shows SQLite file form without SSL/SSH tabs
@@ -182,6 +183,7 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
 
   // Back -> select PostgreSQL -> Next -> Step 2 shows URI / SSL / SSH tabs
   await app.press("Back");
+  assert(app.accessibility("role:radio[SQLite]")?.checked === "true", "Back should keep SQLite selected");
   await app.press("PostgreSQL");
   await app.press("Next");
   await app.waitFor("Parse URI");
@@ -208,6 +210,46 @@ test("opens Navicat 2-step New Connection wizard in native secondary window", as
   );
 
   await app.press("Cancel");
+  await app.waitUntil(() => !app.windowIds().includes("connection-editor"));
+});
+
+test("chooses a database engine with the keyboard from Connection Manager", async () => {
+  const app = await open(APP_ENTRY, { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("id:conn-manager-new-conn");
+  await app.press("id:conn-manager-new-conn");
+  await app.waitFor("role:radio[PostgreSQL]");
+  await app.keyboard.press("down");
+  assert(app.accessibility("role:radio[MySQL]")?.checked === "true", "Down should select MySQL");
+  await app.keyboard.press("enter");
+  await app.waitFor("New Connection — MySQL");
+  assert(app.value("label:Port") === "3306", "MySQL should use its advertised port");
+  await app.clear("label:Port");
+  await app.type("label:Port", "3307");
+  await app.press("Back");
+  await app.keyboard.press("down");
+  await app.keyboard.press("up");
+  await app.keyboard.press("enter");
+  assert(app.value("label:Port") === "3307", "Browsing engines should not reset the custom port");
+  await app.press("Back");
+  await app.keyboard.press("up");
+  await app.keyboard.press("enter");
+  await app.waitFor("New Connection — PostgreSQL");
+  assert(app.value("label:Port") === "5432", "PostgreSQL should use its advertised port");
+  await app.press("Cancel");
+});
+
+test("leaves Enter to Cancel when focus moves out of the engine list", async () => {
+  const app = await open(APP_ENTRY, { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("id:conn-manager-new-conn");
+  await app.press("id:conn-manager-new-conn");
+  const engine = "role:radio[MariaDB]";
+  await app.waitFor(engine);
+  await app.press("role:radio[MySQL]");
+  await app.keyboard.press("down");
+  assert(app.accessibility(engine)?.checked === "true", "Down should start from the clicked engine");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  assert(!app.shows("New Connection — MariaDB"), "Return on Cancel must not open the form");
   await app.waitUntil(() => !app.windowIds().includes("connection-editor"));
 });
 
