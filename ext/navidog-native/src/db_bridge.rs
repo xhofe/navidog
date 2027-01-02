@@ -78,9 +78,14 @@ impl NavidogDb {
             let creds = open_credential_store(&root);
             let resolved_pwd = match db_password.filter(|s| !s.is_empty()) {
                 Some(p) => Some(p),
-                None if cfg.save_password && !cfg.id.is_empty() => creds
-                    .get_secret(&cfg.id, CredentialKind::DbPassword)
-                    .map_err(format_vault_err)?,
+                None if cfg.dialect != Dialect::Sqlite
+                    && cfg.save_password
+                    && !cfg.id.is_empty() =>
+                {
+                    creds
+                        .get_secret(&cfg.id, CredentialKind::DbPassword)
+                        .map_err(format_vault_err)?
+                }
                 None => None,
             };
             let resolved_ssh = match ssh_secret.filter(|s| !s.is_empty()) {
@@ -134,7 +139,7 @@ impl NavidogDb {
             let creds = open_credential_store(&root);
             let resolved_pwd = match db_password.filter(|s| !s.is_empty()) {
                 Some(p) => Some(p),
-                None if cfg.save_password => creds
+                None if cfg.dialect != Dialect::Sqlite && cfg.save_password => creds
                     .get_secret(&cfg.id, CredentialKind::DbPassword)
                     .map_err(format_vault_err)?,
                 None => None,

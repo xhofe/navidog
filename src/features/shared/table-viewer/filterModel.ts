@@ -249,13 +249,22 @@ export function resolveSingleLineEdit(previous: string, next: string): SingleLin
   }
   const end = next.length - tail;
   const inserted = next.slice(start, end);
-  const replacement =
-    inserted.trim().length === 0
-      ? previous.slice(start, previous.length - tail)
-      : inserted
-          .replace(/^[\r\n]+|[\r\n]+$/g, "")
-          .replace(/\s*[\r\n]+\s*/g, " ");
-  return { value: next.slice(0, start) + replacement + next.slice(end), start, end, replacement };
+  const before = next.slice(0, start);
+  const after = next.slice(end);
+  let replacement: string;
+  if (inserted.trim().length === 0) {
+    replacement = previous.slice(start, previous.length - tail);
+  } else {
+    const leadingBreak = /^[\r\n]+/.test(inserted);
+    const trailingBreak = /[\r\n]+$/.test(inserted);
+    const core = inserted
+      .replace(/^[\r\n]+|[\r\n]+$/g, "")
+      .replace(/\s*[\r\n]+\s*/g, " ");
+    const prefix = leadingBreak && before.length > 0 && !/\s$/.test(before) ? " " : "";
+    const suffix = trailingBreak && after.length > 0 && !/^\s/.test(after) ? " " : "";
+    replacement = `${prefix}${core}${suffix}`;
+  }
+  return { value: before + replacement + after, start, end, replacement };
 }
 
 /** Steps focus up (-1) or down (+1) across filter rows, clamping at the ends. */

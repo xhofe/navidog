@@ -44,6 +44,7 @@ export {
   updateRowDetailIfOwner,
   clearRowDetailForTab,
   passwordPrompt,
+  nextPasswordPromptAttemptId,
   connectionError,
   connectionErrorById,
   vaultStatus,

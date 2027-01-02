@@ -39,6 +39,8 @@ pub struct AiTurnContext<'a> {
     pub api_key: Option<String>,
     pub connection: Option<&'a ConnectionConfig>,
     pub session: Option<&'a dyn Session>,
+    /// Unique live session generation so a paused turn never resumes against a replaced session.
+    pub session_id: Option<u64>,
     pub server_version: Option<String>,
     pub max_schema_tables: usize,
     pub max_agent_steps: usize,
@@ -108,18 +110,10 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         .connection
         .map(|c| c.ai_policy)
         .unwrap_or(AiConnectionPolicy::Disabled);
-    // Any turn consumes the checkpoint: a new user message makes the paused transcript stale.
-    let resumed = ctx.checkpoints.take(&conv.id).filter(|cp| {
-        req.continue_turn
-            && req.mode == AiMode::Agent
-            && ctx.session.is_some()
-            && conv.messages.last().is_some_and(|m| m.id == cp.last_message_id)
-            && cp.profile_id == ctx.profile.id
-            && cp.model == resolved_model(ctx.profile, req.model_override.as_deref())
-            && cp.policy == policy
-    });
 
     if !req.continue_turn {
+        // Any new user message invalidates a previously paused turn for this conversation.
+        ctx.checkpoints.discard(&conv.id);
         let mention_labels: Vec<String> = req.mentions.iter().map(|m| m.label.clone()).collect();
         conv.messages
             .push(AiChatMessage::user(req.prompt.clone(), mention_labels));
@@ -135,7 +129,8 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         title: conv.title.clone(),
     });
 
-    // 3. Build genai client & system prompt.
+    // 3. Build genai client & system prompt before consuming a continuation checkpoint,
+    //    so a transient config error (e.g. cleared API key) preserves the paused turn for Retry.
     let (client, model_iden) = match build_client(
         ctx.profile,
         ctx.api_key,
@@ -149,6 +144,20 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
             });
             return Ok(());
         }
+    };
+
+    let resumed = if req.continue_turn {
+        ctx.checkpoints.take(&conv.id).filter(|cp| {
+            req.mode == AiMode::Agent
+                && ctx.session.is_some()
+                && cp.session_id == ctx.session_id
+                && conv.messages.last().is_some_and(|m| m.id == cp.last_message_id)
+                && cp.profile_id == ctx.profile.id
+                && cp.model == resolved_model(ctx.profile, req.model_override.as_deref())
+                && cp.policy == policy
+        })
+    } else {
+        None
     };
 
     // A continued turn carries no prompt of its own; rank schema context by the original question.
@@ -559,6 +568,7 @@ pub async fn run_ai_turn(req: AiTurnRequest, ctx: AiTurnContext<'_>) -> Result<(
         ctx.checkpoints.put(TurnCheckpoint {
             conversation_id: conv.id.clone(),
             last_message_id: assistant_record.id.clone(),
+            session_id: ctx.session_id,
             profile_id: ctx.profile.id.clone(),
             model: resolved_model(ctx.profile, req.model_override.as_deref()),
             policy,

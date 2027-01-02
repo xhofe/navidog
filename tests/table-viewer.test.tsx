@@ -181,11 +181,21 @@ test("TablePlus filter model supports default Raw SQL, extended operators, valid
     indentedEnter !== null && indentedEnter.value === "  id = 123",
     `indented Enter should preserve text, got ${JSON.stringify(indentedEnter)}`,
   );
-  // Pasting multi-line SQL collapses line breaks into single spaces
+  // Pasting multi-line SQL collapses line breaks into single spaces and preserves boundary separators
   const pasted = resolveSingleLineEdit("a = 1", "a = 1 AND\n  b = 2");
   assert(
     pasted !== null && pasted.value === "a = 1 AND b = 2",
     `multi-line paste should collapse breaks to one space, got ${JSON.stringify(pasted)}`,
+  );
+  const pastedLeadingBreak = resolveSingleLineEdit("a = 1", "a = 1\nAND b = 2");
+  assert(
+    pastedLeadingBreak !== null && pastedLeadingBreak.value === "a = 1 AND b = 2",
+    `paste starting with newline after non-space should keep a space separator, got ${JSON.stringify(pastedLeadingBreak)}`,
+  );
+  const pastedAtDocEdge = resolveSingleLineEdit("", "\nAND b = 2\n");
+  assert(
+    pastedAtDocEdge !== null && pastedAtDocEdge.value === "AND b = 2",
+    `paste at document boundaries should not add leading/trailing padding, got ${JSON.stringify(pastedAtDocEdge)}`,
   );
   // Normal single-line edits return null
   assert(resolveSingleLineEdit("id = 1", "id = 12") === null, "single-line edit returns null");

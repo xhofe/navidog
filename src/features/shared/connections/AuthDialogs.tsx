@@ -56,6 +56,7 @@ export function PasswordPromptDialog() {
   });
 
   const dismiss = () => {
+    busy.set(false);
     passwordPrompt.set(null);
     pwd.set("");
     ssh.set("");
@@ -64,17 +65,23 @@ export function PasswordPromptDialog() {
   const submit = async () => {
     const prompt = passwordPrompt();
     if (!prompt || busy()) return;
+    const isStillOwner = () => {
+      const cur = passwordPrompt();
+      if (!cur) return false;
+      return prompt.attemptId !== undefined ? cur.attemptId === prompt.attemptId : cur === prompt;
+    };
     busy.set(true);
     const dbSecret = showDbPassword() ? pwd() : prompt.presetDbPassword;
     const sshSec = showSshSecret() ? ssh() : prompt.presetSshSecret;
     if (prompt.onSubmit) {
       const res = await prompt.onSubmit(dbSecret ?? null, sshSec ?? null);
+      if (!isStillOwner()) return;
       busy.set(false);
       if (res.ok) {
         pwd.set("");
         ssh.set("");
         passwordPrompt.set(null);
-      } else if (passwordPrompt() !== null) {
+      } else {
         if (res.error !== undefined) {
           passwordPrompt.update((p) => (p ? { ...p, error: res.error } : null));
         }
@@ -88,10 +95,13 @@ export function PasswordPromptDialog() {
       sshSec,
       { updateActive: prompt.updateActive, onAfterAuth: prompt.onConnected },
     );
+    if (!ok && !isStillOwner()) return;
     busy.set(false);
     if (ok) {
-      pwd.set("");
-      ssh.set("");
+      if (isStillOwner()) {
+        pwd.set("");
+        ssh.set("");
+      }
       if (prompt.onConnected) {
         await prompt.onConnected();
       } else if (connectionManagerOpen() || prompt.parentWindowId === "connection-manager") {
@@ -99,7 +109,7 @@ export function PasswordPromptDialog() {
         await openConnectionInSession(session, prompt.connectionId);
         closeConnectionManager();
       }
-    } else if (passwordPrompt() !== null) {
+    } else if (isStillOwner()) {
       setTimeout(focusPassword, 0);
     }
   };

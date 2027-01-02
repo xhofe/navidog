@@ -75,6 +75,8 @@ export interface InspectorTarget {
 }
 
 export interface PasswordPromptState {
+  /** Monotonic identity for one auth attempt; preserved across field upgrades within the same attempt. */
+  attemptId?: number;
   connectionId: string;
   connectionName: string;
   /** Whether to show the database password input (defaults to true). */
@@ -456,6 +458,10 @@ export function clearRowDetailForTab(tabId: string): void {
   }
 }
 export const passwordPrompt = signal<PasswordPromptState | null>(null);
+let nextPasswordPromptAttemptSeq = 1;
+export function nextPasswordPromptAttemptId(): number {
+  return nextPasswordPromptAttemptSeq++;
+}
 export const connectionError = signal<string | null>(null);
 export const connectionErrorById = signal<Record<string, string>>({});
 

@@ -121,8 +121,10 @@ export function findBackgroundTabInSession(
 
 function isConnectionUsedInAnySession(connectionId: string): boolean {
   const sessions = [mainWorkspaceSession, ...extraWorkspaceSessions()];
-  return sessions.some((s) =>
-    s.openedDatabases().some((entry) => entry.connectionId === connectionId),
+  return sessions.some(
+    (s) =>
+      s.activeConnectionId() === connectionId ||
+      s.openedDatabases().some((entry) => entry.connectionId === connectionId),
   );
 }
 

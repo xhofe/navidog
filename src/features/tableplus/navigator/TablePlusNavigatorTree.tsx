@@ -633,7 +633,11 @@ export function NavigatorTree(props: { session?: WorkspaceSession } = {}) {
                       testID={`navigator-db-rail-${opened.key}`}
                       tooltip={<AppTooltip text={tipLabel} />}
                       onPress={() => {
-                        if (isSelectedDb()) return;
+                        const ownsActiveScope =
+                          session.activeDbKey === opened.key &&
+                          session.activeConnectionId() === opened.connectionId &&
+                          (isRedisEntry || session.activeDatabase() === opened.database);
+                        if (ownsActiveScope) return;
                         if (entryConn) selectConnectionInspector(entryConn);
                         if (isRedisEntry) {
                           batch(() => {

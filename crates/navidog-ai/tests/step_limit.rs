@@ -123,7 +123,22 @@ impl Fixture {
         }
     }
 
-    async fn run(&self, conversation_id: Option<String>, max_steps: usize) -> Vec<AiStreamEvent> {
+    async fn run(
+        &self,
+        conversation_id: Option<String>,
+        max_steps: usize,
+    ) -> Vec<AiStreamEvent> {
+        self.run_with(conversation_id, max_steps, Some(1), Some("key".into()))
+            .await
+    }
+
+    async fn run_with(
+        &self,
+        conversation_id: Option<String>,
+        max_steps: usize,
+        session_id: Option<u64>,
+        api_key: Option<String>,
+    ) -> Vec<AiStreamEvent> {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
         let continue_turn = conversation_id.is_some();
@@ -146,9 +161,10 @@ impl Fixture {
             AiTurnContext {
                 store: &self.store,
                 profile: &self.profile,
-                api_key: Some("key".into()),
+                api_key,
                 connection: Some(&self.connection),
                 session: Some(self.session.as_ref()),
+                session_id,
                 server_version: None,
                 max_schema_tables: 10,
                 max_agent_steps: max_steps,
@@ -236,4 +252,49 @@ async fn continue_without_a_checkpoint_rebuilds_from_history() {
     fx.run(Some(conversation_id), 5).await;
     let seen = seen.lock().unwrap();
     assert!(seen[2].body["messages"].to_string().contains("Continue from where"));
+}
+
+#[tokio::test]
+async fn continue_rejects_checkpoint_when_session_is_replaced() {
+    let (base, seen) = serve(vec![
+        tool_call_reply(&["call-a"]),
+        tool_call_reply(&["call-stale"]),
+        text_reply("rebuilt"),
+    ])
+    .await;
+    let fx = Fixture::new(base).await;
+    let (conversation_id, _) = paused_conversation(&fx.run_with(None, 1, Some(10), Some("key".into())).await).unwrap();
+
+    // Reconnect under the same connection_id produces a new session_id (11); stale pending calls must not execute.
+    let second = fx.run_with(Some(conversation_id), 5, Some(11), Some("key".into())).await;
+    assert!(tool_results(&second).is_empty(), "stale pending call must not execute on replaced session");
+    let seen = seen.lock().unwrap();
+    assert!(seen[2].body["messages"].to_string().contains("Continue from where"));
+}
+
+#[tokio::test]
+async fn continue_preserves_checkpoint_when_client_config_fails() {
+    let (base, seen) = serve(vec![
+        tool_call_reply(&["call-a"]),
+        tool_call_reply(&["call-b"]),
+        text_reply("done"),
+    ])
+    .await;
+    let mut fx = Fixture::new(base).await;
+    fx.profile.provider = AiProviderKind::OpenAi;
+    let (conversation_id, _) = paused_conversation(&fx.run_with(None, 1, Some(1), Some("key".into())).await).unwrap();
+
+    // Missing API key fails client validation before consuming the checkpoint.
+    let err_events = fx.run_with(Some(conversation_id.clone()), 5, Some(1), None).await;
+    assert!(
+        err_events.iter().any(|ev| matches!(ev, AiStreamEvent::Error { code, .. } if code == "config_error")),
+        "expected config_error when API key is missing: {err_events:?}"
+    );
+
+    // Restoring the key and retrying Continue resumes from the preserved checkpoint.
+    let resumed = fx.run_with(Some(conversation_id), 5, Some(1), Some("key".into())).await;
+    assert_eq!(tool_results(&resumed), ["call-b"]);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(!seen[2].body["messages"].to_string().contains("Continue from where"));
 }

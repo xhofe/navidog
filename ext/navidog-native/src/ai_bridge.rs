@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{app_data_root, credential_vault, format_vault_err, get_session, run_bg};
+use crate::{app_data_root, credential_vault, format_vault_err, get_session_with_id, run_bg};
 
 fn active_ai_runs() -> &'static Mutex<HashMap<String, CancellationToken>> {
     static RUNS: OnceLock<Mutex<HashMap<String, CancellationToken>>> = OnceLock::new();
@@ -304,11 +304,13 @@ impl NavidogAi {
             None
         };
 
-        let active_session = req
+        let active_session_pair = req
             .connection_id
             .as_deref()
             .filter(|s| !s.is_empty())
-            .and_then(|cid| get_session(cid).ok());
+            .and_then(|cid| get_session_with_id(cid).ok());
+        let active_session_id = active_session_pair.as_ref().map(|(id, _)| *id);
+        let active_session = active_session_pair.map(|(_, s)| s);
 
         let cancel = CancellationToken::new();
         if let Ok(mut runs) = active_ai_runs().lock() {
@@ -344,6 +346,7 @@ impl NavidogAi {
                     api_key,
                     connection: connection.as_ref(),
                     session: active_session.as_deref(),
+                    session_id: active_session_id,
                     server_version,
                     max_schema_tables: settings.max_schema_tables,
                     max_agent_steps: settings.max_agent_steps,

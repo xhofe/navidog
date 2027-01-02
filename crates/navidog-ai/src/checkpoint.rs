@@ -15,6 +15,8 @@ pub(crate) struct TurnCheckpoint {
     pub(crate) conversation_id: String,
     /// The assistant message saved at the pause; another last message means the conversation moved on.
     pub(crate) last_message_id: String,
+    /// Live DB session generation the pending calls were planned against; a reconnect invalidates it.
+    pub(crate) session_id: Option<u64>,
     pub(crate) profile_id: String,
     pub(crate) model: String,
     pub(crate) policy: AiConnectionPolicy,

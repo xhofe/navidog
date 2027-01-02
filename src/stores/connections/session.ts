@@ -43,6 +43,7 @@ import {
   loadedObjectScopes,
   loadedSchemaScopes,
   masterUnlockPrompt,
+  nextPasswordPromptAttemptId,
   passwordPrompt,
   recordRecentConnection,
   refreshSqlHistory,
@@ -74,11 +75,10 @@ export async function connectToConnection(
     masterUnlockPrompt.set({
       error: null,
       parentWindowId: resolveActiveParentWindowId(),
-      onUnlocked: () => {
-        if (options?.onAfterAuth) {
-          void options.onAfterAuth();
-        } else {
-          void connectToConnection(id, dbPassword, sshSecret, options);
+      onUnlocked: async () => {
+        const ok = await connectToConnection(id, dbPassword, sshSecret, options);
+        if (ok && options?.onAfterAuth) {
+          await options.onAfterAuth();
         }
       },
     });
@@ -96,6 +96,7 @@ export async function connectToConnection(
     !hasSavedSshSec;
   if (askDbPassword || askSshSecret) {
     passwordPrompt.set({
+      attemptId: nextPasswordPromptAttemptId(),
       connectionId: id,
       connectionName: cfg.name,
       needsDbPassword: askDbPassword,
@@ -161,11 +162,10 @@ export async function connectToConnection(
       masterUnlockPrompt.set({
         error: null,
         parentWindowId: resolveActiveParentWindowId(),
-        onUnlocked: () => {
-          if (options?.onAfterAuth) {
-            void options.onAfterAuth();
-          } else {
-            void connectToConnection(id, dbPassword, sshSecret, options);
+        onUnlocked: async () => {
+          const ok = await connectToConnection(id, dbPassword, sshSecret, options);
+          if (ok && options?.onAfterAuth) {
+            await options.onAfterAuth();
           }
         },
       });
@@ -199,6 +199,7 @@ export async function connectToConnection(
         (authNeed.needsDbPassword && (Boolean(dbPassword) || hasSavedDbPwd)) ||
         (authNeed.needsSshSecret && (Boolean(sshSecret) || hasSavedSshSec));
       passwordPrompt.set({
+        attemptId: nextPasswordPromptAttemptId(),
         connectionId: id,
         connectionName: cfg.name,
         needsDbPassword: authNeed.needsDbPassword,

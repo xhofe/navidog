@@ -1,4 +1,5 @@
 import { computed, platform, Text, View, type JSX } from "nsh";
+import type { DockNode } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
@@ -64,6 +65,45 @@ import {
 import { NavigatorTree } from "../navigator/TablePlusNavigatorTree";
 import { TableViewer } from "../table-viewer/TablePlusTableViewer";
 import { TitleBar } from "./TablePlusTitleBar";
+
+function appendPanelsToDockNode(node: DockNode, panelIds: string[]): DockNode {
+  if (node.type === "tabs") {
+    const existing = new Set(node.panels);
+    const extra = panelIds.filter((id) => !existing.has(id));
+    return extra.length > 0 ? { ...node, panels: [...node.panels, ...extra] } : node;
+  }
+  if (node.children.length === 0) {
+    return {
+      ...node,
+      children: [{ type: "tabs", id: 990001, panels: panelIds, activeIndex: 0 }],
+    };
+  }
+  return {
+    ...node,
+    children: [appendPanelsToDockNode(node.children[0]!, panelIds), ...node.children.slice(1)],
+  };
+}
+
+function stripPanelsFromDockNode(
+  node: DockNode,
+  toStrip: ReadonlySet<string>,
+): DockNode | null {
+  if (node.type === "tabs") {
+    const panels = node.panels.filter((id) => !toStrip.has(id));
+    if (panels.length === 0) return null;
+    const activeIndex = Math.max(0, Math.min(node.activeIndex ?? 0, panels.length - 1));
+    return { ...node, panels, activeIndex };
+  }
+  const children = node.children
+    .map((child) => stripPanelsFromDockNode(child, toStrip))
+    .filter((child): child is DockNode => child !== null);
+  if (children.length === 0) return null;
+  if (children.length !== node.children.length) {
+    const { sizes: _stale, ...rest } = node;
+    return { ...rest, children };
+  }
+  return { ...node, children };
+}
 
 export interface TablePlusAppShellSlots {
   session?: WorkspaceSession;
@@ -169,6 +209,15 @@ export function TablePlusAppShell(props: TablePlusAppShellSlots) {
     const base = session.dockLayout();
     const bgIds = backgroundPanelIds();
     if (bgIds.length === 0) return base;
+    if (base.bottom) {
+      return {
+        ...base,
+        bottom: {
+          ...base.bottom,
+          layout: appendPanelsToDockNode(base.bottom.layout, bgIds),
+        },
+      };
+    }
     return {
       ...base,
       bottom: {
@@ -189,9 +238,18 @@ export function TablePlusAppShell(props: TablePlusAppShellSlots) {
 
       <DockWorkspace
         layout={dockLayoutWithBackground()}
-        onLayoutChange={({ layout }) =>
-          setDockLayoutInSession(session, layout.bottom ? { ...layout, bottom: null } : layout)
-        }
+        onLayoutChange={({ layout }) => {
+          const bgSet = new Set(backgroundPanelIds());
+          if (bgSet.size === 0 || !layout.bottom) {
+            setDockLayoutInSession(session, layout);
+            return;
+          }
+          const cleanedBottom = stripPanelsFromDockNode(layout.bottom.layout, bgSet);
+          setDockLayoutInSession(session, {
+            ...layout,
+            bottom: cleanedBottom ? { ...layout.bottom, layout: cleanedBottom } : null,
+          });
+        }}
         onPanelActiveChange={({ panel, active }) => {
           if (active && !isDockUtilityPanel(panel) && panel in session.tabsById()) {
             setActiveTabInSession(session, panel);
