@@ -1,9 +1,10 @@
 import { batch, signal, type Signal } from "nsh";
 import type { DockAreaLayout, DockNode } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
+import type { Dialect } from "../lib/native";
 import { animatePanelLayout } from "../theme/motion";
 import { pushClosedQueryTab } from "../features/shared/query/queryDraftStore";
-import { updateSettings, type UiStyle } from "./settings";
+import { settings, updateSettings, type UiStyle } from "./settings";
 import {
   activeTabId as globalActiveTabId,
   closeConnectionManager,
@@ -57,12 +58,84 @@ export interface WorkspaceSession {
   openDatabasePickerOpen: Signal<boolean>;
   /** Per-DB center tab snapshots so switching DBs in the left rail isolates open tabs. */
   dbSnapshots: Map<string, DatabaseTabSnapshot>;
+  /** Monotonic revision bumped whenever `dbSnapshots` changes so background tabs stay mounted. */
+  backgroundTabsRev: Signal<number>;
   /** Tracks which DB key currently owns `dockLayout().center` and `tabsById()`. */
   activeDbKey: string | null;
 }
 
-export function openedDbKey(connectionId: string, database: string): string {
+export interface SessionConnectionBridge {
+  disconnectIfConnected: (connectionId: string) => void;
+  getDialect: (connectionId: string) => Dialect | undefined;
+}
+
+let sessionConnectionBridge: SessionConnectionBridge | null = null;
+
+/** Registered once by `connections/session.ts` so TablePlus session cleanup can disconnect unused connections without circular imports. */
+export function registerSessionConnectionBridge(bridge: SessionConnectionBridge): void {
+  sessionConnectionBridge = bridge;
+}
+
+export function openedDbKey(
+  connectionId: string,
+  database: string,
+  dialect?: Dialect | null,
+): string {
+  if (dialect === "redis") return `redis::${connectionId}`;
   return `${connectionId}::${database}`;
+}
+
+export function bumpBackgroundTabsRev(session: WorkspaceSession): void {
+  session.backgroundTabsRev.update((v) => v + 1);
+}
+
+/** Returns all tabs currently parked in background DB snapshots of `session` (excluding active tabs). */
+export function getBackgroundTabsInSession(session: WorkspaceSession): WorkspaceTab[] {
+  session.backgroundTabsRev();
+  const activeTabs = session.tabsById();
+  const seen = new Set<string>(Object.keys(activeTabs));
+  const out: WorkspaceTab[] = [];
+  for (const [key, snap] of session.dbSnapshots.entries()) {
+    if (key === session.activeDbKey) continue;
+    for (const tab of Object.values(snap.tabsById)) {
+      if (seen.has(tab.id)) continue;
+      seen.add(tab.id);
+      out.push(tab);
+    }
+  }
+  return out;
+}
+
+/** Looks up a tab parked inside any background DB snapshot of `session`. */
+export function findBackgroundTabInSession(
+  session: WorkspaceSession,
+  tabId: string,
+): WorkspaceTab | undefined {
+  for (const [key, snap] of session.dbSnapshots.entries()) {
+    if (key === session.activeDbKey) continue;
+    const found = snap.tabsById[tabId];
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function isConnectionUsedInAnySession(connectionId: string): boolean {
+  const sessions = [mainWorkspaceSession, ...extraWorkspaceSessions()];
+  return sessions.some((s) =>
+    s.openedDatabases().some((entry) => entry.connectionId === connectionId),
+  );
+}
+
+function disconnectUnusedConnectionsInTablePlus(connectionIds: Iterable<string>): void {
+  if (settings().uiStyle !== "tableplus" || !sessionConnectionBridge) return;
+  const checked = new Set<string>();
+  for (const cid of connectionIds) {
+    if (!cid || checked.has(cid)) continue;
+    checked.add(cid);
+    if (!isConnectionUsedInAnySession(cid)) {
+      sessionConnectionBridge.disconnectIfConnected(cid);
+    }
+  }
 }
 
 function createDefaultCenterNode(): DockNode {
@@ -209,7 +282,10 @@ export function switchActiveDatabaseInSession(
     session.dbSnapshots.set(prevKey, captureCurrentSnapshot(session));
     const nextSnap = session.dbSnapshots.get(targetKey) ?? createDefaultSnapshot();
     session.activeDbKey = targetKey;
-    applySnapshotToSession(session, nextSnap);
+    batch(() => {
+      applySnapshotToSession(session, nextSnap);
+      bumpBackgroundTabsRev(session);
+    });
     return;
   }
 
@@ -218,7 +294,10 @@ export function switchActiveDatabaseInSession(
   session.activeDbKey = targetKey;
   const existingSnap = session.dbSnapshots.get(targetKey);
   if (existingSnap) {
-    applySnapshotToSession(session, existingSnap);
+    batch(() => {
+      applySnapshotToSession(session, existingSnap);
+      bumpBackgroundTabsRev(session);
+    });
     return;
   }
 
@@ -230,11 +309,16 @@ export function switchActiveDatabaseInSession(
   let hasForeignTabs = false;
 
   for (const tab of currentTabs) {
-    if (!tab.connectionId || !tab.database) {
+    const isRedisTab = tab.kind.startsWith("redis-");
+    if (!tab.connectionId || (!tab.database && !isRedisTab)) {
       targetTabs.push(tab);
       continue;
     }
-    const key = openedDbKey(tab.connectionId, tab.database);
+    const key = openedDbKey(
+      tab.connectionId,
+      tab.database ?? "",
+      isRedisTab ? "redis" : null,
+    );
     if (key === targetKey) {
       targetTabs.push(tab);
     } else {
@@ -254,7 +338,10 @@ export function switchActiveDatabaseInSession(
   }
   const targetSnap =
     targetTabs.length > 0 ? buildSnapshotFromTabs(targetTabs) : createDefaultSnapshot();
-  applySnapshotToSession(session, targetSnap);
+  batch(() => {
+    applySnapshotToSession(session, targetSnap);
+    bumpBackgroundTabsRev(session);
+  });
 }
 
 export const mainActiveConnectionId = signal<string | null>(null);
@@ -274,6 +361,7 @@ export const mainWorkspaceSession: WorkspaceSession = {
   openConnectionPickerOpen: signal(false),
   openDatabasePickerOpen: signal(false),
   dbSnapshots: new Map(),
+  backgroundTabsRev: signal(0),
   activeDbKey: null,
 };
 
@@ -330,6 +418,7 @@ function attachExtraWorkspaceSession(windowId: string, focusNow: boolean): Works
     openConnectionPickerOpen: signal(false),
     openDatabasePickerOpen: signal(false),
     dbSnapshots: new Map(),
+    backgroundTabsRev: signal(0),
     activeDbKey: null,
   };
   extraWorkspaceSessions.update((list) => [...list, session]);
@@ -352,8 +441,14 @@ export function closeExtraWorkspaceSession(windowId: string): void {
     return;
   }
   const closing = extraWorkspaceSessions().find((s) => s.windowId === windowId);
+  const candidateConnIds: string[] = [];
   if (closing) {
     recordRecoverableQueries(collectAllTabsInSession(closing));
+    for (const entry of closing.openedDatabases()) {
+      candidateConnIds.push(entry.connectionId);
+    }
+    const activeCid = closing.activeConnectionId();
+    if (activeCid) candidateConnIds.push(activeCid);
   }
   extraWorkspaceSessions.update((list) => list.filter((s) => s.windowId !== windowId));
   if (focusedWorkspaceId() === windowId) {
@@ -362,6 +457,7 @@ export function closeExtraWorkspaceSession(windowId: string): void {
       mainWindowOpen() ? "main" : (remaining[remaining.length - 1]?.windowId ?? "main"),
     );
   }
+  disconnectUnusedConnectionsInTablePlus(candidateConnIds);
 }
 
 /**
@@ -421,35 +517,57 @@ export function allocateWorkspaceForConnectionManager(
 
 export function addOpenedDatabaseToSession(
   session: WorkspaceSession,
-  entry: { connectionId: string; database: string; schema?: string | null },
+  entry: { connectionId: string; database: string; schema?: string | null; dialect?: Dialect | null },
 ): void {
-  const key = openedDbKey(entry.connectionId, entry.database);
+  const key = openedDbKey(entry.connectionId, entry.database, entry.dialect);
   session.openedDatabases.update((list) => {
     const existingIdx = list.findIndex((item) => item.key === key);
     if (existingIdx >= 0) {
-      if (entry.schema !== undefined && list[existingIdx].schema !== entry.schema) {
+      const existing = list[existingIdx];
+      const nextDb =
+        entry.dialect === "redis" && entry.database ? entry.database : existing.database;
+      const nextSchema = entry.schema !== undefined ? entry.schema : existing.schema;
+      if (nextDb !== existing.database || nextSchema !== existing.schema) {
         const next = [...list];
-        next[existingIdx] = { ...list[existingIdx], schema: entry.schema };
+        next[existingIdx] = { ...existing, database: nextDb, schema: nextSchema };
         return next;
       }
       return list;
     }
-    return [...list, { key, ...entry }];
+    return [
+      ...list,
+      {
+        key,
+        connectionId: entry.connectionId,
+        database: entry.database,
+        schema: entry.schema,
+      },
+    ];
   });
 }
 
-export function removeOpenedDatabaseFromSession(session: WorkspaceSession, key: string): void {
+export function removeOpenedDatabaseFromSession(
+  session: WorkspaceSession,
+  key: string,
+  options?: { skipDisconnectCheck?: boolean },
+): void {
   const prev = session.openedDatabases();
+  const removed = prev.find((item) => item.key === key);
+  if (!removed) return;
   const next = prev.filter((item) => item.key !== key);
-  if (next.length === prev.length) return;
   session.openedDatabases.set(next);
-  session.dbSnapshots.delete(key);
+  const hadSnap = session.dbSnapshots.delete(key);
 
+  const activeCid = session.activeConnectionId();
+  const activeDb = session.activeDatabase();
+  const activeDialect = activeCid ? sessionConnectionBridge?.getDialect(activeCid) : undefined;
   const isActive =
     session.activeDbKey === key ||
-    (session.activeConnectionId() &&
-      session.activeDatabase() &&
-      openedDbKey(session.activeConnectionId()!, session.activeDatabase()!) === key);
+    Boolean(
+      activeCid &&
+        (activeDb || activeDialect === "redis") &&
+        openedDbKey(activeCid, activeDb ?? "", activeDialect) === key,
+    );
 
   if (isActive) {
     const fallback = next[0] ?? null;
@@ -460,17 +578,25 @@ export function removeOpenedDatabaseFromSession(session: WorkspaceSession, key: 
         session.activeConnectionId.set(fallback.connectionId);
         session.activeDatabase.set(fallback.database);
         session.activeSchema.set(fallback.schema ?? null);
+        applySnapshotToSession(session, fallbackSnap);
+        bumpBackgroundTabsRev(session);
       });
-      applySnapshotToSession(session, fallbackSnap);
     } else {
       session.activeDbKey = null;
       batch(() => {
         session.activeConnectionId.set(null);
         session.activeDatabase.set(null);
         session.activeSchema.set(null);
+        applySnapshotToSession(session, createDefaultSnapshot());
+        bumpBackgroundTabsRev(session);
       });
-      applySnapshotToSession(session, createDefaultSnapshot());
     }
+  } else if (hadSnap) {
+    bumpBackgroundTabsRev(session);
+  }
+
+  if (!options?.skipDisconnectCheck) {
+    disconnectUnusedConnectionsInTablePlus([removed.connectionId]);
   }
 }
 
@@ -479,8 +605,12 @@ export function closeOtherOpenedDatabasesInSession(
   session: WorkspaceSession,
   keepKey: string,
 ): void {
-  const kept = session.openedDatabases().find((item) => item.key === keepKey);
+  const prev = session.openedDatabases();
+  const kept = prev.find((item) => item.key === keepKey);
   if (!kept) return;
+  const removedConnIds = prev
+    .filter((item) => item.key !== keepKey)
+    .map((item) => item.connectionId);
 
   if (session.activeDbKey !== keepKey) {
     switchActiveDatabaseInSession(session, keepKey);
@@ -491,12 +621,17 @@ export function closeOtherOpenedDatabasesInSession(
     });
   }
 
+  let deletedAny = false;
   for (const existingKey of Array.from(session.dbSnapshots.keys())) {
     if (existingKey !== keepKey) {
       session.dbSnapshots.delete(existingKey);
+      deletedAny = true;
     }
   }
   session.openedDatabases.set([kept]);
+  if (deletedAny) bumpBackgroundTabsRev(session);
+
+  disconnectUnusedConnectionsInTablePlus(removedConnIds);
 }
 
 /** Guarded removal of an opened database from a rail menu: confirms dirty tabs before discarding. */
@@ -614,7 +749,7 @@ export function removeConnectionFromAllSessions(connectionId: string): void {
       .filter((e) => e.connectionId === connectionId)
       .map((e) => e.key);
     for (const key of keysToRemove) {
-      removeOpenedDatabaseFromSession(session, key);
+      removeOpenedDatabaseFromSession(session, key, { skipDisconnectCheck: true });
     }
   }
 }
@@ -905,11 +1040,13 @@ export function switchUiStyle(next: UiStyle): void {
   const cid = mainWorkspaceSession.activeConnectionId();
   const db = mainWorkspaceSession.activeDatabase();
   if (cid && db) {
-    const key = openedDbKey(cid, db);
+    const dialect = sessionConnectionBridge?.getDialect(cid);
+    const key = openedDbKey(cid, db, dialect);
     addOpenedDatabaseToSession(mainWorkspaceSession, {
       connectionId: cid,
       database: db,
       schema: mainWorkspaceSession.activeSchema(),
+      dialect,
     });
     mainWorkspaceSession.activeDbKey = key;
   }

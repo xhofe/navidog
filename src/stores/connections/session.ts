@@ -1,3 +1,4 @@
+import { batch } from "nsh";
 import { t } from "nsh/i18n";
 import { nativeApi } from "../../lib/native";
 import {
@@ -13,6 +14,7 @@ import {
   getFocusedWorkspaceSession,
   mainWorkspaceSession,
   openedDbKey,
+  registerSessionConnectionBridge,
   removeConnectionFromAllSessions,
   switchActiveDatabaseInSession,
   type WorkspaceSession,
@@ -34,11 +36,13 @@ import {
   connectionErrorById,
   databasesByConn,
   dropConnectionCaches,
+  ensureSavedQueriesLoaded,
   getConnectionById,
+  loadedObjectScopes,
+  loadedSchemaScopes,
   masterUnlockPrompt,
   passwordPrompt,
   recordRecentConnection,
-  refreshSavedQueries,
   refreshSqlHistory,
   refreshVaultStatus,
   schemasByConnDb,
@@ -303,9 +307,33 @@ export function disconnectConnection(id: string): void {
       activeDatabase.set(null);
       activeSchema.set(null);
     }
+  } else if (statusInfo().connectionId === id) {
+    const nextId = activeConnectionId();
+    const nextStatus = nextId ? connectedStatus()[nextId] : undefined;
+    const nextCfg = nextId ? getConnectionById(nextId) : undefined;
+    statusInfo.set({
+      connectionId: nextId ?? undefined,
+      connected: Boolean(nextStatus),
+      connectionLabel: nextCfg
+        ? nextStatus
+          ? `${nextCfg.name} · ${nextStatus.version}`
+          : nextCfg.name
+        : undefined,
+    });
   }
   dropConnectionCaches(id);
 }
+
+registerSessionConnectionBridge({
+  disconnectIfConnected(connectionId) {
+    if (connectedStatus()[connectionId]) {
+      disconnectConnection(connectionId);
+    }
+  },
+  getDialect(connectionId) {
+    return getConnectionById(connectionId)?.dialect;
+  },
+});
 
 /** Per-session monotonic token so stale `openDatabaseInSession` awaits cannot overwrite newer selections. */
 const openDbSessionSeq = new Map<string, number>();
@@ -325,36 +353,105 @@ export async function openDatabaseInSession(
   const isCurrent = () => openDbSessionSeq.get(session.windowId) === reqSeq;
 
   const cfg = getConnectionById(connectionId);
-  switchActiveDatabaseInSession(session, openedDbKey(connectionId, database));
-  session.activeConnectionId.set(connectionId);
-  session.activeDatabase.set(database);
-  if (!cfg) return;
+  const targetKey = openedDbKey(connectionId, database, cfg?.dialect);
+  if (!cfg) {
+    batch(() => {
+      switchActiveDatabaseInSession(session, targetKey);
+      session.activeConnectionId.set(connectionId);
+      session.activeDatabase.set(database);
+    });
+    return;
+  }
   if (cfg.dialect === "redis") {
-    session.activeSchema.set(null);
-    addOpenedDatabaseToSession(session, { connectionId, database, schema: null });
+    batch(() => {
+      switchActiveDatabaseInSession(session, targetKey);
+      session.activeConnectionId.set(connectionId);
+      session.activeDatabase.set(database);
+      session.activeSchema.set(null);
+      addOpenedDatabaseToSession(session, {
+        connectionId,
+        database,
+        schema: null,
+        dialect: "redis",
+      });
+    });
     return;
   }
   if (cfg.dialect === "postgres") {
-    await ensureSchemasLoaded(connectionId, database);
-    if (!isCurrent()) return;
-    const schemas = schemasByConnDb()[`${connectionId}::${database}`] ?? [];
-    const targetSchema =
-      schema && schemas.some((s) => s.name === schema)
+    const scKey = `${connectionId}::${database}`;
+    const resolveTargetSchema = () => {
+      const schemas = schemasByConnDb()[scKey] ?? [];
+      return schema && schemas.some((s) => s.name === schema)
         ? schema
         : schemas.some((s) => s.name === "public")
           ? "public"
           : schemas[0]?.name ?? null;
-    session.activeSchema.set(targetSchema);
-    addOpenedDatabaseToSession(session, { connectionId, database, schema: targetSchema });
-    await ensureObjectsLoaded(connectionId, database, targetSchema);
+    };
+    if (loadedSchemaScopes.has(scKey)) {
+      const targetSchema = resolveTargetSchema();
+      batch(() => {
+        switchActiveDatabaseInSession(session, targetKey);
+        session.activeConnectionId.set(connectionId);
+        session.activeDatabase.set(database);
+        session.activeSchema.set(targetSchema);
+        addOpenedDatabaseToSession(session, {
+          connectionId,
+          database,
+          schema: targetSchema,
+          dialect: cfg.dialect,
+        });
+      });
+      const objKey = `objs:${connectionId}:${database}:${targetSchema ?? ""}`;
+      if (!loadedObjectScopes.has(objKey)) {
+        await ensureObjectsLoaded(connectionId, database, targetSchema);
+        if (!isCurrent()) return;
+      }
+      ensureSavedQueriesLoaded(connectionId, database, targetSchema);
+      return;
+    }
+
+    batch(() => {
+      switchActiveDatabaseInSession(session, targetKey);
+      session.activeConnectionId.set(connectionId);
+      session.activeDatabase.set(database);
+    });
+    await ensureSchemasLoaded(connectionId, database);
     if (!isCurrent()) return;
-    refreshSavedQueries(connectionId, database, targetSchema);
+    const targetSchema = resolveTargetSchema();
+    batch(() => {
+      session.activeSchema.set(targetSchema);
+      addOpenedDatabaseToSession(session, {
+        connectionId,
+        database,
+        schema: targetSchema,
+        dialect: cfg.dialect,
+      });
+    });
+    const objKey = `objs:${connectionId}:${database}:${targetSchema ?? ""}`;
+    if (!loadedObjectScopes.has(objKey)) {
+      await ensureObjectsLoaded(connectionId, database, targetSchema);
+      if (!isCurrent()) return;
+    }
+    ensureSavedQueriesLoaded(connectionId, database, targetSchema);
   } else {
-    session.activeSchema.set(null);
-    addOpenedDatabaseToSession(session, { connectionId, database, schema: null });
-    await ensureObjectsLoaded(connectionId, database, null);
-    if (!isCurrent()) return;
-    refreshSavedQueries(connectionId, database, null);
+    batch(() => {
+      switchActiveDatabaseInSession(session, targetKey);
+      session.activeConnectionId.set(connectionId);
+      session.activeDatabase.set(database);
+      session.activeSchema.set(null);
+      addOpenedDatabaseToSession(session, {
+        connectionId,
+        database,
+        schema: null,
+        dialect: cfg.dialect,
+      });
+    });
+    const objKey = `objs:${connectionId}:${database}:`;
+    if (!loadedObjectScopes.has(objKey)) {
+      await ensureObjectsLoaded(connectionId, database, null);
+      if (!isCurrent()) return;
+    }
+    ensureSavedQueriesLoaded(connectionId, database, null);
   }
 }
 

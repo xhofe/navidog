@@ -20,6 +20,7 @@ import {
   type WorkspaceTab,
 } from "./workspace";
 import {
+  bumpBackgroundTabsRev,
   createRestoredExtraWorkspaceSession,
   extraWorkspaceSessions,
   focusedWorkspaceId,
@@ -106,6 +107,7 @@ function applySerializedSession(
     }
   }
   session.activeDbKey = data.activeDbKey ?? null;
+  bumpBackgroundTabsRev(session);
   session.openedDatabases.set(Array.isArray(data.openedDatabases) ? data.openedDatabases : []);
   session.activeConnectionId.set(data.activeConnectionId ?? null);
   session.activeDatabase.set(data.activeDatabase ?? null);

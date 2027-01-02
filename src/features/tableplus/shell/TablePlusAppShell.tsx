@@ -1,4 +1,4 @@
-import { platform, Text, View, type JSX } from "nsh";
+import { computed, platform, Text, View, type JSX } from "nsh";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
@@ -26,13 +26,16 @@ import {
   isDockUtilityPanel,
   isPanelInSideDock,
   isSingleTabSideDockPanel,
+  isTabDetached,
   NAVIGATOR_PANEL_ID,
   type WorkspaceTab,
 } from "../../../stores/workspace";
 import {
   closeTabInSession,
+  findBackgroundTabInSession,
   focusTabInSession,
   focusedWorkspaceId,
+  getBackgroundTabsInSession,
   getFocusedWorkspaceSession,
   mainWorkspaceSession,
   pinTabInSession,
@@ -154,6 +157,29 @@ export function TablePlusAppShell(props: TablePlusAppShellSlots) {
 
   const isMac = platform.os === "macos";
 
+  // Keep inactive opened-database tabs mounted inside a hidden closed bottom dock so
+  // switching databases from the left rail never unmounts/remounts tables or re-runs queries.
+  const backgroundPanelIds = computed(() =>
+    getBackgroundTabsInSession(session)
+      .filter((tab) => !isTabDetached(tab.id))
+      .map((tab) => tab.id),
+  );
+
+  const dockLayoutWithBackground = computed(() => {
+    const base = session.dockLayout();
+    const bgIds = backgroundPanelIds();
+    if (bgIds.length === 0) return base;
+    return {
+      ...base,
+      bottom: {
+        layout: { type: "tabs" as const, id: 990001, panels: bgIds, activeIndex: 0 },
+        size: 100,
+        open: false,
+        collapsible: false,
+      },
+    };
+  });
+
   return (
     <View
       testID="navidog-shell"
@@ -162,14 +188,17 @@ export function TablePlusAppShell(props: TablePlusAppShellSlots) {
       <TitleBar session={session} />
 
       <DockWorkspace
-        layout={session.dockLayout()}
-        onLayoutChange={({ layout }) => setDockLayoutInSession(session, layout)}
+        layout={dockLayoutWithBackground()}
+        onLayoutChange={({ layout }) =>
+          setDockLayoutInSession(session, layout.bottom ? { ...layout, bottom: null } : layout)
+        }
         onPanelActiveChange={({ panel, active }) => {
-          if (active && !isDockUtilityPanel(panel)) {
+          if (active && !isDockUtilityPanel(panel) && panel in session.tabsById()) {
             setActiveTabInSession(session, panel);
           }
         }}
         onPanelRemove={({ panel }) => {
+          if (backgroundPanelIds().includes(panel)) return;
           if (session.isMain) {
             handleWorkspacePanelRemoved(panel);
           } else {
@@ -188,6 +217,12 @@ export function TablePlusAppShell(props: TablePlusAppShellSlots) {
           ...Object.values(session.tabsById())
             .filter((tab) => tab.dirty)
             .map((tab) => ({ id: tab.id, closable: false })),
+          ...backgroundPanelIds().map((id) => ({
+            id,
+            closable: false,
+            zoomable: false,
+            visible: false,
+          })),
         ]}
         renderEmpty={() => (
           <View class="flex-1 bg-background">
@@ -383,7 +418,7 @@ export function TablePlusAppShell(props: TablePlusAppShellSlots) {
               </View>
             );
           }
-          const tab = session.tabsById()[panel.id];
+          const tab = session.tabsById()[panel.id] ?? findBackgroundTabInSession(session, panel.id);
           if (!tab) {
             return (
               <View class="flex-1 bg-background">

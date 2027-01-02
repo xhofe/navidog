@@ -23,12 +23,14 @@ import {
   loadingScopes,
   openConnectionInSession,
   openDatabaseInSession,
+  openRedisBrowserTab,
   redisDbsByConn,
   refreshDatabases,
 } from "../../../stores/connections";
 import { openNewConnectionDialog } from "../../../stores/workspace";
 import { openedDbKey, type WorkspaceSession } from "../../../stores/workspaceSessions";
 import { openCreateDatabaseDialog } from "../../shared/maintenance/MaintenanceView";
+import { parseRedisDbIndex } from "../../shared/redis/redisUtils";
 
 const DIALECT_BADGES: Record<Dialect, { abbr: string; bg: string }> = {
   postgres: { abbr: "Pg", bg: "#1D8CF8" },
@@ -318,6 +320,9 @@ export function OpenDatabasePickerModal(props: { session: WorkspaceSession }) {
     busy.set(true);
     try {
       await openDatabaseInSession(props.session, cid, target);
+      if (activeConn()?.dialect === "redis") {
+        openRedisBrowserTab(cid, parseRedisDbIndex(target));
+      }
       props.session.openDatabasePickerOpen.set(false);
     } finally {
       busy.set(false);
@@ -406,10 +411,14 @@ export function OpenDatabasePickerModal(props: { session: WorkspaceSession }) {
             {filtered().map((db) => {
               const isSelected = () => selectedDb() === db.name;
               const cid = props.session.activeConnectionId() ?? "";
-              const isOpened = () =>
-                props.session
+              const isOpened = () => {
+                if (activeConn()?.dialect === "redis") {
+                  return props.session.activeDatabase() === db.name;
+                }
+                return props.session
                   .openedDatabases()
                   .some((e) => e.key === openedDbKey(cid, db.name));
+              };
               return (
                 <BaseButton
                   testID={`open-db-item-${db.name}`}

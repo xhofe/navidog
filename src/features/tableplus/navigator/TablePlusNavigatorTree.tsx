@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, platform, Scroll, signal, Text, View } from "nsh";
+import { batch, Clipboard, computed, effect, platform, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, type TreeEntry } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -81,7 +81,12 @@ export function buildDbRailItemLabel(
   connectionName: string | undefined,
   showDatabaseName: boolean,
   showConnectionName: boolean,
+  isRedis = false,
 ): string {
+  if (isRedis) {
+    if (!showDatabaseName && !showConnectionName) return "";
+    return connectionName || database;
+  }
   const parts: string[] = [];
   if (showDatabaseName && database) parts.push(database);
   if (showConnectionName) {
@@ -599,30 +604,44 @@ export function NavigatorTree(props: { session?: WorkspaceSession } = {}) {
               <Scroll class="flex-1" contentClass="items-center gap-1.5 px-1.5 py-2">
                 {session.openedDatabases().map((opened) => {
                   const entryConn = getConnectionById(opened.connectionId);
-                  const isSelectedDb = () =>
-                    openedDbKey(session.activeConnectionId() ?? "", currentDb() ?? "") ===
-                    opened.key;
+                  const isRedisEntry = entryConn?.dialect === "redis";
+                  const isSelectedDb = () => {
+                    const activeConn = currentConn();
+                    return (
+                      openedDbKey(
+                        session.activeConnectionId() ?? "",
+                        currentDb() ?? "",
+                        activeConn?.dialect,
+                      ) === opened.key
+                    );
+                  };
                   const railLabel = () =>
                     buildDbRailItemLabel(
                       opened.database,
                       entryConn?.name,
                       settings().dbRailShowDatabaseName,
                       settings().dbRailShowConnectionName,
+                      isRedisEntry,
                     );
-                  const tipLabel = entryConn
-                    ? `${opened.database} · ${entryConn.name}`
-                    : opened.database;
+                  const tipLabel = isRedisEntry
+                    ? entryConn?.name ?? "Redis"
+                    : entryConn
+                      ? `${opened.database} · ${entryConn.name}`
+                      : opened.database;
                   return (
                     <BaseButton
-                      testID={`navigator-db-rail-${opened.database}`}
+                      testID={`navigator-db-rail-${opened.key}`}
                       tooltip={<AppTooltip text={tipLabel} />}
                       onPress={() => {
+                        if (isSelectedDb()) return;
                         if (entryConn) selectConnectionInspector(entryConn);
-                        if (entryConn?.dialect === "redis") {
-                          switchActiveDatabaseInSession(session, opened.key);
-                          session.activeConnectionId.set(opened.connectionId);
-                          session.activeDatabase.set(opened.database);
-                          openRedisBrowserTab(opened.connectionId, parseRedisDbIndex(opened.database));
+                        if (isRedisEntry) {
+                          batch(() => {
+                            switchActiveDatabaseInSession(session, opened.key);
+                            session.activeConnectionId.set(opened.connectionId);
+                            session.activeDatabase.set(opened.database);
+                            session.activeSchema.set(null);
+                          });
                         } else {
                           void openDatabaseInSession(
                             session,
@@ -743,83 +762,87 @@ export function NavigatorTree(props: { session?: WorkspaceSession } = {}) {
             </View>
 
             <View class="flex-1">
-              {activeTab() === "items" &&
-                (conn().dialect === "redis" ? (
-                  renderRedisItemsPane()
-                ) : (
-                  <NavTree
-                    items={treeItems()}
-                    selected={selected()}
-                    onSelectedChange={(e) => {
-                      if (e.selected) handleSelect(e.selected);
-                    }}
-                    expanded={expanded()}
-                    onExpandedChange={(e) => expanded.set(e.expanded)}
-                    onExpand={(e) => handleExpand(e.id)}
-                    onItemPress={(e) => handleItemPress(e.id, e.clicks)}
-                    onAction={(e) => handleAction(e.id)}
-                    accessibilityLabel={t("shell.sidebar_title")}
-                    renderItem={(entry: TreeEntry) => {
-                      const meta = metaMap.get(entry.id);
-                      const isCat = meta?.type === "category";
-                      const indent = entry.depth * 12;
-                      const busy = () => isNodeLoading(meta);
-                      return (
-                        <View
-                          testID={entry.id}
-                          class="h-[25px] w-full flex-row items-center gap-1.5 px-1.5"
-                          style={{ paddingLeft: indent + 6 }}
-                          tooltip={<AppTooltip text={entry.label} />}
-                          onContextMenu={(e) => {
-                            selected.set(entry.id);
-                            openMenu(metaMap.get(entry.id) ?? meta, e.pagePosition);
-                          }}
-                        >
-                          <If when={entry.folder}>
-                            <Icon
-                              name="chevron-right"
-                              size={11}
-                              tone="muted-foreground"
-                              class="transition-transform duration-120 group-aria-expanded:rotate-90"
-                            />
-                          </If>
-                          <If when={!entry.folder}>
-                            <View class="w-2.5" />
-                          </If>
-                          <If when={!isCat}>
-                            <Icon
-                              name={iconForNode(meta)}
-                              size={13}
-                              tone="primary"
-                            />
-                          </If>
-                          <Text
-                            class={`min-w-0 flex-1 truncate ${
-                              isCat
-                                ? "text-[11.5px] font-semibold text-foreground/80"
-                                : "text-[12px] text-foreground"
-                            }`}
+              <If when={activeTab() === "items"}>
+                <If
+                  when={conn().dialect === "redis"}
+                  else={
+                    <NavTree
+                      items={treeItems()}
+                      selected={selected()}
+                      onSelectedChange={(e) => {
+                        if (e.selected) handleSelect(e.selected);
+                      }}
+                      expanded={expanded()}
+                      onExpandedChange={(e) => expanded.set(e.expanded)}
+                      onExpand={(e) => handleExpand(e.id)}
+                      onItemPress={(e) => handleItemPress(e.id, e.clicks)}
+                      onAction={(e) => handleAction(e.id)}
+                      accessibilityLabel={t("shell.sidebar_title")}
+                      renderItem={(entry: TreeEntry) => {
+                        const meta = metaMap.get(entry.id);
+                        const isCat = meta?.type === "category";
+                        const indent = entry.depth * 12;
+                        const busy = () => isNodeLoading(meta);
+                        return (
+                          <View
+                            testID={entry.id}
+                            class="h-[25px] w-full flex-row items-center gap-1.5 px-1.5"
+                            style={{ paddingLeft: indent + 6 }}
+                            tooltip={<AppTooltip text={entry.label} />}
+                            onContextMenu={(e) => {
+                              selected.set(entry.id);
+                              openMenu(metaMap.get(entry.id) ?? meta, e.pagePosition);
+                            }}
                           >
-                            {entry.label}
-                          </Text>
-                          <If when={busy()}>
-                            <LoadingIndicator size={11} />
-                          </If>
-                          <If when={meta?.count !== undefined && meta.count > 0}>
+                            <If when={entry.folder}>
+                              <Icon
+                                name="chevron-right"
+                                size={11}
+                                tone="muted-foreground"
+                                class="transition-transform duration-120 group-aria-expanded:rotate-90"
+                              />
+                            </If>
+                            <If when={!entry.folder}>
+                              <View class="w-2.5" />
+                            </If>
+                            <If when={!isCat}>
+                              <Icon
+                                name={iconForNode(meta)}
+                                size={13}
+                                tone="primary"
+                              />
+                            </If>
                             <Text
-                              class="font-mono text-[10px] text-muted-foreground/55"
-                              style={{ fontVariant: ["tabular-nums"] }}
+                              class={`min-w-0 flex-1 truncate ${
+                                isCat
+                                  ? "text-[11.5px] font-semibold text-foreground/80"
+                                  : "text-[12px] text-foreground"
+                              }`}
                             >
-                              {meta?.count}
+                              {entry.label}
                             </Text>
-                          </If>
-                        </View>
-                      );
-                    }}
-                  />
-                ))}
-              {activeTab() === "queries" && renderQueriesPane()}
-              {activeTab() === "history" && renderHistoryPane()}
+                            <If when={busy()}>
+                              <LoadingIndicator size={11} />
+                            </If>
+                            <If when={meta?.count !== undefined && meta.count > 0}>
+                              <Text
+                                class="font-mono text-[10px] text-muted-foreground/55"
+                                style={{ fontVariant: ["tabular-nums"] }}
+                              >
+                                {meta?.count}
+                              </Text>
+                            </If>
+                          </View>
+                        );
+                      }}
+                    />
+                  }
+                >
+                  {renderRedisItemsPane()}
+                </If>
+              </If>
+              <If when={activeTab() === "queries"}>{renderQueriesPane()}</If>
+              <If when={activeTab() === "history"}>{renderHistoryPane()}</If>
             </View>
 
             <View class="h-9 shrink-0 flex-row items-center justify-between border-t border-hairline px-2">

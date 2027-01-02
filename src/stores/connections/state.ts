@@ -278,6 +278,9 @@ export function clearLoadedScopesForConnection(connectionId: string): void {
   for (const key of loadedSchemaScopes) {
     if (key.startsWith(scPrefix)) loadedSchemaScopes.delete(key);
   }
+  for (const key of loadedQueryScopes) {
+    if (key.startsWith(scPrefix)) loadedQueryScopes.delete(key);
+  }
   for (const key of inspectedObjectCache.keys()) {
     if (key.startsWith(scPrefix)) inspectedObjectCache.delete(key);
   }
@@ -344,6 +347,8 @@ export const schemasByConnDb = signal<Record<string, SchemaInfo[]>>({});
 export const objectsByScope = signal<Record<string, ObjectSummary[]>>({});
 /** Saved `.sql` query files keyed by `queryScopeKey(connId, db, schema)`. */
 export const savedQueriesByScope = signal<Record<string, SavedQueryFile[]>>({});
+/** Non-reactive cache of scopes whose saved queries have already been read from disk. */
+export const loadedQueryScopes = new Set<string>();
 
 export function queryScopeKey(
   connectionId: string,
@@ -363,16 +368,34 @@ export function refreshSavedQueries(
   const cid = connectionId || "_local";
   const db = database || "default";
   const sc = schema && schema !== db ? schema : null;
+  const key = queryScopeKey(cid, db, sc);
   try {
     const list = nativeApi.listSavedQueries(cid, db, sc);
+    loadedQueryScopes.add(key);
     savedQueriesByScope.update((m) => ({
       ...m,
-      [queryScopeKey(cid, db, sc)]: list,
+      [key]: list,
     }));
     return list;
   } catch {
     return [];
   }
+}
+
+/** Lazily loads saved queries for a scope on first visit; subsequent switches use the cached list. */
+export function ensureSavedQueriesLoaded(
+  connectionId: string,
+  database?: string | null,
+  schema?: string | null,
+): SavedQueryFile[] {
+  const cid = connectionId || "_local";
+  const db = database || "default";
+  const sc = schema && schema !== db ? schema : null;
+  const key = queryScopeKey(cid, db, sc);
+  if (loadedQueryScopes.has(key)) {
+    return savedQueriesByScope()[key] ?? [];
+  }
+  return refreshSavedQueries(connectionId, database, schema);
 }
 export type InspectorTabId = "general" | "fields" | "ddl" | "row";
 
