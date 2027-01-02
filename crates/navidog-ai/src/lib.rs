@@ -1,12 +1,14 @@
 //! Pure Rust AI assistant engine for Navidog built on `genai`.
 
 pub mod agent;
+mod checkpoint;
 pub mod context;
 pub mod events;
 pub mod provider;
 pub mod tools;
 
 pub use agent::{AiTurnContext, ApprovalRegistrar, EventSink, run_ai_turn};
+pub use checkpoint::TurnCheckpoints;
 pub use context::{
     MAX_ACTIVE_SQL_CHARS, MAX_ERROR_CHARS, PromptContextInput, build_system_prompt,
     rank_tables_for_context,

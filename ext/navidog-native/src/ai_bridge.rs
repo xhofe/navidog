@@ -4,19 +4,19 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use navidog_ai::{
-    AiStreamEvent, AiTestResult, AiTurnContext, AiTurnRequest, fetch_models, run_ai_turn,
+    AiStreamEvent, AiTestResult, AiTurnContext, AiTurnRequest, TurnCheckpoints, fetch_models, run_ai_turn,
     test_profile,
 };
 use navidog_core::{
     AiConversation, AiConversationSummary, AiProfile, AiSettingsConfig, AiStore, ConfigStore,
-    CryptoError, ai_profile_secret_slot,
+    ai_profile_secret_slot,
 };
 use nsh_core::prelude::*;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{app_data_root, credential_vault, get_session, run_bg};
+use crate::{app_data_root, credential_vault, format_vault_err, get_session_with_id, run_bg};
 
 fn active_ai_runs() -> &'static Mutex<HashMap<String, CancellationToken>> {
     static RUNS: OnceLock<Mutex<HashMap<String, CancellationToken>>> = OnceLock::new();
@@ -28,16 +28,9 @@ fn pending_ai_approvals() -> &'static Mutex<HashMap<String, oneshot::Sender<bool
     APPROVALS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn format_vault_err(err: anyhow::Error) -> String {
-    if err
-        .downcast_ref::<CryptoError>()
-        .is_some_and(|e| matches!(e, CryptoError::Locked))
-        || err.to_string().to_ascii_lowercase().contains("locked")
-    {
-        format!("VAULT_LOCKED: {err}")
-    } else {
-        format!("{err:#}")
-    }
+fn paused_ai_turns() -> &'static TurnCheckpoints {
+    static PAUSED: OnceLock<TurnCheckpoints> = OnceLock::new();
+    PAUSED.get_or_init(TurnCheckpoints::default)
 }
 
 fn enrich_ai_profiles(mut profiles: Vec<AiProfile>) -> Vec<AiProfile> {
@@ -234,6 +227,7 @@ impl NavidogAi {
 
     /// Deletes a single persisted AI conversation by id.
     pub fn delete_conversation(id: String) -> Result<(), String> {
+        paused_ai_turns().discard(&id);
         let store = AiStore::new(app_data_root());
         store.delete_conversation(&id).map_err(|e| format!("{e:#}"))
     }
@@ -241,6 +235,11 @@ impl NavidogAi {
     /// Clears all persisted AI conversations scoped to a connection id.
     pub fn clear_conversations(connection_id: String) -> Result<(), String> {
         let store = AiStore::new(app_data_root());
+        if let Ok(list) = store.list_conversations(&connection_id) {
+            for item in list {
+                paused_ai_turns().discard(&item.id);
+            }
+        }
         store
             .clear_conversations(&connection_id)
             .map_err(|e| format!("{e:#}"))
@@ -305,11 +304,13 @@ impl NavidogAi {
             None
         };
 
-        let active_session = req
+        let active_session_pair = req
             .connection_id
             .as_deref()
             .filter(|s| !s.is_empty())
-            .and_then(|cid| get_session(cid).ok());
+            .and_then(|cid| get_session_with_id(cid).ok());
+        let active_session_id = active_session_pair.as_ref().map(|(id, _)| *id);
+        let active_session = active_session_pair.map(|(_, s)| s);
 
         let cancel = CancellationToken::new();
         if let Ok(mut runs) = active_ai_runs().lock() {
@@ -345,12 +346,14 @@ impl NavidogAi {
                     api_key,
                     connection: connection.as_ref(),
                     session: active_session.as_deref(),
+                    session_id: active_session_id,
                     server_version,
                     max_schema_tables: settings.max_schema_tables,
                     max_agent_steps: settings.max_agent_steps,
                     emit: emit.clone(),
                     register_approval,
                     cancel: bg_cancel,
+                    checkpoints: paused_ai_turns(),
                 },
             )
             .await;

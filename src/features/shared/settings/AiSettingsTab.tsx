@@ -17,6 +17,16 @@ import {
 import { AiProfileEditor, aiProviderMeta } from "./AiProfileEditor";
 import { SettingsGroup, SettingsItem } from "./SettingsShared";
 
+const MAX_STEP_CHOICES = [25, 50, 100, 200];
+
+/** Step limit choices, keeping a saved value that is no longer offered selectable. */
+function maxStepOptions() {
+  const choices = new Set([...MAX_STEP_CHOICES, aiSettings().maxAgentSteps]);
+  return [...choices]
+    .sort((a, b) => a - b)
+    .map((steps) => ({ value: String(steps), label: String(steps) }));
+}
+
 /** Settings pane for managing multi-profile, multi-model AI providers and Agent safety defaults. */
 export function AiSettingsTab() {
   hydrateAiState();
@@ -209,13 +219,8 @@ export function AiSettingsTab() {
             <Select
               accessibilityLabel={t("ai.settings_max_steps")}
               value={String(aiSettings().maxAgentSteps)}
-              onChange={(v) => updateAiSettings({ maxAgentSteps: Number(v) || 20 })}
-              options={[
-                { value: "10", label: "10" },
-                { value: "20", label: "20" },
-                { value: "35", label: "35" },
-                { value: "50", label: "50" },
-              ]}
+              onChange={(v) => updateAiSettings({ maxAgentSteps: Number(v) || 100 })}
+              options={maxStepOptions()}
             />
           </View>
         </SettingsItem>

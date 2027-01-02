@@ -8,6 +8,12 @@ import {
   type McpPolicy,
   type McpToolDescriptor,
 } from "../../../lib/native";
+import {
+  isVaultLockedError,
+  masterUnlockPrompt,
+  refreshVaultStatus,
+  vaultStatus,
+} from "../../../stores/connections";
 import { getAppVersionLabel } from "../../../stores/updater";
 import { McpAccessPanel } from "./McpAccessPanel";
 import { McpCapabilitiesPanel } from "./McpCapabilitiesPanel";
@@ -170,6 +176,17 @@ export function McpSettingsTab() {
   const handleApply = async () => {
     const cur = draft();
     if (!cur) return;
+    refreshVaultStatus();
+    if (cur.http.enabled && vaultStatus().locked) {
+      masterUnlockPrompt.set({
+        error: null,
+        parentWindowId: "settings",
+        onUnlocked: () => {
+          void handleApply();
+        },
+      });
+      return;
+    }
     const applyRev = draftRevision();
     busy.set(true);
     error.set(null);
@@ -190,6 +207,17 @@ export function McpSettingsTab() {
         notice.set(t("mcp.saved_notice"));
       }
     } catch (err) {
+      if (isVaultLockedError(err)) {
+        refreshVaultStatus();
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "settings",
+          onUnlocked: () => {
+            void handleApply();
+          },
+        });
+        return;
+      }
       error.set(err instanceof Error ? err.message : String(err));
     } finally {
       busy.set(false);
@@ -207,6 +235,17 @@ export function McpSettingsTab() {
   };
 
   const handleRotateToken = async () => {
+    refreshVaultStatus();
+    if (vaultStatus().locked) {
+      masterUnlockPrompt.set({
+        error: null,
+        parentWindowId: "settings",
+        onUnlocked: () => {
+          void handleRotateToken();
+        },
+      });
+      return;
+    }
     busy.set(true);
     error.set(null);
     try {
@@ -214,6 +253,17 @@ export function McpSettingsTab() {
       httpStatus.set(st);
       notice.set(t("mcp.token_rotated_notice"));
     } catch (err) {
+      if (isVaultLockedError(err)) {
+        refreshVaultStatus();
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "settings",
+          onUnlocked: () => {
+            void handleRotateToken();
+          },
+        });
+        return;
+      }
       error.set(err instanceof Error ? err.message : String(err));
     } finally {
       busy.set(false);
@@ -221,6 +271,19 @@ export function McpSettingsTab() {
   };
 
   const handleToggleHttp = async (enabled: boolean) => {
+    if (enabled) {
+      refreshVaultStatus();
+      if (vaultStatus().locked) {
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "settings",
+          onUnlocked: () => {
+            void handleToggleHttp(true);
+          },
+        });
+        return;
+      }
+    }
     busy.set(true);
     error.set(null);
     notice.set(null);
@@ -246,6 +309,17 @@ export function McpSettingsTab() {
         error.set(st.lastError);
       }
     } catch (err) {
+      if (enabled && isVaultLockedError(err)) {
+        refreshVaultStatus();
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "settings",
+          onUnlocked: () => {
+            void handleToggleHttp(true);
+          },
+        });
+        return;
+      }
       error.set(err instanceof Error ? err.message : String(err));
     } finally {
       busy.set(false);

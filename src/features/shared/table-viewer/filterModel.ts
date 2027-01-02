@@ -221,6 +221,52 @@ export function removeRowById(
   return { rows: next, nextActiveId: next[focusIdx]!.id, wasResetLast: false };
 }
 
+export interface SingleLineEdit {
+  /** The single-line text the row holds after the edit. */
+  value: string;
+  /** What turns the multi-line text the editor reported back into `value`, as offsets into it. */
+  start: number;
+  end: number;
+  replacement: string;
+}
+
+/**
+ * Resolves an edit that put a line break into a single-line editor.
+ * Return only adds whitespace around its break, so the text before it comes back as it was;
+ * a pasted multi-line snippet keeps its content, with each break becoming one space.
+ */
+export function resolveSingleLineEdit(previous: string, next: string): SingleLineEdit | null {
+  if (!/[\r\n]/.test(next)) return null;
+  const shortest = Math.min(previous.length, next.length);
+  let start = 0;
+  while (start < shortest && previous[start] === next[start]) start++;
+  let tail = 0;
+  while (
+    tail < shortest - start &&
+    previous[previous.length - 1 - tail] === next[next.length - 1 - tail]
+  ) {
+    tail++;
+  }
+  const end = next.length - tail;
+  const inserted = next.slice(start, end);
+  const before = next.slice(0, start);
+  const after = next.slice(end);
+  let replacement: string;
+  if (inserted.trim().length === 0) {
+    replacement = previous.slice(start, previous.length - tail);
+  } else {
+    const leadingBreak = /^[\r\n]+/.test(inserted);
+    const trailingBreak = /[\r\n]+$/.test(inserted);
+    const core = inserted
+      .replace(/^[\r\n]+|[\r\n]+$/g, "")
+      .replace(/\s*[\r\n]+\s*/g, " ");
+    const prefix = leadingBreak && before.length > 0 && !/\s$/.test(before) ? " " : "";
+    const suffix = trailingBreak && after.length > 0 && !/^\s/.test(after) ? " " : "";
+    replacement = `${prefix}${core}${suffix}`;
+  }
+  return { value: before + replacement + after, start, end, replacement };
+}
+
 /** Steps focus up (-1) or down (+1) across filter rows, clamping at the ends. */
 export function stepActiveRowId(
   rows: readonly FilterRowDraft[],

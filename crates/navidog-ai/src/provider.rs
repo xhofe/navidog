@@ -7,11 +7,16 @@ use anyhow::{Result, anyhow};
 use genai::adapter::AdapterKind;
 use genai::chat::{ChatOptions, ChatRequest};
 use genai::resolver::{AuthData, Endpoint};
-use genai::{Client, ModelIden, ServiceTarget};
+use genai::{Client, ModelIden, ServiceTarget, WebConfig};
 use navidog_core::{AiProfile, AiProviderKind};
+use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT};
 use serde_json::Value;
 
 use crate::events::AiTestResult;
+
+/// Identifies Navidog to LLM providers. Without it requests carry no `User-Agent`, and Go-based
+/// gateways forward them upstream as `Go-http-client`.
+pub const LLM_USER_AGENT: &str = concat!("navidog/", env!("CARGO_PKG_VERSION"));
 
 /// Maps `AiProviderKind` to its native `genai::adapter::AdapterKind`.
 pub fn adapter_kind_for(provider: AiProviderKind) -> AdapterKind {
@@ -75,6 +80,10 @@ pub fn build_client(
     let target_model = model_iden.clone();
 
     let client = Client::builder()
+        .with_web_config(WebConfig::default().with_default_headers(HeaderMap::from_iter([(
+            USER_AGENT,
+            HeaderValue::from_static(LLM_USER_AGENT),
+        )])))
         .with_adapter_kind(adapter_kind)
         .with_service_target_resolver_fn(move |mut target: ServiceTarget| {
             target.model = target_model.clone();
@@ -184,6 +193,7 @@ pub async fn fetch_models(profile: &AiProfile, api_key: Option<String>) -> Resul
         attempt.follow()
     });
     let http = reqwest::Client::builder()
+        .user_agent(LLM_USER_AGENT)
         .timeout(Duration::from_secs(12))
         .redirect(redirect_policy)
         .build()?;

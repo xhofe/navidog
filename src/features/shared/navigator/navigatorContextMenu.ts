@@ -251,11 +251,13 @@ export function showNavigatorContextMenu(
     const sc = cfg?.dialect === "postgres" ? (meta.schema ?? null) : null;
     if (cfg?.dialect === "redis") {
       const dbIdx = parseRedisDbIndex(db, 0);
+      const dbLabel = db ?? `db${dbIdx}`;
       showContextMenu(
         [
           { label: t("redis.key_browser"), onSelect: () => openRedisBrowserTab(cid, dbIdx) },
           { label: t("redis.console"), onSelect: () => openRedisConsoleTab(cid, dbIdx) },
           { type: "separator" },
+          { label: t("ctx.copy_name"), onSelect: () => void Clipboard.writeText(dbLabel) },
           { label: t("common.refresh"), onSelect: () => void refreshDatabases(cid) },
           !cfg.readOnly
             ? {
@@ -309,6 +311,12 @@ export function showNavigatorContextMenu(
             }
           : null,
         { type: "separator" },
+        meta.name || db
+          ? {
+              label: t("ctx.copy_name"),
+              onSelect: () => void Clipboard.writeText(meta.name || db || ""),
+            }
+          : null,
         { label: t("common.refresh"), onSelect: () => void refreshAllObjects(cid, db, sc) },
       ],
       pagePos,

@@ -75,15 +75,27 @@ export interface InspectorTarget {
 }
 
 export interface PasswordPromptState {
+  /** Monotonic identity for one auth attempt; preserved across field upgrades within the same attempt. */
+  attemptId?: number;
   connectionId: string;
   connectionName: string;
+  /** Whether to show the database password input (defaults to true). */
+  needsDbPassword?: boolean;
   needsSshSecret: boolean;
+  /** Already-entered secrets carried across a chained SSH -> DB prompt. */
+  presetDbPassword?: string | null;
+  presetSshSecret?: string | null;
   error?: string | null;
   parentWindowId?: string;
   /** Preserves whether the originating caller wants to mutate the main session's active connection. */
   updateActive?: boolean;
   /** Continuation invoked after interactive authentication succeeds (e.g. finish opening in originating session). */
   onConnected?: () => Promise<void> | void;
+  /** Optional custom submit handler (e.g. ConnectionDialog Test Connection) instead of `connectToConnection`. */
+  onSubmit?: (
+    dbPassword: string | null,
+    sshSecret: string | null,
+  ) => Promise<{ ok: boolean; error?: string | null }>;
 }
 
 export const groups = signal<ConnectionGroup[]>([]);
@@ -278,6 +290,9 @@ export function clearLoadedScopesForConnection(connectionId: string): void {
   for (const key of loadedSchemaScopes) {
     if (key.startsWith(scPrefix)) loadedSchemaScopes.delete(key);
   }
+  for (const key of loadedQueryScopes) {
+    if (key.startsWith(scPrefix)) loadedQueryScopes.delete(key);
+  }
   for (const key of inspectedObjectCache.keys()) {
     if (key.startsWith(scPrefix)) inspectedObjectCache.delete(key);
   }
@@ -344,6 +359,8 @@ export const schemasByConnDb = signal<Record<string, SchemaInfo[]>>({});
 export const objectsByScope = signal<Record<string, ObjectSummary[]>>({});
 /** Saved `.sql` query files keyed by `queryScopeKey(connId, db, schema)`. */
 export const savedQueriesByScope = signal<Record<string, SavedQueryFile[]>>({});
+/** Non-reactive cache of scopes whose saved queries have already been read from disk. */
+export const loadedQueryScopes = new Set<string>();
 
 export function queryScopeKey(
   connectionId: string,
@@ -363,16 +380,34 @@ export function refreshSavedQueries(
   const cid = connectionId || "_local";
   const db = database || "default";
   const sc = schema && schema !== db ? schema : null;
+  const key = queryScopeKey(cid, db, sc);
   try {
     const list = nativeApi.listSavedQueries(cid, db, sc);
+    loadedQueryScopes.add(key);
     savedQueriesByScope.update((m) => ({
       ...m,
-      [queryScopeKey(cid, db, sc)]: list,
+      [key]: list,
     }));
     return list;
   } catch {
     return [];
   }
+}
+
+/** Lazily loads saved queries for a scope on first visit; subsequent switches use the cached list. */
+export function ensureSavedQueriesLoaded(
+  connectionId: string,
+  database?: string | null,
+  schema?: string | null,
+): SavedQueryFile[] {
+  const cid = connectionId || "_local";
+  const db = database || "default";
+  const sc = schema && schema !== db ? schema : null;
+  const key = queryScopeKey(cid, db, sc);
+  if (loadedQueryScopes.has(key)) {
+    return savedQueriesByScope()[key] ?? [];
+  }
+  return refreshSavedQueries(connectionId, database, schema);
 }
 export type InspectorTabId = "general" | "fields" | "ddl" | "row";
 
@@ -423,6 +458,10 @@ export function clearRowDetailForTab(tabId: string): void {
   }
 }
 export const passwordPrompt = signal<PasswordPromptState | null>(null);
+let nextPasswordPromptAttemptSeq = 1;
+export function nextPasswordPromptAttemptId(): number {
+  return nextPasswordPromptAttemptSeq++;
+}
 export const connectionError = signal<string | null>(null);
 export const connectionErrorById = signal<Record<string, string>>({});
 
@@ -445,6 +484,63 @@ export function refreshVaultStatus(): void {
   } catch {
     // Graceful fallback in isolated headless tests.
   }
+}
+
+/** Returns true when a native error indicates the Master Password vault is locked. */
+export function isVaultLockedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return msg.includes("VAULT_LOCKED") || msg.toLowerCase().includes("vault is locked");
+}
+
+/**
+ * Classifies a database or SSH connection error as a missing/rejected password error
+ * so callers can trigger `PasswordPromptDialog` instead of displaying a dead-end error.
+ */
+export function classifyAuthError(
+  err: unknown,
+  cfg: Pick<ConnectionConfig, "dialect" | "ssh">,
+): { needsDbPassword: boolean; needsSshSecret: boolean } | null {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const lower = msg.toLowerCase();
+
+  if (cfg.ssh.enabled) {
+    const isSshAuth =
+      lower.includes("ssh authentication rejected") ||
+      lower.includes("ssh password authentication failed") ||
+      lower.includes("ssh public key authentication failed") ||
+      lower.includes("the key is encrypted") ||
+      (lower.includes("ssh key") &&
+        (lower.includes("encrypted") ||
+          lower.includes("passphrase") ||
+          lower.includes("decrypt") ||
+          lower.includes("password")));
+    if (isSshAuth) {
+      return { needsDbPassword: false, needsSshSecret: true };
+    }
+  }
+
+  if (cfg.dialect === "sqlite") return null;
+
+  const isDbAuth =
+    lower.includes("access denied for user") ||
+    lower.includes("using password: no") ||
+    lower.includes("using password: yes") ||
+    lower.includes("password authentication failed") ||
+    lower.includes("no password supplied") ||
+    lower.includes("password missing") ||
+    lower.includes("fe_sendauth") ||
+    lower.includes("noauth") ||
+    lower.includes("wrongpass") ||
+    lower.includes("authentication required") ||
+    lower.includes("auth failed") ||
+    lower.includes("invalid password") ||
+    lower.includes("invalid username-password") ||
+    lower.includes("client sent auth");
+  if (isDbAuth) {
+    return { needsDbPassword: true, needsSshSecret: false };
+  }
+
+  return null;
 }
 
 export function scopeKey(

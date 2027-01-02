@@ -143,6 +143,9 @@ export const nativeApi = {
   hasSavedPassword(connectionId: string): boolean {
     return NavidogConfig.hasSavedPassword(connectionId);
   },
+  hasSavedSshSecret(connectionId: string): boolean {
+    return NavidogConfig.hasSavedSshSecret(connectionId);
+  },
   vaultStatus(): VaultStatus {
     return NavidogConfig.vaultStatus();
   },

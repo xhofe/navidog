@@ -18,26 +18,28 @@ import {
   nativeApi,
 } from "../../../lib/native";
 import {
+  classifyAuthError,
+  connectAndOpenWorkspace,
   connectToConnection,
   createDefaultConnection,
   getConnectionById,
   groups,
+  isVaultLockedError,
   masterUnlockPrompt,
+  nextPasswordPromptAttemptId,
   openConnectionInSession,
+  passwordPrompt,
+  refreshVaultStatus,
   saveConnectionConfig,
+  vaultStatus,
 } from "../../../stores/connections";
 import {
-  closeConnectionManager,
   closeConnectionDialog,
   connectionDialogState,
   markWindowFocused,
 } from "../../../stores/workspace";
 import { settings } from "../../../stores/settings";
-import {
-  allocateWorkspaceForConnectionManagerWithMeta,
-  closeExtraWorkspaceSession,
-  getWorkspaceSession,
-} from "../../../stores/workspaceSessions";
+import { getWorkspaceSession } from "../../../stores/workspaceSessions";
 import { ConnectionFormTabs, type ConnectionTab } from "./ConnectionFormTabs";
 import { DIALECTS, DialectPickerStep } from "./DialectPickerStep";
 
@@ -164,28 +166,116 @@ export function ConnectionDialog() {
     }
   };
 
-  const handleTest = async () => {
+  const handleTest = async (
+    overrideDbPwd?: string | null,
+    overrideSshSec?: string | null,
+  ) => {
+    const cur = draft();
+    const effectiveDbPwd = overrideDbPwd ?? (dbPassword() || null);
+    const effectiveSshSec = overrideSshSec ?? (sshSecret() || null);
+
+    refreshVaultStatus();
+    if (vaultStatus().locked && cur.id) {
+      const needsSavedDb =
+        cur.dialect !== "sqlite" &&
+        !effectiveDbPwd &&
+        cur.savePassword &&
+        nativeApi.hasSavedPassword(cur.id);
+      const needsSavedSsh =
+        cur.ssh.enabled &&
+        !effectiveSshSec &&
+        cur.ssh.saveSecret &&
+        nativeApi.hasSavedSshSecret(cur.id);
+      if (needsSavedDb || needsSavedSsh) {
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "connection-editor",
+          onUnlocked: () => {
+            void handleTest(overrideDbPwd, overrideSshSec);
+          },
+        });
+        return;
+      }
+    }
+
     testing.set(true);
     testResult.set(null);
     formError.set(null);
     try {
-      const res = await nativeApi.testConnection(
-        draft(),
-        dbPassword() || null,
-        sshSecret() || null,
-      );
+      const res = await nativeApi.testConnection(cur, effectiveDbPwd, effectiveSshSec);
       testResult.set({
         ok: true,
         message: t("connection.test_success", { version: res.version, ms: res.latencyMs }),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.toLowerCase().includes("locked")) {
+      if (isVaultLockedError(err)) {
+        refreshVaultStatus();
         masterUnlockPrompt.set({
           error: null,
           parentWindowId: "connection-editor",
           onUnlocked: () => {
-            void handleTest();
+            void handleTest(overrideDbPwd, overrideSshSec);
+          },
+        });
+        return;
+      }
+      const authNeed = classifyAuthError(err, cur);
+      if (authNeed) {
+        const hadSavedOrTyped =
+          (authNeed.needsDbPassword &&
+            (Boolean(effectiveDbPwd) || Boolean(cur.id && nativeApi.hasSavedPassword(cur.id)))) ||
+          (authNeed.needsSshSecret &&
+            (Boolean(effectiveSshSec) || Boolean(cur.id && nativeApi.hasSavedSshSecret(cur.id))));
+        const attemptId = nextPasswordPromptAttemptId();
+        passwordPrompt.set({
+          attemptId,
+          connectionId: cur.id || "connection-editor-test",
+          connectionName: cur.name.trim() || `${cur.dialect}@${cur.host}:${cur.port}`,
+          needsDbPassword: authNeed.needsDbPassword,
+          needsSshSecret: authNeed.needsSshSecret,
+          presetDbPassword: effectiveDbPwd,
+          presetSshSecret: effectiveSshSec,
+          error: hadSavedOrTyped ? msg : null,
+          parentWindowId: "connection-editor",
+          onSubmit: async (promptDbPwd, promptSshSec) => {
+            const nextDbPwd = promptDbPwd ?? effectiveDbPwd;
+            const nextSshSec = promptSshSec ?? effectiveSshSec;
+            try {
+              const res = await nativeApi.testConnection(cur, nextDbPwd, nextSshSec);
+              if (promptDbPwd !== null) dbPassword.set(promptDbPwd);
+              if (promptSshSec !== null) sshSecret.set(promptSshSec);
+              testResult.set({
+                ok: true,
+                message: t("connection.test_success", {
+                  version: res.version,
+                  ms: res.latencyMs,
+                }),
+              });
+              return { ok: true };
+            } catch (retryErr) {
+              const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+              const nextAuth = classifyAuthError(retryErr, cur);
+              const activePrompt = passwordPrompt();
+              if (
+                activePrompt &&
+                activePrompt.attemptId === attemptId &&
+                nextAuth &&
+                ((nextAuth.needsDbPassword && activePrompt.needsDbPassword === false) ||
+                  (nextAuth.needsSshSecret && !activePrompt.needsSshSecret))
+              ) {
+                passwordPrompt.set({
+                  ...activePrompt,
+                  needsDbPassword: nextAuth.needsDbPassword,
+                  needsSshSecret: nextAuth.needsSshSecret,
+                  presetDbPassword: nextDbPwd,
+                  presetSshSecret: nextSshSec,
+                  error: null,
+                });
+                return { ok: false };
+              }
+              return { ok: false, error: retryMsg };
+            }
           },
         });
         return;
@@ -231,24 +321,29 @@ export function ConnectionDialog() {
             sshSecret() || null,
           );
         } else {
-          const { session, createdExtra } = allocateWorkspaceForConnectionManagerWithMeta();
-          void openConnectionInSession(
-            session,
+          // Authenticate before allocating a workspace window so a password/unlock prompt
+          // is never bound to an extra session that gets torn down on failed initial auth.
+          void connectToConnection(
             saved.id,
             dbPassword() || null,
             sshSecret() || null,
+            {
+              updateActive: false,
+              onAfterAuth: async () => {
+                await connectAndOpenWorkspace(saved.id);
+              },
+            },
           ).then((ok) => {
             if (ok) {
-              closeConnectionManager();
-            } else if (createdExtra) {
-              closeExtraWorkspaceSession(session.windowId);
+              void connectAndOpenWorkspace(saved.id);
             }
           });
         }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.toLowerCase().includes("locked")) {
+      if (isVaultLockedError(err)) {
+        refreshVaultStatus();
         masterUnlockPrompt.set({
           error: null,
           parentWindowId: "connection-editor",

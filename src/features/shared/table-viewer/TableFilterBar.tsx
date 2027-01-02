@@ -1,5 +1,5 @@
 import { cleanup, Text, View } from "nsh";
-import type { EditorCompletionItem, EditorRef } from "nsh/base";
+import type { EditorCompletionItem, EditorPosition, EditorRef } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   Button,
@@ -23,6 +23,7 @@ import {
   isRawSqlRow,
   isUnaryOperator,
   RAW_SQL_OPTION_VALUE,
+  resolveSingleLineEdit,
   TABLEPLUS_OPERATORS,
   type ColumnFilterOperator,
   type FilterRowDraft,
@@ -78,6 +79,11 @@ function buildWhereCompletions(
   }));
 
   return [...colItems, ...kwItems];
+}
+
+function offsetToPosition(text: string, offset: number): EditorPosition {
+  const lines = text.slice(0, offset).split(/\r\n|\r|\n/);
+  return { line: lines.length - 1, column: lines[lines.length - 1]!.length };
 }
 
 export interface FocusHandle {
@@ -286,6 +292,7 @@ export function TableFilterBar(props: TableFilterBarProps) {
                         placeholder={t("grid.filter_pattern_placeholder")}
                         lineNumbers={false}
                         folding={false}
+                        autoIndent={false}
                         activeLine={false}
                         indentGuides={false}
                         scrollBeyondLastLine={false}
@@ -301,12 +308,21 @@ export function TableFilterBar(props: TableFilterBarProps) {
                         onFocus={() => props.onActiveRowChange(row().id)}
                         onChange={({ value }) => {
                           props.onActiveRowChange(row().id);
-                          // Pressing Enter when completion is closed inserts a newline; strip, apply, and keep focus.
-                          if (value.includes("\n") || value.includes("\r")) {
-                            const cleaned = value.replace(/[\r\n]+/g, " ").trim();
-                            editorRefs.get(row().id)?.setValue(cleaned);
-                            props.onUpdateRow(row().id, { value: cleaned });
-                            props.onApplyRow(row().id, cleaned);
+                          // Return with completion closed inserts a line break: take it back, then apply.
+                          // `edit` (unlike `setValue`) keeps the caret where it was.
+                          const resolved = resolveSingleLineEdit(row().value, value);
+                          if (resolved) {
+                            editorRefs.get(row().id)?.edit([
+                              {
+                                range: {
+                                  start: offsetToPosition(value, resolved.start),
+                                  end: offsetToPosition(value, resolved.end),
+                                },
+                                text: resolved.replacement,
+                              },
+                            ]);
+                            props.onUpdateRow(row().id, { value: resolved.value });
+                            props.onApplyRow(row().id, resolved.value);
                             return;
                           }
                           props.onUpdateRow(row().id, { value });
