@@ -593,23 +593,20 @@ export function DataGrid(props: DataGridProps) {
           selectionOutline: "border border-primary",
         }}
         renderHeaderCell={(header) => {
-          const entry = modelColumns()[header.column];
-          const col = entry?.col;
-          const sortInfo = sortLookup().get(header.key);
-          const typeVis = classifyColumnType(col?.dataType ?? "");
-          const commentText = col?.comment?.trim() || "";
-          const typeText = col?.dataType?.trim() || "";
-          const secondaryText = (() => {
-            if (showType() && typeText) {
-              return showComment() && commentText ? `${typeText}  ${commentText}` : typeText;
-            }
-            return showComment() && commentText ? commentText : "";
-          })();
-          const flags = [
-            col?.primaryKey ? "PK" : null,
-            !col?.primaryKey && col?.foreignKey ? "FK" : null,
-            col && !col.nullable ? "NOT NULL" : null,
-          ].filter(Boolean) as string[];
+          const col = () => modelColumns()[header.column]?.col;
+          const sortInfo = () => sortLookup().get(header.key);
+          const typeVis = () => classifyColumnType(col()?.dataType ?? "");
+          const commentText = () => col()?.comment?.trim() || "";
+          const typeText = () => col()?.dataType?.trim() || "";
+          const showTypeRow = () => showType() && Boolean(typeText());
+          const showCommentRow = () => showComment() && Boolean(commentText());
+          const hasSecondary = () => showTypeRow() || showCommentRow();
+          const flags = () =>
+            [
+              col()?.primaryKey ? "PK" : null,
+              !col()?.primaryKey && col()?.foreignKey ? "FK" : null,
+              col() && !col()!.nullable ? "NOT NULL" : null,
+            ].filter(Boolean) as string[];
           const headerTooltip = (
             <AppTooltip>
               <View class="gap-1">
@@ -617,7 +614,7 @@ export function DataGrid(props: DataGridProps) {
                   <Text class="text-[11.5px] font-semibold text-popover-foreground">
                     {header.title}
                   </Text>
-                  {flags.map((flag) => (
+                  {flags().map((flag) => (
                     <View class="rounded bg-muted px-1 py-0.5">
                       <Text class="font-mono text-[9.5px] font-medium text-muted-foreground">
                         {flag}
@@ -625,30 +622,31 @@ export function DataGrid(props: DataGridProps) {
                     </View>
                   ))}
                 </View>
-                {col?.dataType ? (
-                  <Text class={`font-mono text-[10.5px] ${typeVis.textClass}`}>
-                    {col.dataType}
+                <If when={Boolean(typeText())}>
+                  <Text class={`font-mono text-[10.5px] ${typeVis().textClass}`}>
+                    {typeText()}
                   </Text>
-                ) : null}
-                {commentText ? (
+                </If>
+                <If when={Boolean(commentText())}>
                   <Text class="text-[11px] text-muted-foreground">
-                    {commentText}
+                    {commentText()}
                   </Text>
-                ) : null}
+                </If>
               </View>
             </AppTooltip>
           );
           return (
             <View
+              testID={`grid-header-cell-${header.key}`}
               class="flex-1 justify-center overflow-hidden py-0.5"
               tooltip={headerTooltip}
             >
               <View class="flex-row items-center justify-between gap-1">
                 <View class="flex-1 flex-row items-center gap-1 overflow-hidden">
-                  <If when={col?.primaryKey}>
+                  <If when={Boolean(col()?.primaryKey)}>
                     <Icon name="key" size={10} tone="warning" />
                   </If>
-                  <If when={!col?.primaryKey && col?.foreignKey}>
+                  <If when={Boolean(!col()?.primaryKey && col()?.foreignKey)}>
                     <Icon name="link" size={10} tone="primary" />
                   </If>
                   <Text
@@ -659,7 +657,7 @@ export function DataGrid(props: DataGridProps) {
                     {header.title}
                   </Text>
                 </View>
-                <If when={sortInfo && (props.sorts?.length ?? 0) > 1 ? sortInfo : null}>
+                <If when={sortInfo() && (props.sorts?.length ?? 0) > 1 ? sortInfo() : null}>
                   {(info) => (
                     <View class="shrink-0 flex-row items-center gap-0.5 rounded bg-primary/15 px-1">
                       <Text class="font-mono text-[10px] font-semibold text-primary">
@@ -670,20 +668,33 @@ export function DataGrid(props: DataGridProps) {
                   )}
                 </If>
               </View>
-              <If when={Boolean(secondaryText)}>
+              <If when={hasSecondary()}>
                 <If
-                  when={showType() && Boolean(typeText)}
+                  when={showTypeRow()}
                   else={
-                    <Text class="truncate text-[10px] font-normal text-muted-foreground">
-                      {secondaryText}
+                    <Text
+                      testID={`grid-header-comment-${header.key}`}
+                      class="truncate text-[10px] font-normal text-muted-foreground"
+                    >
+                      {commentText()}
                     </Text>
                   }
                 >
-                  <View class="flex-row items-center gap-1 overflow-hidden">
-                    <Icon name={typeVis.icon} size={10} class={typeVis.textClass} />
-                    <Text class={`truncate font-mono text-[10px] ${typeVis.textClass}`}>
-                      {secondaryText}
+                  <View
+                    testID={`grid-header-type-${header.key}`}
+                    class="flex-row items-center gap-1 overflow-hidden"
+                  >
+                    <Icon name={typeVis().icon} size={10} class={typeVis().textClass} />
+                    <Text
+                      class={`min-w-0 shrink truncate font-mono text-[10px] ${typeVis().textClass}`}
+                    >
+                      {typeText()}
                     </Text>
+                    <If when={showCommentRow()}>
+                      <Text class="min-w-0 flex-1 truncate text-[10px] font-normal text-muted-foreground">
+                        {commentText()}
+                      </Text>
+                    </If>
                   </View>
                 </If>
               </If>

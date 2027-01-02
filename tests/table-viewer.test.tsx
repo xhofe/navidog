@@ -434,6 +434,22 @@ test("single-clicking sidebar tables opens a replaceable italic preview tab unti
     await app.waitUntil(
       () => app.spanStyle(`id:dock-tab-${tabIdFor("gamma")} >> text:gamma`).italic === false,
     );
+
+    // Toggling Show Field Type via column header context menu hides and restores the type subtitle
+    await app.waitFor("id:grid-header-cell-id");
+    await app.waitFor("id:grid-header-type-id");
+    await app.rightClick("id:grid-header-cell-id");
+    await app.chooseMenuItem("Show Field Type");
+    await app.waitUntil(() => app.layout("id:grid-header-type-id") === null);
+    assert(
+      app.layout("id:grid-header-comment-id") === null,
+      "hiding field type on a comment-less column must not leave type text in the comment fallback",
+    );
+
+    // Toggling Show Field Type back on restores the type subtitle
+    await app.rightClick("id:grid-header-cell-id");
+    await app.chooseMenuItem("Show Field Type");
+    await app.waitFor("id:grid-header-type-id");
   } finally {
     nativeApi.disconnect(connId);
     nativeApi.deleteConnection(connId);
