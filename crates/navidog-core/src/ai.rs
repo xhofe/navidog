@@ -181,8 +181,12 @@ fn default_max_schema_tables() -> usize {
 }
 
 fn default_max_agent_steps() -> usize {
-    20
+    100
 }
+
+/// The default before it was raised. Settings are saved whole, so an install that changed any
+/// AI setting has it on disk without ever choosing it.
+const LEGACY_DEFAULT_MAX_AGENT_STEPS: usize = 20;
 
 impl Default for AiSettingsConfig {
     fn default() -> Self {
@@ -510,7 +514,11 @@ impl AiStore {
     }
 
     pub fn load_settings(&self) -> Result<AiSettingsConfig> {
-        self.read_json("ai_settings.json")
+        let mut settings: AiSettingsConfig = self.read_json("ai_settings.json")?;
+        if settings.max_agent_steps == LEGACY_DEFAULT_MAX_AGENT_STEPS {
+            settings.max_agent_steps = default_max_agent_steps();
+        }
+        Ok(settings)
     }
 
     pub fn save_settings(&self, settings: &AiSettingsConfig) -> Result<()> {
@@ -819,6 +827,23 @@ mod tests {
         assert!(store.list_conversations("conn-a").unwrap().is_empty());
         assert_eq!(store.list_conversations("conn-b").unwrap().len(), 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn raises_only_the_legacy_default_step_limit() {
+        let dir = std::env::temp_dir().join(format!("navidog-ai-steps-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let store = AiStore::new(&dir);
+        assert_eq!(store.load_settings().unwrap().max_agent_steps, 100);
+        for (saved, loaded) in [(20, 100), (10, 10), (50, 50)] {
+            let settings = AiSettingsConfig {
+                max_agent_steps: saved,
+                ..Default::default()
+            };
+            store.save_settings(&settings).unwrap();
+            assert_eq!(store.load_settings().unwrap().max_agent_steps, loaded);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

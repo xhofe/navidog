@@ -72,7 +72,7 @@ export const aiSettings = signal<AiSettingsConfig>({
   defaultMode: "agent",
   approvalMode: "read-auto",
   maxSchemaTables: 25,
-  maxAgentSteps: 20,
+  maxAgentSteps: 100,
 });
 export const aiMode = signal<AiMode>("agent");
 export const aiApprovalMode = signal<AiApprovalMode>("read-auto");

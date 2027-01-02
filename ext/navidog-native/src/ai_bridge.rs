@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use navidog_ai::{
-    AiStreamEvent, AiTestResult, AiTurnContext, AiTurnRequest, fetch_models, run_ai_turn,
+    AiStreamEvent, AiTestResult, AiTurnContext, AiTurnRequest, TurnCheckpoints, fetch_models, run_ai_turn,
     test_profile,
 };
 use navidog_core::{
@@ -26,6 +26,11 @@ fn active_ai_runs() -> &'static Mutex<HashMap<String, CancellationToken>> {
 fn pending_ai_approvals() -> &'static Mutex<HashMap<String, oneshot::Sender<bool>>> {
     static APPROVALS: OnceLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> = OnceLock::new();
     APPROVALS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn paused_ai_turns() -> &'static TurnCheckpoints {
+    static PAUSED: OnceLock<TurnCheckpoints> = OnceLock::new();
+    PAUSED.get_or_init(TurnCheckpoints::default)
 }
 
 fn format_vault_err(err: anyhow::Error) -> String {
@@ -234,6 +239,7 @@ impl NavidogAi {
 
     /// Deletes a single persisted AI conversation by id.
     pub fn delete_conversation(id: String) -> Result<(), String> {
+        paused_ai_turns().discard(&id);
         let store = AiStore::new(app_data_root());
         store.delete_conversation(&id).map_err(|e| format!("{e:#}"))
     }
@@ -241,6 +247,11 @@ impl NavidogAi {
     /// Clears all persisted AI conversations scoped to a connection id.
     pub fn clear_conversations(connection_id: String) -> Result<(), String> {
         let store = AiStore::new(app_data_root());
+        if let Ok(list) = store.list_conversations(&connection_id) {
+            for item in list {
+                paused_ai_turns().discard(&item.id);
+            }
+        }
         store
             .clear_conversations(&connection_id)
             .map_err(|e| format!("{e:#}"))
@@ -351,6 +362,7 @@ impl NavidogAi {
                     emit: emit.clone(),
                     register_approval,
                     cancel: bg_cancel,
+                    checkpoints: paused_ai_turns(),
                 },
             )
             .await;
