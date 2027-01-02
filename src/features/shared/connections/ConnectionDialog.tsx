@@ -1,5 +1,4 @@
 import { Scroll, Text, View, batch, cleanup, computed, effect, platform, signal, untracked } from "nsh";
-import { TitleBar } from "nsh/base";
 import { Window, isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import {
@@ -11,6 +10,7 @@ import {
   ModalDialog,
   Tabs,
   TextInput,
+  WindowTitleBar,
 } from "../../../components";
 import {
   type ConnectionConfig,
@@ -53,6 +53,7 @@ type WizardStep = "pick" | "form";
  */
 export function ConnectionDialog() {
   const step = signal<WizardStep>("pick");
+  const pickedDialect = signal<Dialect>("postgres");
   const tab = signal<ConnectionTab>("general");
   const draft = signal<ConnectionConfig>(createDefaultConnection("postgres"));
   const dbPassword = signal("");
@@ -97,6 +98,7 @@ export function ConnectionDialog() {
           }
         }
         draft.set(createDefaultConnection("postgres"));
+        pickedDialect.set("postgres");
         step.set("pick");
       });
     });
@@ -382,16 +384,19 @@ export function ConnectionDialog() {
           { id: "advanced", label: t("connection.tab_advanced") },
         ];
 
+  const showForm = () => {
+    // Browsing the list after Back must not overwrite the user's connection details.
+    if (pickedDialect() !== draft().dialect) selectDialect(pickedDialect());
+    step.set("form");
+  };
+
   const FormBody = () => (
-    <View class="gap-3.5">
+    <View class={step() === "pick" ? "grow justify-center" : "gap-3.5"}>
       <If when={step() === "pick"}>
         <DialectPickerStep
-          selected={draft().dialect}
-          onSelect={selectDialect}
-          onConfirm={(d) => {
-            selectDialect(d);
-            step.set("form");
-          }}
+          selected={pickedDialect()}
+          onSelect={(dialect) => pickedDialect.set(dialect)}
+          onConfirm={showForm}
         />
       </If>
 
@@ -472,6 +477,7 @@ export function ConnectionDialog() {
             onPress={() => {
               testResult.set(null);
               formError.set(null);
+              pickedDialect.set(draft().dialect);
               step.set("pick");
             }}
           />
@@ -495,7 +501,7 @@ export function ConnectionDialog() {
             size="sm"
             iconRight="arrow-right"
             label={t("common.next")}
-            onPress={() => step.set("form")}
+            onPress={showForm}
           />
         </If>
         <If when={step() === "form"}>
@@ -526,15 +532,18 @@ export function ConnectionDialog() {
           }
           class={`shrink-0 border-b border-hairline ${isMac ? "bg-transparent" : "bg-sidebar"}`}
         >
-          <TitleBar class="min-h-[44px] flex-row items-center justify-between">
+          <WindowTitleBar class="min-h-[44px] flex-row items-center justify-between">
             <View class="flex-row items-center gap-2 px-3">
               <Icon name={step() === "form" ? selectedMeta().icon : "database"} size={14} tone="primary" />
               <Text class="text-[13px] font-semibold text-foreground">{windowTitle()}</Text>
             </View>
-          </TitleBar>
+          </WindowTitleBar>
         </View>
 
-        <Scroll class="flex-1 bg-background" contentClass="p-5">
+        <Scroll
+          class={step() === "pick" ? "flex-1 bg-surface-subtle" : "flex-1 bg-background"}
+          contentClass={step() === "pick" ? "grow px-5 py-4" : "p-5"}
+        >
           <FormBody />
         </Scroll>
 

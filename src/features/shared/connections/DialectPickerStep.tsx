@@ -1,143 +1,121 @@
-import { Text, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Text, View, createMotion, effect, keymap, reduceMotion, signal, type ImageAsset } from "nsh";
 import { t } from "nsh/i18n";
-import { Icon, type IconName } from "../../../components";
+import mariadb from "../../../../assets/engines/mariadb.svg";
+import mysql from "../../../../assets/engines/mysql.svg";
+import postgresql from "../../../../assets/engines/postgresql.svg";
+import redis from "../../../../assets/engines/redis.svg";
+import sqlite from "../../../../assets/engines/sqlite.svg";
+import { ChoiceList, ChoiceRow, type IconName } from "../../../components";
 import type { Dialect } from "../../../lib/native";
+import { MOTION } from "../../../theme/motion";
 
 export interface DialectMeta {
   value: Dialect;
   label: string;
-  subtitle: string;
   defaultPort: number;
   defaultUser: string;
   icon: IconName;
-  tileBg: string;
+  logo: ImageAsset;
 }
 
 export const DIALECTS: DialectMeta[] = [
   {
     value: "postgres",
     label: "PostgreSQL",
-    subtitle: "TCP · Port 5432",
     defaultPort: 5432,
     defaultUser: "postgres",
     icon: "postgres",
-    tileBg: "#336791",
+    logo: postgresql,
   },
   {
     value: "mysql",
     label: "MySQL",
-    subtitle: "TCP · Port 3306",
     defaultPort: 3306,
     defaultUser: "root",
     icon: "mysql",
-    tileBg: "#00758F",
+    logo: mysql,
   },
   {
     value: "mariadb",
     label: "MariaDB",
-    subtitle: "TCP · Port 3306",
     defaultPort: 3306,
     defaultUser: "root",
     icon: "database",
-    tileBg: "#B36A4C",
+    logo: mariadb,
   },
   {
     value: "sqlite",
     label: "SQLite",
-    subtitle: "Local database file",
     defaultPort: 0,
     defaultUser: "",
     icon: "sqlite",
-    tileBg: "#0A84FF",
+    logo: sqlite,
   },
   {
     value: "redis",
     label: "Redis",
-    subtitle: "Standalone · Sentinel · Cluster",
     defaultPort: 6379,
     defaultUser: "",
     icon: "redis",
-    tileBg: "#DC382D",
+    logo: redis,
   },
 ];
+
+function describeEngine(engine: DialectMeta): string {
+  if (engine.value === "sqlite") return t("connection.dialect_sqlite");
+  const port = engine.defaultPort;
+  return engine.value === "redis"
+    ? t("connection.dialect_redis", { port })
+    : t("connection.dialect_port", { port });
+}
 
 export interface DialectPickerStepProps {
   selected: Dialect;
   onSelect: (dialect: Dialect) => void;
-  onConfirm: (dialect: Dialect) => void;
+  onConfirm: () => void;
 }
 
-/** Step 1 of Navicat-style New Connection wizard: pick the database engine before entering details. */
 export function DialectPickerStep(props: DialectPickerStepProps) {
-  let lastTapDialect: Dialect | null = null;
-  let lastTapAt = 0;
-
-  const handlePress = (dialect: Dialect) => {
-    const now = Date.now();
-    if (lastTapDialect === dialect && now - lastTapAt < 400) {
-      props.onSelect(dialect);
-      props.onConfirm(dialect);
-      lastTapDialect = null;
-      return;
-    }
-    lastTapDialect = dialect;
-    lastTapAt = now;
-    props.onSelect(dialect);
-  };
+  const motion = createMotion({
+    enter: {
+      keyframes: { opacity: [0, 1], translateY: [4, 0] },
+      duration: MOTION.normalMs,
+      easing: "easeOut",
+    },
+  });
+  // Return normally presses the focused radio. Only override that behavior
+  // inside the list, so Tab → Return still activates the focused footer button.
+  const listFocused = signal(false);
+  effect(() => keymap.bind("enter", props.onConfirm, {
+    when: "notEditing",
+    forFocus: listFocused(),
+  }));
 
   return (
-    <View class="gap-4">
+    <View
+      class="w-full max-w-2xl grow max-h-108 self-center gap-4"
+      style={reduceMotion() ? undefined : motion.style}
+      onFocusIn={() => listFocused.set(true)}
+      onFocusOut={() => listFocused.set(false)}
+    >
       <View class="gap-1">
-        <Text class="text-[13px] font-semibold text-foreground">
+        <Text role="header" class="text-lg font-semibold text-foreground">
           {t("connection.select_dialect")}
         </Text>
-        <Text class="text-xs text-muted-foreground">
-          {t("app.welcome_subtitle")}
-        </Text>
+        <Text class="text-xs text-muted-foreground">{t("connection.dialect_hint")}</Text>
       </View>
-
-      <View class="flex-row flex-wrap gap-3">
-        {DIALECTS.map((d) => {
-          const active = () => props.selected === d.value;
-          return (
-            <BaseButton
-              onPress={() => handlePress(d.value)}
-              accessibilityLabel={d.label}
-              class={`w-[48%] flex-row items-center gap-3 border p-3.5 transition-all duration-120 ${
-                active()
-                  ? "border-primary bg-primary/10 shadow-xs"
-                  : "border-border bg-card hover:bg-accent/50"
-              }`}
-              style={{ borderRadius: 11, borderCurve: "continuous" }}
-            >
-              <View
-                class="size-10 shrink-0 items-center justify-center"
-                style={{
-                  backgroundColor: d.tileBg,
-                  borderRadius: 9,
-                  borderCurve: "continuous",
-                }}
-              >
-                <Icon name={d.icon} size={20} color="#FFFFFF" strokeWidth={1.85} />
-              </View>
-              <View class="min-w-0 flex-1 gap-0.5">
-                <Text
-                  class={`text-[13px] ${
-                    active() ? "font-semibold text-primary" : "font-medium text-foreground"
-                  }`}
-                >
-                  {d.label}
-                </Text>
-                <Text class="text-[11px] text-muted-foreground">{d.subtitle}</Text>
-              </View>
-              <If when={active()}>
-                <Icon name="check" size={14} tone="primary" />
-              </If>
-            </BaseButton>
-          );
-        })}
-      </View>
+      <ChoiceList label={t("connection.select_dialect")}>
+        {DIALECTS.map((engine) => (
+          <ChoiceRow
+            label={engine.label}
+            image={engine.logo}
+            description={describeEngine(engine)}
+            checked={props.selected === engine.value}
+            onSelect={() => props.onSelect(engine.value)}
+            onConfirm={props.onConfirm}
+          />
+        ))}
+      </ChoiceList>
     </View>
   );
 }

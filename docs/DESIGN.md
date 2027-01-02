@@ -35,7 +35,7 @@ Navidog pairs Navicat's proven database workbench mental model (navigation tree,
 
 ## Semantic Tokens (`src/theme/theme.json`)
 
-- **Surfaces**: `background`, `card`, `popover`, `sidebar`, `surface-subtle`, `surface-elevated`, `muted`
+- **Surfaces**: `background`, `card`, `popover`, `sidebar`, `surface-subtle`, `surface-elevated`, `muted`, `logo-surface` (keeps brand artwork legible in both appearances)
 - **Text**: `foreground`, `muted-foreground`, `card-foreground`, `popover-foreground`, `sidebar-foreground`, `null-text`
 - **Interactive**: `primary`, `primary-foreground`, `secondary`, `secondary-foreground`, `accent`, `accent-foreground`, `ring`, `input`
 - **Borders**: `border`, `sidebar-border`, `hairline`
@@ -68,7 +68,8 @@ Every screen's state transitions are verified in both light and dark appearance:
   - Disclosure chevron rotation `0deg -> 90deg` on expand/collapse (`120ms`).
   - Inline `<Spinner />` on connecting/loading tree nodes; `<RefreshButton />` in footer & toolbar.
 - **Connection Wizard & Settings**:
-  - Two-step New Connection flow (Database Engine Picker → Engine Form) with Back/Next navigation.
+  - New Connection: the engine list enters together with a short rise and fade (`normal`). Pointer hover and press deepen the row wash; the selection tint and checkmark follow the checked radio (`fast`) without shifting labels. Reduced motion makes these changes instant.
+  - Double-click, Return and Next open the engine form immediately; Back restores the selection. Keep native window opening/closing and shared footer button feedback. No drag, loading or live updates in this local picker.
   - Native translucent Settings sidebar (`material: "sidebar"`) + theme/accent swatch feedback (`120ms`).
   - Logging & Diagnostics debug switch (`120ms` thumb translation) + Open Log Folder button, and MCP & CLI installer action with inline `<Spinner />` busy state.
 - **Detached Tab Windows**:

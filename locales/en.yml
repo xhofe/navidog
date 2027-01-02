@@ -8,7 +8,6 @@ app:
   saving: Saving changes…
   no_connection: No connection selected
   welcome_title: Welcome to Navidog
-  welcome_subtitle: Connect to MySQL, PostgreSQL, SQLite, or Redis to browse data, edit records, and run queries or commands.
   new_connection_cta: New Connection
   open_sqlite_cta: Open SQLite File
   quick_shortcuts_title: Keyboard Shortcuts
@@ -241,7 +240,11 @@ security:
 connection:
   title_new: New Connection
   title_edit: Edit Connection
-  select_dialect: Choose Database Engine
+  select_dialect: Choose a database engine
+  dialect_hint: Double-click an engine or press Enter to continue.
+  dialect_port: Default port %{port}
+  dialect_sqlite: Local file or in-memory database
+  dialect_redis: Default port %{port} · Standalone, Sentinel or Cluster
   import_uri: Import from URI
   uri_placeholder: "mysql://..., postgres://..., or redis://..."
   parse_uri: Parse URI
