@@ -15,6 +15,7 @@ import {
   isUnaryOperator,
   RAW_SQL_OPTION_VALUE,
   removeRowById,
+  resolveSingleLineEdit,
   rowsToNativeConditions,
   rowToNativeCondition,
   stepActiveRowId,
@@ -163,6 +164,31 @@ test("TablePlus filter model supports default Raw SQL, extended operators, valid
   assert(stepActiveRowId([r1, r2, r3], r1.id, -1) === r1.id, "step up should clamp at top");
   assert(stepActiveRowId([r1, r2, r3], r2.id, 1) === r3.id, "step down should move to next row");
   assert(stepActiveRowId([r1, r2, r3], r3.id, 1) === r3.id, "step down should clamp at bottom");
+
+  // Pressing Enter in the middle of a string must NOT insert an extra space
+  const midEnter = resolveSingleLineEdit("name = 'hello'", "name = 'he\nllo'");
+  assert(
+    midEnter !== null &&
+      midEnter.value === "name = 'hello'" &&
+      midEnter.start === 10 &&
+      midEnter.end === 11 &&
+      midEnter.replacement === "",
+    `mid-string Enter should not insert space, got ${JSON.stringify(midEnter)}`,
+  );
+  // Pressing Enter with auto-indent whitespace must also restore exact original text
+  const indentedEnter = resolveSingleLineEdit("  id = 123", "  id = 1\n  23");
+  assert(
+    indentedEnter !== null && indentedEnter.value === "  id = 123",
+    `indented Enter should preserve text, got ${JSON.stringify(indentedEnter)}`,
+  );
+  // Pasting multi-line SQL collapses line breaks into single spaces
+  const pasted = resolveSingleLineEdit("a = 1", "a = 1 AND\n  b = 2");
+  assert(
+    pasted !== null && pasted.value === "a = 1 AND b = 2",
+    `multi-line paste should collapse breaks to one space, got ${JSON.stringify(pasted)}`,
+  );
+  // Normal single-line edits return null
+  assert(resolveSingleLineEdit("id = 1", "id = 12") === null, "single-line edit returns null");
 });
 
 test("persists per-table filters across tab reopen and app restart via Storage", async () => {
