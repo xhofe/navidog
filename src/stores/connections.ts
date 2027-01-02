@@ -50,6 +50,8 @@ export {
   type MasterUnlockPromptState,
   masterUnlockPrompt,
   refreshVaultStatus,
+  isVaultLockedError,
+  classifyAuthError,
   scopeKey,
   getConnectionById,
 } from "./connections/state";

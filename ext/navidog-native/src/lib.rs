@@ -347,6 +347,19 @@ pub(crate) fn open_credential_store(_root: &std::path::Path) -> &'static Keyring
     credential_vault()
 }
 
+/// Formats vault errors with a stable `VAULT_LOCKED:` prefix whenever the master-password vault is locked.
+pub(crate) fn format_vault_err(err: anyhow::Error) -> String {
+    if err
+        .downcast_ref::<navidog_core::CryptoError>()
+        .is_some_and(|e| matches!(e, navidog_core::CryptoError::Locked))
+        || err.to_string().to_ascii_lowercase().contains("locked")
+    {
+        format!("VAULT_LOCKED: {err}")
+    } else {
+        format!("{err:#}")
+    }
+}
+
 pub(crate) fn get_active(
     connection_id: &str,
 ) -> Result<(u64, String, Dialect, Arc<dyn Session>), String> {

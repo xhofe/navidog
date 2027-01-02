@@ -21,13 +21,16 @@ import {
   activeDatabase,
   activeSchema,
   getConnectionById,
+  isVaultLockedError,
   masterUnlockPrompt,
+  refreshVaultStatus,
   vaultStatus,
 } from "./connections";
 import {
   getActiveQueryBridge,
   openAiPanel,
   openWorkspaceTab,
+  resolveActiveParentWindowId,
 } from "./workspace";
 
 export const AI_GLOBAL_CONNECTION_ID = "__global__";
@@ -155,11 +158,6 @@ function extractVisibleTextFromSteps(steps: AiReasoningStep[]): string {
 function scheduleStreamFlush(): void {
   if (streamFlushTimer) return;
   streamFlushTimer = setTimeout(flushStreamBuffers, 32);
-}
-
-function isVaultLockedError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return msg.includes("VAULT_LOCKED") || msg.toLowerCase().includes("vault is locked");
 }
 
 /**
@@ -365,10 +363,18 @@ export function deleteAiProfileItem(id: string): void {
 export async function testAiProfileItem(
   profile: AiProfile,
   apiKeyOverride?: string | null,
-): Promise<AiTestResult> {
+): Promise<AiTestResult & { locked?: boolean }> {
   try {
     return await nativeApi.testAiProfile(profile, apiKeyOverride);
   } catch (err) {
+    if (isVaultLockedError(err)) {
+      return {
+        ok: false,
+        locked: true,
+        message: err instanceof Error ? err.message : String(err),
+        latencyMs: 0,
+      };
+    }
     return {
       ok: false,
       message: err instanceof Error ? err.message : String(err),
@@ -614,8 +620,11 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
   }
 
   // Prompt Master Password unlock upfront if vault is locked and profile relies on a saved API key.
+  refreshVaultStatus();
   if (vaultStatus().locked && profile.hasApiKey) {
     masterUnlockPrompt.set({
+      error: null,
+      parentWindowId: resolveActiveParentWindowId(),
       onUnlocked: () => {
         void executeTurnRequest(req);
       },
@@ -803,7 +812,10 @@ async function executeTurnRequest(req: AiTurnRequest): Promise<void> {
       if (isOwner()) {
         flushStreamBuffers();
         if (isVaultLockedError(err)) {
+          refreshVaultStatus();
           masterUnlockPrompt.set({
+            error: null,
+            parentWindowId: resolveActiveParentWindowId(),
             onUnlocked: () => {
               void executeTurnRequest(effectiveReq);
             },

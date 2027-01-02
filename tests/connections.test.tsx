@@ -551,3 +551,145 @@ test("switching databases from the TablePlus left rail keeps open table tabs mou
     }
   }
 });
+
+test("auth classification and connection prompts trigger password/unlock dialogs instead of dead-end errors", async () => {
+  const {
+    classifyAuthError,
+    connectToConnection,
+    isVaultLockedError,
+    loadConnectionStore,
+    passwordPrompt,
+  } = await import("../src/stores/connections");
+  const { nativeApi } = await import("../src/lib/native");
+
+  assert(isVaultLockedError("VAULT_LOCKED: vault is locked"), "VAULT_LOCKED prefix should match");
+  assert(
+    isVaultLockedError(new Error("vault is locked: unlock with master password first")),
+    "locked Error message should match",
+  );
+  assert(!isVaultLockedError("connection refused"), "network error must not match vault locked");
+
+  const sshDisabled = {
+    enabled: false,
+    host: "",
+    port: 22,
+    username: "",
+    authMethod: "password" as const,
+    privateKeyPath: null,
+    saveSecret: false,
+  };
+  const sshEnabled = { ...sshDisabled, enabled: true, host: "bastion.local", username: "ops" };
+
+  // MySQL, Postgres, Redis password errors trigger DB password prompt
+  assert(
+    classifyAuthError("Access denied for user 'root'@'localhost' (using password: NO)", {
+      dialect: "mysql",
+      ssh: sshDisabled,
+    })?.needsDbPassword === true,
+    "MySQL Access denied should trigger DB password prompt",
+  );
+  assert(
+    classifyAuthError("invalid configuration: password missing", {
+      dialect: "postgres",
+      ssh: sshDisabled,
+    })?.needsDbPassword === true,
+    "Postgres password missing should trigger DB password prompt",
+  );
+  assert(
+    classifyAuthError("NOAUTH Authentication required.", {
+      dialect: "redis",
+      ssh: sshDisabled,
+    })?.needsDbPassword === true,
+    "Redis NOAUTH should trigger DB password prompt",
+  );
+
+  // SSH auth & encrypted private key errors trigger SSH secret prompt (without asking DB password)
+  const sshAuth = classifyAuthError("SSH authentication rejected by bastion.local:22", {
+    dialect: "postgres",
+    ssh: sshEnabled,
+  });
+  assert(
+    sshAuth !== null && !sshAuth.needsDbPassword && sshAuth.needsSshSecret,
+    "SSH auth rejection should trigger SSH-only prompt",
+  );
+  const encKey = classifyAuthError("failed to load SSH key /id_ed25519: The key is encrypted", {
+    dialect: "mysql",
+    ssh: { ...sshEnabled, authMethod: "privateKey" },
+  });
+  assert(
+    encKey !== null && !encKey.needsDbPassword && encKey.needsSshSecret,
+    "Encrypted SSH key should trigger SSH-only prompt",
+  );
+
+  // Non-auth network/schema errors must NOT trigger password prompt
+  assert(
+    classifyAuthError("Connection refused (os error 61)", {
+      dialect: "postgres",
+      ssh: sshEnabled,
+    }) === null,
+    "Connection refused must not trigger password prompt",
+  );
+  assert(
+    classifyAuthError("Unknown database 'missing_db'", {
+      dialect: "mysql",
+      ssh: sshDisabled,
+    }) === null,
+    "Unknown database must not trigger password prompt",
+  );
+
+  // Connection with saved DB password (or SQLite) + unsaved SSH password must open SSH-only password prompt upfront
+  const sshOnlyConnId = `ssh-only-prompt-${Date.now()}`;
+  nativeApi.saveConnection({
+    id: sshOnlyConnId,
+    name: "Bastion PG",
+    dialect: "postgres",
+    groupId: null,
+    color: null,
+    host: "127.0.0.1",
+    port: 5432,
+    username: "postgres",
+    database: "postgres",
+    sqlitePath: null,
+    savePassword: true,
+    connectTimeoutSecs: 5,
+    readTimeoutSecs: 10,
+    charset: null,
+    extraParams: {},
+    ssl: { enabled: false, mode: "disable", caCertPath: null, clientCertPath: null, clientKeyPath: null },
+    ssh: {
+      enabled: true,
+      host: "127.0.0.1",
+      port: 22,
+      username: "ops",
+      authMethod: "password",
+      privateKeyPath: null,
+      saveSecret: false,
+    },
+    notes: null,
+    aiPolicy: "full",
+    aiRules: null,
+    readOnly: false,
+    isProduction: false,
+    safeMode: "silent",
+    redis: { mode: "standalone", db: 0, sentinelMasterName: null, nodes: [], keySeparator: ":" },
+  });
+  loadConnectionStore();
+
+  try {
+    passwordPrompt.set(null);
+    const ok = await connectToConnection(sshOnlyConnId);
+    assert(!ok, "unsaved SSH password should pause and prompt instead of failing");
+    const prompt = passwordPrompt();
+    assert(
+      prompt !== null &&
+        prompt.connectionId === sshOnlyConnId &&
+        prompt.needsDbPassword === false &&
+        prompt.needsSshSecret === true,
+      `expected SSH-only passwordPrompt, got ${JSON.stringify(prompt)}`,
+    );
+  } finally {
+    passwordPrompt.set(null);
+    nativeApi.deleteConnection(sshOnlyConnId);
+    loadConnectionStore();
+  }
+});

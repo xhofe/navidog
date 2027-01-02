@@ -21,17 +21,25 @@ function resolveAuthParentWindow(explicitParent?: string): string {
   return resolveActiveParentWindowId(explicitParent);
 }
 
-/** Interactive prompt for connections configured with "ask password". */
+/** Interactive prompt for connections configured with "ask password" or requiring auth credentials. */
 export function PasswordPromptDialog() {
   const pwd = signal("");
   const ssh = signal("");
   const busy = signal(false);
   let pwdRef: InputRef | null = null;
+  let sshRef: InputRef | null = null;
   let wasOpen = false;
   let needsInitialFocus = false;
 
+  const showDbPassword = () => passwordPrompt()?.needsDbPassword !== false;
+  const showSshSecret = () => Boolean(passwordPrompt()?.needsSshSecret);
+
   const focusPassword = () => {
-    pwdRef?.focus();
+    if (showDbPassword()) {
+      pwdRef?.focus();
+    } else if (showSshSecret()) {
+      sshRef?.focus();
+    }
   };
 
   effect(() => {
@@ -57,11 +65,28 @@ export function PasswordPromptDialog() {
     const prompt = passwordPrompt();
     if (!prompt || busy()) return;
     busy.set(true);
+    const dbSecret = showDbPassword() ? pwd() : prompt.presetDbPassword;
+    const sshSec = showSshSecret() ? ssh() : prompt.presetSshSecret;
+    if (prompt.onSubmit) {
+      const res = await prompt.onSubmit(dbSecret ?? null, sshSec ?? null);
+      busy.set(false);
+      if (res.ok) {
+        pwd.set("");
+        ssh.set("");
+        passwordPrompt.set(null);
+      } else if (passwordPrompt() !== null) {
+        if (res.error !== undefined) {
+          passwordPrompt.update((p) => (p ? { ...p, error: res.error } : null));
+        }
+        setTimeout(focusPassword, 0);
+      }
+      return;
+    }
     const ok = await connectToConnection(
       prompt.connectionId,
-      pwd(),
-      prompt.needsSshSecret ? ssh() : null,
-      { updateActive: prompt.updateActive },
+      dbSecret,
+      sshSec,
+      { updateActive: prompt.updateActive, onAfterAuth: prompt.onConnected },
     );
     busy.set(false);
     if (ok) {
@@ -86,27 +111,34 @@ export function PasswordPromptDialog() {
 
   const Body = () => (
     <View class="gap-3">
-      <Field
-        testID="password-prompt-input"
-        ref={(node) => {
-          pwdRef = node;
-          if (needsInitialFocus) setTimeout(focusPassword, 0);
-        }}
-        label={t("connection.password")}
-        value={pwd()}
-        onChange={(v: string) => pwd.set(v)}
-        onSubmit={() => void submit()}
-        autoFocus
-        submitBehavior="submit"
-        masked
-      />
-      <If when={Boolean(passwordPrompt()?.needsSshSecret)}>
+      <If when={showDbPassword()}>
+        <Field
+          testID="password-prompt-input"
+          ref={(node) => {
+            pwdRef = node;
+            if (needsInitialFocus && showDbPassword()) setTimeout(focusPassword, 0);
+          }}
+          label={t("connection.password")}
+          value={pwd()}
+          onChange={(v: string) => pwd.set(v)}
+          onSubmit={() => void submit()}
+          autoFocus
+          submitBehavior="submit"
+          masked
+        />
+      </If>
+      <If when={showSshSecret()}>
         <Field
           testID="password-prompt-ssh-input"
+          ref={(node) => {
+            sshRef = node;
+            if (needsInitialFocus && !showDbPassword()) setTimeout(focusPassword, 0);
+          }}
           label={t("connection.ssh_password")}
           value={ssh()}
           onChange={(v: string) => ssh.set(v)}
           onSubmit={() => void submit()}
+          autoFocus={!showDbPassword()}
           submitBehavior="submit"
           masked
         />
@@ -152,7 +184,8 @@ export function PasswordPromptDialog() {
             title={t("connection.ask_password_title")}
             defaultSize={{
               width: 400,
-              height: prompt().needsSshSecret ? 296 : 232,
+              height:
+                prompt().needsDbPassword !== false && prompt().needsSshSecret ? 296 : 232,
             }}
             defaultPosition="parentCenter"
             resizable={false}

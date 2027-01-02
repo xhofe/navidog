@@ -30,6 +30,7 @@ import {
   activeConnectionId,
   activeDatabase,
   activeSchema,
+  classifyAuthError,
   connectedStatus,
   connectingIds,
   connectionError,
@@ -38,6 +39,7 @@ import {
   dropConnectionCaches,
   ensureSavedQueriesLoaded,
   getConnectionById,
+  isVaultLockedError,
   loadedObjectScopes,
   loadedSchemaScopes,
   masterUnlockPrompt,
@@ -59,15 +61,16 @@ export async function connectToConnection(
   const cfg = getConnectionById(id);
   if (!cfg) return false;
 
-  // If master-password vault is locked and this connection uses saved credentials,
+  // If master-password vault is locked and this connection uses saved DB or SSH credentials,
   // prompt once for the single Master Password instead of failing silently.
   refreshVaultStatus();
-  if (
-    cfg.dialect !== "sqlite" &&
-    dbPassword === undefined &&
-    vaultStatus().locked &&
-    (cfg.savePassword || nativeApi.hasSavedPassword(id))
-  ) {
+  const hasSavedDbPwd = cfg.dialect !== "sqlite" && nativeApi.hasSavedPassword(id);
+  const hasSavedSshSec = cfg.ssh.enabled && nativeApi.hasSavedSshSecret(id);
+  const needsSavedDb =
+    cfg.dialect !== "sqlite" && dbPassword === undefined && cfg.savePassword && hasSavedDbPwd;
+  const needsSavedSsh =
+    cfg.ssh.enabled && sshSecret === undefined && cfg.ssh.saveSecret && hasSavedSshSec;
+  if (vaultStatus().locked && (needsSavedDb || needsSavedSsh)) {
     masterUnlockPrompt.set({
       error: null,
       parentWindowId: resolveActiveParentWindowId(),
@@ -75,24 +78,30 @@ export async function connectToConnection(
         if (options?.onAfterAuth) {
           void options.onAfterAuth();
         } else {
-          void connectToConnection(id, undefined, undefined, options);
+          void connectToConnection(id, dbPassword, sshSecret, options);
         }
       },
     });
     return false;
   }
 
-  // Ask password interactively if user opted out of saving credentials.
-  if (
-    cfg.dialect !== "sqlite" &&
-    !cfg.savePassword &&
-    dbPassword === undefined &&
-    !nativeApi.hasSavedPassword(id)
-  ) {
+  // Ask credentials interactively upfront if user opted out of saving them.
+  const askDbPassword =
+    cfg.dialect !== "sqlite" && !cfg.savePassword && dbPassword === undefined && !hasSavedDbPwd;
+  const askSshSecret =
+    cfg.ssh.enabled &&
+    cfg.ssh.authMethod === "password" &&
+    !cfg.ssh.saveSecret &&
+    sshSecret === undefined &&
+    !hasSavedSshSec;
+  if (askDbPassword || askSshSecret) {
     passwordPrompt.set({
       connectionId: id,
       connectionName: cfg.name,
-      needsSshSecret: cfg.ssh.enabled && !cfg.ssh.saveSecret,
+      needsDbPassword: askDbPassword,
+      needsSshSecret: askSshSecret,
+      presetDbPassword: dbPassword,
+      presetSshSecret: sshSecret,
       error: null,
       parentWindowId: resolveActiveParentWindowId(),
       updateActive: options?.updateActive,
@@ -144,11 +153,68 @@ export async function connectToConnection(
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (isVaultLockedError(err)) {
+      refreshVaultStatus();
+      if (passwordPrompt()?.connectionId === id) {
+        passwordPrompt.set(null);
+      }
+      masterUnlockPrompt.set({
+        error: null,
+        parentWindowId: resolveActiveParentWindowId(),
+        onUnlocked: () => {
+          if (options?.onAfterAuth) {
+            void options.onAfterAuth();
+          } else {
+            void connectToConnection(id, dbPassword, sshSecret, options);
+          }
+        },
+      });
+      return false;
+    }
+
+    const authNeed = classifyAuthError(err, cfg);
+    const activePrompt = passwordPrompt();
+    if (activePrompt?.connectionId === id) {
+      // If SSH succeeded and the DB now requests a password (or vice versa), expand/switch the prompt
+      // while preserving the already-accepted secret.
+      const shownDb = activePrompt.needsDbPassword !== false;
+      const shownSsh = activePrompt.needsSshSecret;
+      if (authNeed && ((authNeed.needsDbPassword && !shownDb) || (authNeed.needsSshSecret && !shownSsh))) {
+        passwordPrompt.set({
+          ...activePrompt,
+          needsDbPassword: authNeed.needsDbPassword,
+          needsSshSecret: authNeed.needsSshSecret,
+          presetDbPassword: dbPassword ?? activePrompt.presetDbPassword,
+          presetSshSecret: sshSecret ?? activePrompt.presetSshSecret,
+          error: null,
+        });
+      } else {
+        passwordPrompt.update((p) => (p ? { ...p, error: msg } : null));
+      }
+      return false;
+    }
+
+    if (authNeed) {
+      const hadAttemptedSecret =
+        (authNeed.needsDbPassword && (Boolean(dbPassword) || hasSavedDbPwd)) ||
+        (authNeed.needsSshSecret && (Boolean(sshSecret) || hasSavedSshSec));
+      passwordPrompt.set({
+        connectionId: id,
+        connectionName: cfg.name,
+        needsDbPassword: authNeed.needsDbPassword,
+        needsSshSecret: authNeed.needsSshSecret,
+        presetDbPassword: dbPassword,
+        presetSshSecret: sshSecret,
+        error: hadAttemptedSecret ? msg : null,
+        parentWindowId: resolveActiveParentWindowId(),
+        updateActive: options?.updateActive,
+        onConnected: options?.onAfterAuth,
+      });
+      return false;
+    }
+
     connectionError.set(msg);
     connectionErrorById.update((m) => ({ ...m, [id]: msg }));
-    if (passwordPrompt()?.connectionId === id) {
-      passwordPrompt.update((p) => (p ? { ...p, error: msg } : null));
-    }
     return false;
   } finally {
     connectingIds.update((m) => {
@@ -465,6 +531,7 @@ export async function openConnectionInSession(
   connectionId: string,
   dbPassword?: string | null,
   sshSecret?: string | null,
+  options?: { onAfterAuth?: () => Promise<void> | void },
 ): Promise<boolean> {
   const cfg = getConnectionById(connectionId);
   if (!cfg) return false;
@@ -473,7 +540,10 @@ export async function openConnectionInSession(
     const ok = await connectToConnection(connectionId, dbPassword, sshSecret, {
       updateActive: session.isMain,
       onAfterAuth: async () => {
-        await openConnectionInSession(session, connectionId);
+        const opened = await openConnectionInSession(session, connectionId);
+        if (opened) {
+          await options?.onAfterAuth?.();
+        }
       },
     });
     if (!ok) return false;

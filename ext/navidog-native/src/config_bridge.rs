@@ -10,9 +10,9 @@ use uuid::Uuid;
 use crate::command_log::{self, CommandLogEntry};
 use crate::logging;
 use crate::{
-    app_data_root, credential_vault, ensure_history_loaded, history_state, history_write_lock,
-    open_credential_store, reload_snapshot_store, save_reload_snapshot_inner, session_registry,
-    take_reload_snapshot_inner,
+    app_data_root, credential_vault, ensure_history_loaded, format_vault_err, history_state,
+    history_write_lock, open_credential_store, reload_snapshot_store, save_reload_snapshot_inner,
+    session_registry, take_reload_snapshot_inner,
 };
 
 #[derive(nsh_core::prelude::JsObject)]
@@ -74,7 +74,7 @@ impl NavidogConfig {
             if let Some(pwd) = db_password.filter(|s| !s.is_empty()) {
                 creds
                     .set_secret(&cfg.id, CredentialKind::DbPassword, &pwd)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(format_vault_err)?;
             }
         } else {
             let _ = creds.delete_secret(&cfg.id, CredentialKind::DbPassword);
@@ -84,7 +84,7 @@ impl NavidogConfig {
             if let Some(sec) = ssh_secret.filter(|s| !s.is_empty()) {
                 creds
                     .set_secret(&cfg.id, CredentialKind::SshPassword, &sec)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(format_vault_err)?;
             }
         } else if !cfg.ssh.save_secret {
             let _ = creds.delete_secret(&cfg.id, CredentialKind::SshPassword);
@@ -190,6 +190,13 @@ impl NavidogConfig {
     pub fn has_saved_password(connection_id: String) -> Result<bool, String> {
         credential_vault()
             .has_secret(&connection_id, CredentialKind::DbPassword)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Checks whether a connection has a saved SSH password/passphrase in the encrypted vault without prompting.
+    pub fn has_saved_ssh_secret(connection_id: String) -> Result<bool, String> {
+        credential_vault()
+            .has_secret(&connection_id, CredentialKind::SshPassword)
             .map_err(|e| e.to_string())
     }
 

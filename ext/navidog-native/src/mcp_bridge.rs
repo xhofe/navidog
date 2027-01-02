@@ -14,6 +14,14 @@ use nsh_core::prelude::*;
 use crate::cli_installer::{self, CliInstallResult, CliStatus};
 use crate::{app_data_root, credential_vault, run_bg};
 
+fn format_mcp_err(err: navidog_mcp::McpAppError) -> String {
+    if err.code == "VAULT_LOCKED" || err.message.to_ascii_lowercase().contains("vault is locked") {
+        format!("VAULT_LOCKED: {}", err.message)
+    } else {
+        err.to_string()
+    }
+}
+
 fn mcp_http_manager() -> &'static Arc<HttpServerManager> {
     static MANAGER: OnceLock<Arc<HttpServerManager>> = OnceLock::new();
     MANAGER.get_or_init(|| Arc::new(HttpServerManager::new()))
@@ -134,7 +142,7 @@ impl NavidogMcp {
         run_bg(async move {
             let vault = credential_vault();
             if policy.http.enabled {
-                let token = ensure_http_token(vault).map_err(|e| e.to_string())?;
+                let token = ensure_http_token(vault).map_err(format_mcp_err)?;
                 // If bind fails after policy persistence, return the status carrying `lastError`
                 // so the UI keeps `saved` in sync with disk instead of pretending nothing persisted.
                 let status = match mgr
@@ -191,7 +199,7 @@ impl NavidogMcp {
         let mgr_for_rollback = Arc::clone(&mgr);
         let status = run_bg(async move {
             let vault = credential_vault();
-            let token = ensure_http_token(vault).map_err(|e| e.to_string())?;
+            let token = ensure_http_token(vault).map_err(format_mcp_err)?;
             mgr.start(mcp_runtime_for_desktop(), &policy.http, token)
                 .await
                 .map_err(|e| e.to_string())
@@ -241,7 +249,7 @@ impl NavidogMcp {
         let mgr = Arc::clone(mcp_http_manager());
         run_bg(async move {
             let vault = credential_vault();
-            let token = rotate_http_token(vault).map_err(|e| e.to_string())?;
+            let token = rotate_http_token(vault).map_err(format_mcp_err)?;
             mgr.update_live_token(&token).await;
             let status = mgr.status(&policy.http, Some(token)).await;
             Ok(status)

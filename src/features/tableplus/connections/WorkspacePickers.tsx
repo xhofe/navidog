@@ -111,7 +111,11 @@ export function OpenConnectionPickerModal(props: { session: WorkspaceSession }) 
     busy.set(true);
     pickerError.set(null);
     try {
-      const ok = await openConnectionInSession(props.session, targetId);
+      const ok = await openConnectionInSession(props.session, targetId, undefined, undefined, {
+        onAfterAuth: () => {
+          props.session.openConnectionPickerOpen.set(false);
+        },
+      });
       if (ok) {
         props.session.openConnectionPickerOpen.set(false);
       } else {

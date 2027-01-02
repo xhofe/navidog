@@ -19,7 +19,12 @@ import {
   saveAiProfileItem,
   testAiProfileItem,
 } from "../../../stores/ai";
-import { masterUnlockPrompt, vaultStatus } from "../../../stores/connections";
+import {
+  isVaultLockedError,
+  masterUnlockPrompt,
+  refreshVaultStatus,
+  vaultStatus,
+} from "../../../stores/connections";
 
 export const AI_PROVIDER_OPTIONS: Array<{
   value: AiProviderKind;
@@ -127,8 +132,11 @@ export function AiProfileEditor(props: AiProfileEditorProps) {
       return;
     }
     const keyToSave = apiKeyInput().trim() || null;
+    refreshVaultStatus();
     if (vaultStatus().locked && (keyToSave || clearKey())) {
       masterUnlockPrompt.set({
+        error: null,
+        parentWindowId: "settings",
         onUnlocked: () => handleSaveProfile(),
       });
       return;
@@ -145,7 +153,12 @@ export function AiProfileEditor(props: AiProfileEditorProps) {
     );
     if (!res.ok) {
       if (res.locked) {
-        masterUnlockPrompt.set({ onUnlocked: () => handleSaveProfile() });
+        refreshVaultStatus();
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "settings",
+          onUnlocked: () => handleSaveProfile(),
+        });
         return;
       }
       formError.set(res.error ?? "Failed to save profile");
@@ -155,13 +168,36 @@ export function AiProfileEditor(props: AiProfileEditorProps) {
   };
 
   const handleFetchModels = async () => {
+    const overrideKey = apiKeyInput().trim() || null;
+    refreshVaultStatus();
+    if (vaultStatus().locked && !overrideKey && draft().hasApiKey) {
+      masterUnlockPrompt.set({
+        error: null,
+        parentWindowId: "settings",
+        onUnlocked: () => {
+          void handleFetchModels();
+        },
+      });
+      return;
+    }
     fetchingModels.set(true);
     formError.set(null);
     try {
-      const models = await fetchAiModelsForProfile(draft(), apiKeyInput().trim() || null);
+      const models = await fetchAiModelsForProfile(draft(), overrideKey);
       fetchedModels.set(models);
       modelFilter.set("");
     } catch (err) {
+      if (isVaultLockedError(err)) {
+        refreshVaultStatus();
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "settings",
+          onUnlocked: () => {
+            void handleFetchModels();
+          },
+        });
+        return;
+      }
       formError.set(err instanceof Error ? err.message : String(err));
     } finally {
       fetchingModels.set(false);
@@ -169,11 +205,34 @@ export function AiProfileEditor(props: AiProfileEditorProps) {
   };
 
   const handleTest = async () => {
+    const overrideKey = apiKeyInput().trim() || null;
+    refreshVaultStatus();
+    if (vaultStatus().locked && !overrideKey && draft().hasApiKey) {
+      masterUnlockPrompt.set({
+        error: null,
+        parentWindowId: "settings",
+        onUnlocked: () => {
+          void handleTest();
+        },
+      });
+      return;
+    }
     testing.set(true);
     testResult.set(null);
     formError.set(null);
     try {
-      const res = await testAiProfileItem(draft(), apiKeyInput().trim() || null);
+      const res = await testAiProfileItem(draft(), overrideKey);
+      if (res.locked) {
+        refreshVaultStatus();
+        masterUnlockPrompt.set({
+          error: null,
+          parentWindowId: "settings",
+          onUnlocked: () => {
+            void handleTest();
+          },
+        });
+        return;
+      }
       testResult.set(res);
     } finally {
       testing.set(false);

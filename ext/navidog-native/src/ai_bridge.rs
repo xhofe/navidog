@@ -9,14 +9,14 @@ use navidog_ai::{
 };
 use navidog_core::{
     AiConversation, AiConversationSummary, AiProfile, AiSettingsConfig, AiStore, ConfigStore,
-    CryptoError, ai_profile_secret_slot,
+    ai_profile_secret_slot,
 };
 use nsh_core::prelude::*;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{app_data_root, credential_vault, get_session, run_bg};
+use crate::{app_data_root, credential_vault, format_vault_err, get_session, run_bg};
 
 fn active_ai_runs() -> &'static Mutex<HashMap<String, CancellationToken>> {
     static RUNS: OnceLock<Mutex<HashMap<String, CancellationToken>>> = OnceLock::new();
@@ -31,18 +31,6 @@ fn pending_ai_approvals() -> &'static Mutex<HashMap<String, oneshot::Sender<bool
 fn paused_ai_turns() -> &'static TurnCheckpoints {
     static PAUSED: OnceLock<TurnCheckpoints> = OnceLock::new();
     PAUSED.get_or_init(TurnCheckpoints::default)
-}
-
-fn format_vault_err(err: anyhow::Error) -> String {
-    if err
-        .downcast_ref::<CryptoError>()
-        .is_some_and(|e| matches!(e, CryptoError::Locked))
-        || err.to_string().to_ascii_lowercase().contains("locked")
-    {
-        format!("VAULT_LOCKED: {err}")
-    } else {
-        format!("{err:#}")
-    }
 }
 
 fn enrich_ai_profiles(mut profiles: Vec<AiProfile>) -> Vec<AiProfile> {

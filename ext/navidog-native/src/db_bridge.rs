@@ -18,10 +18,11 @@ use crate::config_bridge::ConnectionStatusResult;
 use crate::logging;
 use crate::redis_bridge;
 use crate::{
-    ActiveSession, NEXT_SESSION_ID, app_data_root, clear_session_meta_cache, get_active,
-    get_cached_table_meta, get_session, get_session_with_id, invalidate_connection_meta_cache,
-    meta_cache_generation, open_credential_store, open_driver_session, put_cached_table_meta,
-    record_history_async, register_session_meta_cache, run_bg, session_registry,
+    ActiveSession, NEXT_SESSION_ID, app_data_root, clear_session_meta_cache, format_vault_err,
+    get_active, get_cached_table_meta, get_session, get_session_with_id,
+    invalidate_connection_meta_cache, meta_cache_generation, open_credential_store,
+    open_driver_session, put_cached_table_meta, record_history_async, register_session_meta_cache,
+    run_bg, session_registry,
 };
 
 #[derive(nsh_core::prelude::JsObject)]
@@ -79,16 +80,14 @@ impl NavidogDb {
                 Some(p) => Some(p),
                 None if cfg.save_password && !cfg.id.is_empty() => creds
                     .get_secret(&cfg.id, CredentialKind::DbPassword)
-                    .ok()
-                    .flatten(),
+                    .map_err(format_vault_err)?,
                 None => None,
             };
             let resolved_ssh = match ssh_secret.filter(|s| !s.is_empty()) {
                 Some(s) => Some(s),
-                None if cfg.ssh.save_secret && !cfg.id.is_empty() => creds
+                None if cfg.ssh.enabled && cfg.ssh.save_secret && !cfg.id.is_empty() => creds
                     .get_secret(&cfg.id, CredentialKind::SshPassword)
-                    .ok()
-                    .flatten(),
+                    .map_err(format_vault_err)?,
                 None => None,
             };
             let (session, _) = open_driver_session(
@@ -137,16 +136,14 @@ impl NavidogDb {
                 Some(p) => Some(p),
                 None if cfg.save_password => creds
                     .get_secret(&cfg.id, CredentialKind::DbPassword)
-                    .ok()
-                    .flatten(),
+                    .map_err(format_vault_err)?,
                 None => None,
             };
             let resolved_ssh = match ssh_secret.filter(|s| !s.is_empty()) {
                 Some(s) => Some(s),
-                None if cfg.ssh.save_secret => creds
+                None if cfg.ssh.enabled && cfg.ssh.save_secret => creds
                     .get_secret(&cfg.id, CredentialKind::SshPassword)
-                    .ok()
-                    .flatten(),
+                    .map_err(format_vault_err)?,
                 None => None,
             };
             let creds_ms = creds_start.elapsed().as_millis() as u64;
