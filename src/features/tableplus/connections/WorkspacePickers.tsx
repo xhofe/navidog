@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
@@ -10,6 +10,7 @@ import {
   SearchInput,
   Spinner,
 } from "../../../components";
+import { showContextMenu } from "../../../lib/contextMenu";
 import { createDebouncedSearch } from "../../../lib/debounce";
 import type { ConnectionConfig, Dialect } from "../../../lib/native";
 import {
@@ -413,6 +414,17 @@ export function OpenDatabasePickerModal(props: { session: WorkspaceSession }) {
                 <BaseButton
                   testID={`open-db-item-${db.name}`}
                   onPress={() => handleRowPress(db.name)}
+                  onContextMenu={(e) =>
+                    showContextMenu(
+                      [
+                        {
+                          label: t("ctx.copy_name"),
+                          onSelect: () => void Clipboard.writeText(db.name),
+                        },
+                      ],
+                      e.pagePosition,
+                    )
+                  }
                   class={`flex-row items-center gap-2 rounded-md px-2.5 py-1.5 ${
                     isSelected() ? "bg-accent" : "hover:bg-accent/50"
                   }`}

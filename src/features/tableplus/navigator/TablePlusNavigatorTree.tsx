@@ -1,4 +1,4 @@
-import { computed, effect, platform, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, platform, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, type TreeEntry } from "nsh/base";
 import { isAvailable as desktopAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -292,9 +292,23 @@ export function NavigatorTree(props: { session?: WorkspaceSession } = {}) {
     entryKey: string,
     pos: { x: number; y: number },
   ) => {
+    const entry = session.openedDatabases().find((item) => item.key === entryKey);
+    const entryConn = entry ? getConnectionById(entry.connectionId) : undefined;
+    const copyName = entry
+      ? entryConn?.dialect === "redis"
+        ? entryConn.name || entry.database
+        : entry.database
+      : "";
     const hasOthers = session.openedDatabases().length > 1;
     showContextMenu(
       [
+        copyName
+          ? {
+              label: t("ctx.copy_name"),
+              onSelect: () => void Clipboard.writeText(copyName),
+            }
+          : null,
+        copyName ? { type: "separator" } : null,
         {
           label: t("connection_manager.close_connection"),
           onSelect: () => requestRemoveOpenedDatabaseFromSession(session, entryKey),
@@ -543,6 +557,17 @@ export function NavigatorTree(props: { session?: WorkspaceSession } = {}) {
                   openRedisBrowserTab(conn.id, parseRedisDbIndex(item.name));
                 });
               }}
+              onContextMenu={(e) =>
+                openMenu(
+                  {
+                    type: "database",
+                    connectionId: conn.id,
+                    database: item.name,
+                    name: item.name,
+                  },
+                  e.pagePosition,
+                )
+              }
               class={`flex-row items-center justify-between rounded-md px-2 py-1.5 ${
                 active() ? "bg-foreground/14" : "hover:bg-foreground/8"
               }`}
